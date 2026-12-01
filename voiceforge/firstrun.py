@@ -18,15 +18,22 @@ computer from the user's own copy of the engine, and never distributed (docs/LEG
 
 1. collect a vocabulary from text already on this computer: the Python standard library's
    documentation strings and comments, VoiceForge's own documentation, the text files of the
-   unpacked voice installers and the word strings inside msttssyn.dll;
+   unpacked voice installers and the word strings inside msttssyn.dll. The most frequent
+   :data:`LEXICON_WORDS` go into the lexicon. Up to :data:`EXTRA_WORDS` more train only the
+   letter-to-sound tree: the rest of that vocabulary, the English words of Windows' own message text
+   and the regular inflections (-s, -ed, -ing) of all of them (:func:`extra_vocabulary`);
 2. let the engine read those words in batches (``sapi4render --dump-segments`` with stock Sam; the
    front-end records are the same for every Microsoft voice) and keep the phones of each word;
-3. capture the number, year, letter, abbreviation, month and special-word readings the same way;
+3. capture the number, year, letter, abbreviation, month and special-word readings the same way.
+   Titles that stand before a name ('Ms.', 'Mr.') are read in front of a name (:data:`NAME_TITLES`),
+   because on its own the engine reads 'ms.' as 'milliseconds';
 4. train the letter-to-sound tree;
 5. write the three files (atomically) and clear the front end's caches.
 
-It takes one to three minutes on a typical PC and needs Windows, ``tools/sapi4render`` and the
-Microsoft engine (installed, or inside the unpacked MS Agent voice installers).
+It takes a few minutes (2.5 minutes for about 55,000 words with 8 engine processes on a busy
+20-core PC; :data:`DEFAULT_THREADS` uses one process per core but one, 2 to 8) and needs Windows,
+``tools/sapi4render`` and the Microsoft engine (installed, or inside the unpacked MS Agent voice
+installers).
 
 ``prosody_model.json.gz`` (the offline intonation and phrase-break model) is not rebuilt here: it is
 a small set of regression trees with no words, pronunciations or audio in it, and it ships with
@@ -70,8 +77,9 @@ from .errors import EngineError, VoiceForgeError
 log = logging.getLogger('voiceforge.firstrun')
 
 __all__ = ['BUILT_FILES', 'SHIPPED_FILES', 'MARKER', 'SetupCancelled', 'SetupStatus', 'data_dir', 'status',
-           'needed', 'can_build', 'build', 'harvest_vocabulary', 'words_from_records', 'capture_tokens',
-           'ordinal_token', 'ABBREVIATIONS', 'SPECIAL_WORDS', 'MONTHS', 'CARRIER', 'MISSING_HINT', 'clear_caches']
+           'needed', 'can_build', 'build', 'harvest_vocabulary', 'extra_vocabulary', 'windows_words', 'inflections',
+           'words_from_records', 'capture_tokens', 'capture_titles', 'ordinal_token', 'ABBREVIATIONS',
+           'NAME_TITLES', 'SPECIAL_WORDS', 'MONTHS', 'CARRIER', 'TITLE_CARRIER', 'MISSING_HINT', 'clear_caches']
 
 #: the files :func:`build` writes (engine-derived, never distributed)
 BUILT_FILES = ('lexicon.tsv.gz', 'lts.json.gz', 'frontend_tables.json.gz')
@@ -95,6 +103,13 @@ ABBREVIATIONS = (
     'oz.', 'p.m.', 'prof.', 'rd.', 'sat.', 'sec.', 'sep.', 'sept.', 'sr.', 'st.', 'sun.', 'thu.', 'tue.', 'vs.',
     'wed.',
 )
+# Titles that stand before a name. On its own (in a list) the engine reads 'ms.' as 'milliseconds', but
+# before a name it says 'Miz', and that is how the front end uses these keys. 'dr.' and 'st.' are not here:
+# the front end reads them before a name with the 'doctor' / 'saint' words of SPECIAL_WORDS and keeps the
+# list readings ('drive', 'street') for the other case.
+NAME_TITLES = ('mr.', 'mrs.', 'ms.', 'prof.', 'mt.')
+#: a title is read in front of this name: ``'Ms. Smith is here.'``
+TITLE_CARRIER = ('', ' Smith is here.')
 # Words the number, money and symbol readers of voiceforge.ms.frontend need.
 SPECIAL_WORDS = (
     'and', 'at', 'cent', 'cents', 'dash', 'degrees', 'doctor', 'dollar', 'dollars', 'drive', 'equals', 'euro',
@@ -110,15 +125,23 @@ SCALES = (('thousand', '1,000'), ('million', '1,000,000'), ('billion', '1,000,00
 CARRIER = ('The value is ', ' today.')
 
 LEXICON_WORDS = 20000          # words kept in lexicon.tsv.gz (most frequent first)
-EXTRA_WORDS = 20000            # further words captured only to train the letter-to-sound tree
+EXTRA_WORDS = 40000            # further words captured only to train the letter-to-sound tree
 WORD_BATCH = 120               # words per engine render
 TOKEN_BATCH = 60               # number/letter tokens per engine render
-DEFAULT_THREADS = 4
+#: engine processes that run at once (each render is its own sapi4render process)
+DEFAULT_THREADS = min(8, max(2, (os.cpu_count() or 4) - 1))
+#: a word of Windows' message text must occur this often to count (fewer typos and identifiers)
+WINDOWS_MIN_COUNT = 2
 
 _BS = chr(92)
 _WORD = re.compile(r"[A-Za-z]+(?:'[a-z]+)?")
 _VOCAB_WORD = re.compile(r"[a-z]+(?:'[a-z]+)?")
 _DLL_WORD = re.compile(rb'(?<![A-Za-z])[A-Za-z]{2,15}(?![A-Za-z])')
+# message text inside Windows' .mui resource files (UTF-16): at least four words in a row, so that
+# identifiers and file names are left out
+_MUI_TEXT = re.compile(rb'(?:[A-Za-z]\x00){1,15}(?:(?: \x00|, \x00|\. \x00)(?:[A-Za-z]\x00){1,15}){3,}')
+_ALPHA = re.compile(r'[A-Za-z]+')
+_VOWELS = 'aeiou'
 _SKIP_LIB_DIRS = {'site-packages', 'test', 'tests', 'idlelib', '__pycache__', 'lib2to3', 'tkinter', 'encodings'}
 
 
@@ -151,7 +174,7 @@ class SetupStatus:
             return ('Offline pronunciation data is ready%s.' % (' (built %s)' % when if when else ''))
         if self.buildable:
             return ('Offline pronunciation data is missing (%s). Build it now from your Microsoft engine '
-                    '(about 1-3 minutes).' % ', '.join(self.missing))
+                    '(a few minutes).' % ', '.join(self.missing))
         return 'Offline pronunciation data is missing (%s) and cannot be built here: %s' % (
             ', '.join(self.missing), self.reason)
 
@@ -419,6 +442,87 @@ def _speakable(words: Iterable[str]) -> List[str]:
     return out
 
 
+def windows_words(min_count: int = WINDOWS_MIN_COUNT, root: Optional[str] = None) -> List[str]:
+    """English words of Windows' own message text, most frequent first (lower case).
+
+    Reads the UTF-16 message strings of the ``System32\\en-US\\*.mui`` resource files (a few seconds).
+    Only runs of four or more words count, and only words in lower case or with one capital, that
+    occur at least ``min_count`` times. An empty list when the folder is missing (another Windows
+    language, or not Windows)."""
+    if root is None:
+        win = os.environ.get('SystemRoot') or os.environ.get('windir') or ''
+        root = os.path.join(win, 'System32', 'en-US') if win else ''
+    if not root or not os.path.isdir(root):
+        return []
+    counts: collections.Counter = collections.Counter()
+    try:
+        names = sorted(n for n in os.listdir(root) if n.lower().endswith('.mui'))
+    except OSError:
+        return []
+    for n in names:
+        try:
+            with open(os.path.join(root, n), 'rb') as f:
+                raw = f.read()
+        except OSError:
+            continue
+        for m in _MUI_TEXT.finditer(raw):
+            for w in _ALPHA.findall(m.group().decode('utf-16-le', 'replace')):
+                if w.islower() or w.istitle():
+                    counts[w.lower()] += 1
+    return [w for w, c in counts.most_common()
+            if c >= min_count and 2 <= len(w) <= 15 and w.isascii() and re.search('[aeiouy]', w)]
+
+
+def _inflected_forms(w: str) -> List[str]:
+    """The regular -s, -ed and -ing forms of ``w`` (English spelling rules, no doubling); [] for
+    short words and words that already look inflected."""
+    if len(w) < 4 or not w.isalpha() or w.endswith(('ing', 'ed', 'ly')) or (w.endswith('s') and not w.endswith('ss')):
+        return []
+    cons_y = w.endswith('y') and w[-2] not in _VOWELS
+    if w.endswith(('s', 'x', 'z', 'ch', 'sh')):
+        out = [w + 'es']
+    elif cons_y:
+        out = [w[:-1] + 'ies']
+    else:
+        out = [w + 's']
+    if w.endswith('e'):
+        out += [w + 'd', (w if w.endswith(('ee', 'ye', 'oe')) else w[:-1]) + 'ing']
+    elif cons_y:
+        out += [w[:-1] + 'ied', w + 'ing']
+    else:
+        out += [w + 'ed', w + 'ing']
+    return out
+
+
+def inflections(words: Sequence[str]) -> List[str]:
+    """Regular inflections (-s, -ed, -ing) of ``words`` that are not in ``words``, in order.
+
+    Many are real words and some are not; either way the engine reads them with its own rules, so
+    they teach the letter-to-sound tree how the engine reads unknown words with these endings."""
+    seen = set(words)
+    out = []
+    for w in words:
+        for f in _inflected_forms(w):
+            if f not in seen:
+                seen.add(f)
+                out.append(f)
+    return out
+
+
+def extra_vocabulary(words: Sequence[str], include_windows: bool = True) -> List[str]:
+    """Words for the letter-to-sound tree only, beyond the harvested ``words``: the English words of
+    Windows' message text (:func:`windows_words`), then the regular inflections of everything
+    (:func:`inflections`). Only words that are not in ``words``.
+
+    On a typical PC this adds 30,000-40,000 words, so the tree learns from about 55,000 engine
+    readings instead of the 17,000-20,000 that the harvest alone gives (held-out rare words:
+    58 % instead of 56 % read exactly, 13.1 % instead of 13.9 % phone errors)."""
+    have = set(words)
+    win = [w for w in _speakable(windows_words()) if w not in have] if include_windows else []
+    have.update(win)
+    return win + [w for w in inflections(list(words) + win) if w not in have]
+
+
 # =============================================================================================
 # 2./3. engine captures
 # =============================================================================================
@@ -575,6 +679,31 @@ def capture_tokens(tokens: Sequence[str], sep: str = ', ', batch: int = TOKEN_BA
     return {t: out[t] for t in toks if out.get(t)}
 
 
+def _title(tok: str) -> str:
+    return tok[:1].upper() + tok[1:]
+
+
+def capture_titles(titles: Sequence[str] = NAME_TITLES, engine: Any = None,
+                   progress: Optional[_Progress] = None) -> Dict[str, str]:
+    """The engine's reading of each title in front of a name (``'Ms. Smith is here.'``), one render
+    each. Returns ``{title: phones}`` with lower-case keys; titles the engine did not mark are left out."""
+    eng = engine or _Engine()
+    out: Dict[str, str] = {}
+    for i, t in enumerate(titles):
+        if progress is not None:
+            progress.report(i / max(1, len(titles)), 'reading titles before a name')
+        tok = _title(t)
+        text = TITLE_CARRIER[0] + tok + TITLE_CARRIER[1]
+        try:
+            got = words_from_records(eng.records(text), {2 * len(TITLE_CARRIER[0]): tok}).get(tok)
+        except EngineError as e:
+            log.warning('reading the title %r failed: %s', tok, e)
+            got = None
+        if got:
+            out[t.lower()] = got
+    return out
+
+
 def ordinal_token(n: int) -> str:
     """'1st', '2nd', '13th', '101st' ..."""
     return '%d%s' % (n, 'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th'))
@@ -604,13 +733,20 @@ def _capture_tables(eng: Any, threads: int, pr: _Progress) -> dict:
     letters = [chr(c) for c in range(ord('A'), ord('Z') + 1)]
     steps = [('numbers', cards), ('ordinals', ords), ('years', years), ('letters', letters),
              ('abbreviations', list(ABBREVIATIONS)), ('special words', list(SPECIAL_WORDS))]
-    total = sum(len(t) for _, t in steps) + len(SCALES) + len(MONTHS)
+    total = sum(len(t) for _, t in steps) + len(NAME_TITLES) + len(SCALES) + len(MONTHS)
     got: Dict[str, Dict[str, str]] = {}
     base = 0
     for name, toks in steps:
         got[name] = capture_tokens(toks, ', ', TOKEN_BATCH, threads, _sub(pr, base / total, (base + len(toks)) / total),
                                    engine=eng, what='reading ' + name, verify=True)
         base += len(toks)
+    # titles before a name replace their list readings ('ms.' alone is 'milliseconds')
+    titles = capture_titles(NAME_TITLES, eng, _sub(pr, base / total, (base + len(NAME_TITLES)) / total))
+    for t in NAME_TITLES:
+        if t not in titles:
+            log.warning('the engine did not read the title %r before a name; keeping its list reading', t)
+    got['abbreviations'].update(titles)
+    base += len(NAME_TITLES)
     num = dict(got['numbers'])
     num.update(got['ordinals'])
     num.update(got['years'])
@@ -679,7 +815,8 @@ def build(out_dir: Optional[str] = None, progress: Optional[ProgressFn] = None, 
     * ``force``: rebuild even when the files are already there (otherwise returns at once with
       ``{'skipped': True}``).
     * ``lexicon_words`` / ``extra_words``: how many of the most frequent words go into the lexicon,
-      and how many more are read only to train the letter-to-sound tree.
+      and how many more are read only to train the letter-to-sound tree (the rest of the
+      vocabulary first, then :func:`extra_vocabulary`).
     * ``vocabulary``: ``[(word, count), ...]`` instead of :func:`harvest_vocabulary` (tests).
     * ``engine``: an object with ``batch(tokens, sep, tail)`` and ``records(text)`` (tests).
 
@@ -708,9 +845,16 @@ def build(out_dir: Optional[str] = None, progress: Optional[ProgressFn] = None, 
     rank = {w: i for i, (w, _) in enumerate(vocab)}
     speak = _speakable(w for w, _ in vocab)
     lex_list = speak[:max(0, int(lexicon_words))]
-    extra_list = speak[len(lex_list):len(lex_list) + max(0, int(extra_words))]
     if not lex_list:
         raise VoiceForgeError('no words were found to build the lexicon from')
+    # more words for the letter-to-sound tree only (they do not change the lexicon or its ranks);
+    # a given vocabulary (tests) gets its inflections only, not this computer's Windows text
+    n_extra = max(0, int(extra_words))
+    pool = speak[len(lex_list):]
+    if len(pool) < n_extra:
+        pr.report(1.0, 'more words for the letter-to-sound rules (Windows message text, inflections)')
+        pool += extra_vocabulary(speak, include_windows=vocabulary is None)
+    extra_list = pool[:n_extra]
 
     # 2. word pronunciations
     pr.stage(0.08, 0.72, 'the engine reads %d words' % (len(lex_list) + len(extra_list)))
@@ -761,6 +905,7 @@ def build(out_dir: Optional[str] = None, progress: Optional[ProgressFn] = None, 
         'vocabulary': len(vocab),
         'lexicon_words': len(words),
         'lexicon_missing': len(missing),
+        'extra_words': len(extra_list),
         'lts_words': len(train),
         'lts_nodes': model.n_nodes(),
         'months': len(tables['month']),

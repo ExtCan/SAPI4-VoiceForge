@@ -71,7 +71,7 @@ class FakeEngine(firstrun._Engine):
         toks = [(s, t[:-1] if t.endswith(',') else t) for s, t in toks]
         toks = [(s, t) for s, t in toks if t not in ('.', '')]
         for i, (s, t) in enumerate(toks):
-            ph = fake_phones(t.rstrip('.') if not re.search(r'[a-z]\.[a-z]', t) else t)
+            ph = self.phones(t, text, i)
             if (self.misread_index is not None and len(toks) > 1 and i == self.misread_index
                     and not text.startswith(firstrun.CARRIER[0])):
                 ph = 'ZH ZH'
@@ -79,6 +79,20 @@ class FakeEngine(firstrun._Engine):
             out += recs(ph)
         out.append({'name': 'SIL'})
         return [out]
+
+    def phones(self, tok, text, index):
+        return fake_phones(tok.rstrip('.') if not re.search(r'[a-z]\.[a-z]', tok) else tok)
+
+
+class MsEngine(FakeEngine):
+    """Reads 'ms.' like the real engine: 'milliseconds' in a list, 'Miz' in front of a name."""
+    LIST = 'M IH1 L AH0 S EH0 K AH0 N D Z'
+    TITLE = 'M IH1 Z'
+
+    def phones(self, tok, text, index):
+        if tok.lower() == 'ms.':
+            return self.TITLE if (index == 0 and text.startswith('Ms. Smith')) else self.LIST
+        return super().phones(tok, text, index)
 
 
 class TestParsing(unittest.TestCase):
@@ -110,6 +124,11 @@ class TestParsing(unittest.TestCase):
         for w in ('and', 'point', 'percent', 'minus', 'oh', 'dollar', 'dollars', 'cent', 'cents'):
             self.assertIn(w, firstrun.SPECIAL_WORDS)       # voiceforge.ms.frontend reads these keys
         self.assertEqual(len(firstrun.MONTHS), 12)
+        self.assertTrue(set(firstrun.NAME_TITLES) <= set(firstrun.ABBREVIATIONS))
+        self.assertIn('ms.', firstrun.NAME_TITLES)
+        # 'dr.' and 'st.' are read before a name with the SPECIAL_WORDS 'doctor' and 'saint'
+        self.assertFalse({'dr.', 'st.'} & set(firstrun.NAME_TITLES))
+        self.assertTrue({'doctor', 'saint', 'drive', 'street'} <= set(firstrun.SPECIAL_WORDS))
 
 
 class TestVocabulary(unittest.TestCase):
@@ -127,6 +146,35 @@ class TestVocabulary(unittest.TestCase):
     def test_speakable_filter(self):
         self.assertEqual(firstrun._speakable(['the', 'xkcd', 'rhythm', "don't", 'a', 'b', 'c3po']),
                          ['the', 'rhythm', "don't", 'a'])
+
+    def test_inflections(self):
+        got = firstrun.inflections(['make', 'carry', 'wish', 'play', 'walk', 'agree', 'runs', 'box', 'walks'])
+        self.assertEqual(got, ['makes', 'maked', 'making', 'carries', 'carried', 'carrying', 'wishes', 'wished',
+                               'wishing', 'plays', 'played', 'playing', 'walked', 'walking', 'agrees', 'agreed',
+                               'agreeing'])                  # 'walks' is already there; short and -s words skipped
+
+    def test_windows_words(self):
+        tmp = tempfile.mkdtemp(prefix='vf_firstrun_')
+        try:
+            text = ('The printer is not ready. Check the printer cable. MyFunctionName xyz '
+                    'The cable is loose here.')
+            with open(os.path.join(tmp, 'fake.dll.mui'), 'wb') as f:
+                f.write(b'MZ\0\0' + text.encode('utf-16-le') + b'\0\0ID_ONLY\0')
+            with open(os.path.join(tmp, 'ignored.txt'), 'wb') as f:
+                f.write('The printer printer printer'.encode('utf-16-le'))
+            got = firstrun.windows_words(min_count=2, root=tmp)
+            self.assertEqual(got, ['the', 'printer', 'is', 'cable'])   # 'check', 'ready'... occur once
+            once = firstrun.windows_words(min_count=1, root=tmp)
+            self.assertEqual(once[:4], ['the', 'printer', 'is', 'cable'])
+            self.assertIn('check', once)
+            self.assertNotIn('myfunctionname', got)         # identifiers are not message text
+            self.assertEqual(firstrun.windows_words(root=os.path.join(tmp, 'missing')), [])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_extra_vocabulary_without_windows(self):
+        self.assertEqual(firstrun.extra_vocabulary(['print', 'cable', 'prints'], include_windows=False),
+                         ['printed', 'printing', 'cables', 'cabled', 'cabling'])
 
     def test_python_docstrings(self):
         n = 0
@@ -150,6 +198,13 @@ class TestCapture(unittest.TestCase):
         self.assertTrue(any(v == 'ZH ZH' for v in plain.values()))
         got = firstrun.capture_tokens(toks, batch=8, threads=3, engine=FakeEngine(misread_index=3), verify=True)
         self.assertEqual(got, {t: fake_phones(t) for t in toks})
+
+    def test_titles_are_read_before_a_name(self):
+        # regression: 'ms.' alone is 'milliseconds'; before a name the engine says 'Miz'
+        eng = MsEngine()
+        self.assertEqual(firstrun.capture_tokens(['ms.', 'mr.'], engine=eng)['ms.'], MsEngine.LIST)
+        self.assertEqual(firstrun.capture_titles(['ms.', 'mr.'], engine=eng), {'ms.': MsEngine.TITLE,
+                                                                               'mr.': fake_phones('mr')})
 
     def test_progress_is_monotonic(self):
         seen = []
@@ -204,6 +259,33 @@ class TestBuild(unittest.TestCase):
         self.assertEqual(sorted(t['words']), sorted(firstrun.SPECIAL_WORDS))
         self.assertEqual(len(t['month']), 12)
         self.assertEqual(t['month']['may'], fake_phones('may'))
+
+    def test_extra_words_use_inflections(self):
+        # regression: the vocabulary alone did not reach lexicon_words + extra_words, so the tree got
+        # fewer words than asked for; now inflections fill the gap
+        rep = firstrun.build(out_dir=self.tmp, vocabulary=self.VOCAB, engine=FakeEngine(), threads=3,
+                             lexicon_words=200, extra_words=300)
+        self.assertEqual(rep['lexicon_words'], 200)
+        self.assertEqual(rep['extra_words'], 300)
+        self.assertEqual(rep['lts_words'], 500)
+        lx = frontend.Lexicon.load(os.path.join(self.tmp, 'lexicon.tsv.gz'))
+        self.assertEqual(len(lx.entries), 200)                   # inflections never go into the lexicon
+
+    def test_ms_title_in_tables_and_front_end(self):
+        firstrun.build(out_dir=self.tmp, vocabulary=self.VOCAB + [('smith', 1), ('here', 1), ('is', 1)],
+                       engine=MsEngine(), threads=2, lexicon_words=263, extra_words=0)
+        with gzip.open(os.path.join(self.tmp, 'frontend_tables.json.gz'), 'rt', encoding='utf-8') as f:
+            t = json.load(f)
+        self.assertEqual(t['abbrev']['ms.'], MsEngine.TITLE)
+        self.assertEqual(t['abbrev']['mr.'], fake_phones('mr'))
+        try:
+            with mock.patch.object(frontend, 'DATA_DIR', self.tmp):
+                firstrun.clear_caches()
+                words = frontend.text_to_phones('Ms. Smith is here.')
+            self.assertEqual(words[0].phones, MsEngine.TITLE.split())
+            self.assertEqual(words[1].phones, fake_phones('smith').split())
+        finally:
+            firstrun.clear_caches()
 
     def test_skips_when_present_unless_forced(self):
         for n in firstrun.BUILT_FILES:
@@ -314,6 +396,9 @@ class TestRealEngine(unittest.TestCase):
         self.assertEqual(got.get('B'), 'B IY1')
         self.assertTrue(got.get('2nd', '').startswith('S EH1 K'))
         self.assertIn('#', got.get('1999', '') + ' #')
+
+    def test_ms_title(self):
+        self.assertEqual(firstrun.capture_titles(['ms.']), {'ms.': 'M IH1 Z'})
 
     def test_words_batch(self):
         eng = firstrun._Engine()

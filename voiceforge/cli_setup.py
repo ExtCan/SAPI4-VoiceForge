@@ -36,9 +36,12 @@ def _add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument('--force', action='store_true', help='rebuild even when the data is already there')
     p.add_argument('--out', metavar='DIR', help='write the files to DIR instead of voiceforge/ms/data '
                                                 '(the offline front end only reads voiceforge/ms/data)')
-    p.add_argument('--threads', type=int, default=4, help='engine renders in parallel (default 4)')
+    p.add_argument('--threads', type=int, default=None, metavar='N',
+                   help='engine renders in parallel (default: the number of CPU cores minus 1, 2 to 8)')
     p.add_argument('--words', type=int, default=None, metavar='N',
                    help='words in the lexicon, most frequent first (default 20000)')
+    p.add_argument('--extra-words', type=int, default=None, metavar='N',
+                   help='further words read only to train the letter-to-sound rules (default 40000)')
     p.add_argument('--json', action='store_true', help='print a JSON report')
 
 
@@ -48,7 +51,7 @@ def register(subparsers) -> argparse.ArgumentParser:
         'setup', help='first run: build the offline pronunciation data from your own Microsoft engine',
         description='Build the offline pronunciation data (lexicon, letter-to-sound rules, number and '
                     'abbreviation readings) from your own copy of the Microsoft SAPI 4 engine. VoiceForge '
-                    'does not ship this engine-derived data; it is made on your computer in 1-3 minutes. '
+                    'does not ship this engine-derived data; it is made on your computer in a few minutes. '
                     'Needed by the offline speaking path, singing lyrics, the speech editor\'s offline mode '
                     'and the guided adapt script.',
         formatter_class=_Fmt, parents=[_common()],
@@ -103,11 +106,13 @@ def cmd_setup(args) -> int:
         elif not quiet:
             print(st.summary + ' Use --force to rebuild it.')
         return 0
-    kw = {'threads': max(1, int(getattr(args, 'threads', 4) or 4)), 'force': True}
+    kw = {'threads': max(1, int(getattr(args, 'threads', None) or firstrun.DEFAULT_THREADS)), 'force': True}
     if getattr(args, 'words', None):
         kw['lexicon_words'] = int(args.words)
+    if getattr(args, 'extra_words', None) is not None:
+        kw['extra_words'] = max(0, int(args.extra_words))
     if not quiet and not as_json:
-        print('Building the offline pronunciation data from your Microsoft engine (about 1-3 minutes)...',
+        print('Building the offline pronunciation data from your Microsoft engine (a few minutes)...',
               file=sys.stderr, flush=True)
     try:
         rep = firstrun.build(out_dir=getattr(args, 'out', None), progress=_Printer(quiet), **kw)
@@ -117,8 +122,9 @@ def cmd_setup(args) -> int:
     if as_json:
         print(json.dumps(rep, indent=1))
     elif not quiet:
-        print('Done in %.0f s: %d words in the lexicon, letter-to-sound rules with %d nodes, written to %s'
-              % (rep.get('seconds', 0), rep.get('lexicon_words', 0), rep.get('lts_nodes', 0), rep.get('out_dir')))
+        print('Done in %.0f s: %d words in the lexicon, letter-to-sound rules from %d words (%d nodes), '
+              'written to %s' % (rep.get('seconds', 0), rep.get('lexicon_words', 0), rep.get('lts_words', 0),
+                                 rep.get('lts_nodes', 0), rep.get('out_dir')))
     return 0
 
 
