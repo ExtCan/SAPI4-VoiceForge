@@ -170,8 +170,23 @@ def data_dir() -> str:
     return frontend.DATA_DIR
 
 
+def _sam_available() -> bool:
+    """Stock Sam is unpacked, installed, or can be unpacked from the pack (no side effects)."""
+    stem, fstem = getattr(paths, '_MS_STOCK', {}).get('sam', ('vSamVoiceInstaller', 'sam'))
+    root = paths.extracted_root()
+    if root and os.path.isfile(os.path.join(root, stem, fstem + '.vce')):
+        return True
+    d = paths.installed_ms_engine_dir()
+    if d and os.path.isfile(os.path.join(d, fstem + '.vce')):
+        return True
+    return paths.pack_root() is not None                     # stock_ms_voice() unpacks it on demand
+
+
 def can_build() -> Tuple[bool, str]:
-    """(True, '') when :func:`build` can run here; otherwise (False, the reason)."""
+    """(True, '') when :func:`build` can run here; otherwise (False, the reason).
+
+    Quick and free of side effects (it neither builds sapi4render nor unpacks installers; :func:`build`
+    does both when needed), so the desktop program can call it when it shows the Home page."""
     if os.name != 'nt':
         return False, 'the original Microsoft engine runs on Windows only'
     try:
@@ -179,18 +194,19 @@ def can_build() -> Tuple[bool, str]:
     except Exception as e:                                   # pragma: no cover - broken install
         return False, 'the engine bridge could not be loaded (%s)' % e
     try:
-        if not sapi4.exe_path(build=False) and not sapi4.exe_path(build=True):
-            return False, ('tools/sapi4render/sapi4render.exe is missing (build it with tools/sapi4render/'
-                           'build.cmd, or use the release zip, which includes it)')
+        if not sapi4.exe_path(build=False):
+            buildable = bool(paths.vcvars32()) and os.path.isfile(
+                os.path.join(paths.TOOLS_DIR, 'sapi4render', 'build.cmd'))
+            if not buildable:
+                return False, ('tools/sapi4render/sapi4render.exe is missing (build it with tools/sapi4render/'
+                               'build.cmd, or use the release zip, which includes it)')
     except Exception as e:
         return False, 'sapi4render is not usable (%s)' % e
-    if not (paths.sapi4_runtime_dll() or paths.msttssyn_dll()):
+    if not (paths.sapi4_runtime_dll() or paths.msttssyn_dll() or paths.pack_root()):
         return False, ('the Microsoft SAPI 4 engine (msttssyn.dll) was not found: install the Microsoft voices '
-                       'or unpack your copy of the MS Agent voice installers (VOICEFORGE_PACK)')
-    try:
-        paths.stock_ms_voice('sam')
-    except (OSError, KeyError) as e:
-        return False, 'the stock Sam voice was not found (%s)' % e
+                       'or put VoiceForge next to your copy of the MS Agent voice installers (VOICEFORGE_PACK)')
+    if not _sam_available():
+        return False, 'the stock Sam voice was not found (install the Microsoft voices or set VOICEFORGE_PACK)'
     return True, ''
 
 
