@@ -1,0 +1,25 @@
+# VoiceForge manual
+
+These pages are the manual of the VoiceForge desktop program (the Manual page inside the program shows the same text, with links that open the program's pages). They are generated from `voiceforge/gui/manual/*.md`; edit those and run `python -m voiceforge.gui.manual docs/manual`.
+
+- [Getting started](01-getting-started.md)
+- [Your first voice in five minutes](02-first-voice.md)
+- [Designing voices](03-designing.md)
+- [Presets](04-presets.md)
+- [Editing units and recording](05-units-and-recording.md)
+- [Adapting a voice to your own](06-adapting.md)
+- [Variants and effects](07-variants-and-effects.md)
+- [Identity and GUIDs](08-identity-and-guids.md)
+- [Building and installing for MS Agent](09-build-and-install.md)
+- [Character voices with TTS3000](10-character-voices-tts3000.md)
+- [Character voices with TruVoice](11-character-voices-truvoice.md)
+- [Using a character voice in MS Agent](12-character-voice-in-ms-agent.md)
+- [Troubleshooting](13-troubleshooting.md)
+- [Glossary](14-glossary.md)
+- [Effects and Fantasia X](15-effects-and-fantasia-x.md)
+- [Singing](16-singing.md)
+- [Speech editor: directing a line word by word](17-speech-editor.md)
+- [Morphing two voices](18-morph.md)
+- [Dictionary: teaching the engines new words](19-dictionary.md)
+- [Extreme values mode](20-extreme-mode.md)
+- [Testing with an MS Agent character](21-ms-agent-testing.md)
