@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="vf-token" content="{{TOKEN}}">
+<meta name="color-scheme" content="light dark">
+<title>VoiceForge Studio</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the panel</a>
+<header class="topbar">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7"></rect><path d="M6 17h3l2-7 4 14 3-10 2 5h6"></path></svg>
+    <div>
+      <h1>VoiceForge Studio</h1>
+      <p class="sub">Design voices for the 1999 MS Agent engines &middot; v{{VERSION}}</p>
+    </div>
+  </div>
+  <div class="current">
+    <label for="current-voice">Current voice</label>
+    <select id="current-voice" aria-describedby="current-hint"><option value="">(open a voice in the Library)</option></select>
+    <span id="current-hint" class="hint"></span>
+  </div>
+  <div class="status" id="engine-status" aria-live="polite"></div>
+  <button type="button" class="icon-btn" id="theme-btn" aria-label="Switch colour theme" title="Theme: auto / light / dark">&#9680;</button>
+</header>
+
+<div class="layout">
+<nav class="tabs" role="tablist" aria-label="Studio panels" aria-orientation="vertical">
+  <button role="tab" id="tab-library" aria-controls="panel-library" aria-selected="true">Library</button>
+  <button role="tab" id="tab-designer" aria-controls="panel-designer" aria-selected="false" tabindex="-1">Designer</button>
+  <button role="tab" id="tab-units" aria-controls="panel-units" aria-selected="false" tabindex="-1">Units</button>
+  <button role="tab" id="tab-adapt" aria-controls="panel-adapt" aria-selected="false" tabindex="-1">Adapt</button>
+  <button role="tab" id="tab-variants" aria-controls="panel-variants" aria-selected="false" tabindex="-1">Variants &amp; effects</button>
+  <button role="tab" id="tab-identity" aria-controls="panel-identity" aria-selected="false" tabindex="-1">Identity</button>
+  <button role="tab" id="tab-build" aria-controls="panel-build" aria-selected="false" tabindex="-1">Build &amp; install</button>
+  <button role="tab" id="tab-lh" aria-controls="panel-lh" aria-selected="false" tabindex="-1">L&amp;H voices</button>
+</nav>
+
+<main id="main" tabindex="-1">
+
+<!-- ============================== LIBRARY ============================== -->
+<section class="panel" id="panel-library" role="tabpanel" aria-labelledby="tab-library">
+  <div class="panel-head">
+    <h2>Library</h2>
+    <p>Open a voice to work on it. Stock voices come from the pack; everything you design or open stays in this session.</p>
+  </div>
+  <div class="cards" id="stock-cards" aria-label="Stock Microsoft voices"></div>
+
+  <div class="grid2">
+    <div class="box">
+      <h3>Session voices</h3>
+      <div id="session-list" class="list" aria-live="polite"><p class="empty">Nothing open yet.</p></div>
+    </div>
+    <div class="box">
+      <h3>Quick listen</h3>
+      <label for="quick-text">Text</label>
+      <textarea id="quick-text" rows="3">Hello! I am an MS Agent voice, rebuilt by VoiceForge.</textarea>
+      <div class="row">
+        <label for="quick-engine" class="inline">Engine</label>
+        <select id="quick-engine" class="engine-select"></select>
+        <button type="button" class="primary" id="quick-speak">Speak with the current voice</button>
+      </div>
+      <div id="quick-out" class="out" aria-live="polite"></div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="box">
+      <h3>Open a file or project</h3>
+      <label for="open-path">Path to a .vce file or a project folder (*.vfvoice)</label>
+      <div class="row">
+        <input id="open-path" type="text" placeholder="C:\voices\kiddo.vce" spellcheck="false" autocomplete="off">
+        <button type="button" id="open-path-btn">Open</button>
+      </div>
+      <label for="upload-vce">Or upload a .vce (and optionally its .cfg)</label>
+      <div class="row">
+        <input id="upload-vce" type="file" accept=".vce">
+        <input id="upload-cfg" type="file" accept=".cfg" aria-label="Optional .cfg file">
+        <button type="button" id="upload-btn">Upload</button>
+      </div>
+      <div id="open-msg" class="msg" aria-live="polite"></div>
+      <h3>Projects found</h3>
+      <div id="project-list" class="list"><p class="empty">No project folders found yet.</p></div>
+    </div>
+    <div class="box">
+      <h3>Installed SAPI 4 voices</h3>
+      <p class="hint">Asks the original engines which voices are installed on this computer (takes a few seconds).</p>
+      <button type="button" id="installed-btn">List installed voices</button>
+      <div id="installed-list" class="list scroll" aria-live="polite"></div>
+      <h3>L&amp;H TTS3000 voices in the pack</h3>
+      <div id="lh-chips" class="chips"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================== DESIGNER ============================== -->
+<section class="panel" id="panel-designer" role="tabpanel" aria-labelledby="tab-designer" hidden>
+  <div class="panel-head">
+    <h2>Designer</h2>
+    <p>Every slider edits numbers the original engine reads, so the result is a real voice MS Agent can load. Cheap edits (pitch, tempo, loudness, effects) apply in about a second; vocal tract and breath edits take 5&ndash;25&nbsp;s.</p>
+  </div>
+  <div class="grid2">
+    <div class="box">
+      <h3>Start from</h3>
+      <label for="d-base">Base voice</label>
+      <select id="d-base" class="voice-select"></select>
+      <label for="d-preset">Preset</label>
+      <div class="row">
+        <select id="d-preset"><option value="">(none: start neutral)</option></select>
+        <button type="button" id="d-preset-load">Load preset</button>
+      </div>
+      <p id="d-preset-desc" class="hint" aria-live="polite"></p>
+      <div class="row">
+        <button type="button" id="d-reset">Reset all</button>
+        <button type="button" id="d-save-json">Download design JSON</button>
+        <label class="file-btn">Load design JSON<input type="file" id="d-load-json" accept=".json"></label>
+      </div>
+    </div>
+    <div class="box">
+      <h3>Identity of the new voice</h3>
+      <div class="form2">
+        <label for="d-name">Name</label><input id="d-name" type="text" placeholder="(base name + Design)" autocomplete="off">
+        <label for="d-gender">Gender</label><select id="d-gender"><option value="">(keep)</option><option>male</option><option>female</option><option>neutral</option></select>
+        <label for="d-age">Age</label><select id="d-age"><option value="">(keep)</option></select>
+        <label for="d-style">Style</label><input id="d-style" type="text" placeholder="(keep)" autocomplete="off">
+        <label for="d-speaker">Speaker</label><input id="d-speaker" type="text" placeholder="(keep)" autocomplete="off">
+      </div>
+    </div>
+  </div>
+
+  <div class="box">
+    <h3>Voice parameters</h3>
+    <div id="d-sliders" class="sliders"></div>
+    <details>
+      <summary>Advanced</summary>
+      <div class="form2 wide">
+        <label for="d-base_pitch_hz">Base pitch (Hz)</label><input id="d-base_pitch_hz" type="number" min="30" max="1000" step="1" placeholder="(keep)">
+        <label for="d-period_scale">Stored periods (x)</label><input id="d-period_scale" type="number" min="0.25" max="4" step="0.01" placeholder="(automatic)">
+        <label for="d-formant_method">Formant method</label><select id="d-formant_method"><option value="envelope">envelope (default)</option><option value="lsf">lsf (exact, small shifts only)</option></select>
+        <label for="d-formant_warp">Formant warp</label><input id="d-formant_warp" type="text" placeholder="Hz:Hz pairs, e.g. 500:800, 1500:1300" spellcheck="false">
+        <label for="d-excitation_eq">Excitation EQ</label><input id="d-excitation_eq" type="text" placeholder="Hz:dB pairs, e.g. 250:-6, 2500:6" spellcheck="false">
+        <label for="d-seed">Random seed</label><input id="d-seed" type="number" min="0" step="1" value="1">
+        <span></span><label class="check"><input id="d-level_compensation" type="checkbox" checked> keep frame levels under formant / EQ edits</label>
+        <span></span><label class="check"><input id="d-keep_variants" type="checkbox" checked> keep the base voice's variants</label>
+      </div>
+      <h4>Duration by phone class</h4>
+      <div id="d-classes" class="sliders small"></div>
+    </details>
+    <details>
+      <summary>Effects variants to add</summary>
+      <p class="hint">Each line becomes an extra engine mode: <code>NAME = effect, effect</code> &mdash; for example <code>{name} on the Phone = telephone, gain:3</code>. Effects are listed in the Variants panel.</p>
+      <textarea id="d-variants" rows="3" spellcheck="false" placeholder="{name} in the Hall = hall" aria-label="Effect variants, one per line: NAME = effect, effect"></textarea>
+    </details>
+  </div>
+
+  <div class="box">
+    <h3>Preview</h3>
+    <label for="d-text">Text</label>
+    <textarea id="d-text" rows="2">The quick brown fox jumps over the lazy dog, and my voice is brand new.</textarea>
+    <div class="row">
+      <label for="d-engine" class="inline">Engine</label>
+      <select id="d-engine" class="engine-select"></select>
+      <label class="check"><input id="d-ab" type="checkbox" checked> A/B with the base voice</label>
+      <button type="button" class="primary" id="d-run">Design &amp; preview</button>
+    </div>
+    <div id="d-progress" class="progress-host" aria-live="polite"></div>
+    <div id="d-msg" class="msg" aria-live="polite"></div>
+    <div id="d-out" class="out"></div>
+  </div>
+</section>
+
+<!-- ============================== UNITS ============================== -->
+<section class="panel" id="panel-units" role="tabpanel" aria-labelledby="tab-units" hidden>
+  <div class="panel-head">
+    <h2>Units</h2>
+    <p>A Microsoft voice is a few thousand short recorded sound units (one per phone in context). Browse them, listen, and replace any unit with your own recording.</p>
+  </div>
+  <p class="needs-voice hint">Open a voice in the Library first.</p>
+  <div class="grid-units">
+    <div class="box">
+      <h3>Find units</h3>
+      <label for="u-q">Phone label (AA1, IY1[3], S, #1234, S*)</label>
+      <div class="row">
+        <input id="u-q" type="search" placeholder="AA1" spellcheck="false" autocomplete="off">
+        <button type="button" id="u-search">Search</button>
+      </div>
+      <label for="u-text">Or: units a sentence uses</label>
+      <div class="row">
+        <input id="u-text" type="text" placeholder="Hello world" autocomplete="off">
+        <button type="button" id="u-text-btn">Show</button>
+      </div>
+      <div id="u-msg" class="msg" aria-live="polite"></div>
+      <div id="u-phones" class="chips small" aria-label="Phones"></div>
+      <div class="table-wrap scroll tall"><table id="u-table" class="data"><caption class="sr">Units</caption>
+        <thead><tr><th scope="col">Unit</th><th scope="col">Label</th><th scope="col">Frames</th><th scope="col">ms</th><th scope="col">Voiced</th></tr></thead>
+        <tbody></tbody></table></div>
+      <div class="row pager"><button type="button" id="u-prev">Previous</button><span id="u-page" class="hint"></span><button type="button" id="u-next">Next</button></div>
+    </div>
+    <div class="box" id="u-detail">
+      <h3 id="u-title">Select a unit</h3>
+      <div id="u-stats" class="stats"></div>
+      <figure><figcaption>Waveform (frame boundaries marked)</figcaption><canvas id="u-wave" height="120" role="img" aria-label="Waveform of the unit"></canvas></figure>
+      <figure><figcaption>Spectrogram (0&ndash;11 kHz)</figcaption><canvas id="u-spec" height="160" role="img" aria-label="Spectrogram of the unit"></canvas></figure>
+      <figure><figcaption>LSF tracks (Hz) and stored F0</figcaption><canvas id="u-lsf" height="160" role="img" aria-label="Line spectral frequency tracks"></canvas></figure>
+      <div id="u-audio" class="out"></div>
+      <h4>Replace this unit</h4>
+      <p class="hint">Say just this sound (for a vowel: hold it briefly). Any WAV works; it is resampled to 22&nbsp;kHz and encoded into the voice's own codebooks.</p>
+      <div class="row">
+        <button type="button" id="u-rec" class="rec" aria-pressed="false">Record</button>
+        <label class="file-btn">Upload WAV<input type="file" id="u-file" accept="audio/*,.wav"></label>
+        <span id="u-take" class="hint"></span>
+      </div>
+      <div id="u-take-audio"></div>
+      <div class="row"><button type="button" class="primary" id="u-replace" disabled>Replace unit</button></div>
+      <div id="u-progress" class="progress-host" aria-live="polite"></div>
+      <div id="u-rmsg" class="msg" aria-live="polite"></div>
+      <div id="u-rout" class="out"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================== ADAPT ============================== -->
+<section class="panel" id="panel-adapt" role="tabpanel" aria-labelledby="tab-adapt" hidden>
+  <div class="panel-head">
+    <h2>Adapt: make it sound like you</h2>
+    <p>Record a few sentences. VoiceForge renders the current voice saying the same text with the original engine, compares, and moves pitch, vocal-tract length, tilt, tempo, level and per-sound spectra towards your recordings.</p>
+  </div>
+  <p class="needs-voice hint">Open a voice in the Library first (a voice of your own gender works best).</p>
+  <div class="box">
+    <h3>Prompts</h3>
+    <div id="a-rows" class="prompts"></div>
+    <div class="row"><button type="button" id="a-add">Add a prompt</button></div>
+  </div>
+  <div class="box">
+    <h3>Settings</h3>
+    <div class="form2">
+      <label for="a-strength">Strength</label>
+      <div class="slider-line"><input id="a-strength" type="range" min="0.1" max="1.5" step="0.05" value="1"><output for="a-strength" id="a-strength-out">1.00</output></div>
+      <label for="a-name">New voice name</label><input id="a-name" type="text" placeholder="(current name + Adapted)" autocomplete="off">
+      <span></span><label class="check"><input id="a-replace" type="checkbox"> also replace the units I spoke with my audio (slower, about 5 minutes)</label>
+    </div>
+    <div class="row"><button type="button" class="primary" id="a-run">Adapt</button></div>
+    <div id="a-progress" class="progress-host" aria-live="polite"></div>
+    <div id="a-msg" class="msg" aria-live="polite"></div>
+    <div id="a-out" class="out"></div>
+  </div>
+</section>
+
+<!-- ============================== VARIANTS ============================== -->
+<section class="panel" id="panel-variants" role="tabpanel" aria-labelledby="tab-variants" hidden>
+  <div class="panel-head">
+    <h2>Variants &amp; effects</h2>
+    <p>Variants are extra engine modes of the same voice with audio effects (whisper, filters, reverb, monotone) and their own pitch or reference speed. MS Agent selects a variant by its GUID; a tagged variant also answers to <code>\Chr="Tag"\</code> inside the text.</p>
+  </div>
+  <p class="needs-voice hint">Open a voice in the Library first.</p>
+  <div class="box">
+    <h3>Variants of the current voice</h3>
+    <p id="v-inherit" class="hint"></p>
+    <div class="table-wrap"><table id="v-table" class="data"><caption class="sr">Variants</caption>
+      <thead><tr><th scope="col">#</th><th scope="col">Name</th><th scope="col">Mode</th><th scope="col">Effects</th><th scope="col">Pitch / rate</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
+      <tbody></tbody></table></div>
+    <div id="v-msg" class="msg" aria-live="polite"></div>
+    <div id="v-out" class="out"></div>
+  </div>
+  <div class="box">
+    <h3>Add a variant</h3>
+    <div class="form2">
+      <label for="v-name">Name</label><input id="v-name" type="text" value="{name} on the Radio" autocomplete="off">
+      <span class="flabel" id="v-chips-label">Effects</span><div><div id="v-chips" class="chips toggle" role="group" aria-labelledby="v-chips-label"></div></div>
+      <label for="v-reverb">Reverb</label><select id="v-reverb"><option value="">(none)</option></select>
+      <label for="v-param">More effects</label><input id="v-param" type="text" placeholder="e.g. bandpass:300:3400, gain:3, resonator:700:60" spellcheck="false">
+      <label for="v-tag">Chr tag</label><input id="v-tag" type="text" placeholder="e.g. Radio (then \Chr=&quot;Radio&quot;\ selects it)" autocomplete="off">
+      <span></span><label class="check"><input id="v-hidden" type="checkbox"> hidden: no own mode, reachable only through the tag</label>
+      <label for="v-pitch">Pitch factor</label><input id="v-pitch" type="number" min="0.25" max="4" step="0.05" placeholder="1.0">
+      <label for="v-speed">Reference speed (words/min)</label><input id="v-speed" type="number" min="30" max="400" step="1" placeholder="(inherit)" aria-describedby="v-speed-help">
+      <span></span><p class="hint" id="v-speed-help">Not a tempo control: a variant always speaks at the voice's own tempo. This is the speed the engine assumes the mode speaks at, so it changes how absolute speed requests (<code>\Spd=N\</code>, an MS Agent character's speed) sound: a higher value makes them slower. For a faster or slower voice use the Designer's Duration slider.</p>
+    </div>
+    <p id="v-effects-desc" class="hint" aria-live="polite"></p>
+    <div class="row"><button type="button" class="primary" id="v-add">Add variant</button></div>
+  </div>
+</section>
+
+<!-- ============================== IDENTITY ============================== -->
+<section class="panel" id="panel-identity" role="tabpanel" aria-labelledby="tab-identity" hidden>
+  <div class="panel-head">
+    <h2>Identity</h2>
+    <p>What SAPI 4 programs show and select. The mode GUID is what MS Agent uses (<code>Character.TTSModeID</code>); every voice you install needs its own.</p>
+  </div>
+  <p class="needs-voice hint">Open a voice in the Library first.</p>
+  <div class="box">
+    <form id="i-form" class="form2" novalidate>
+      <label for="i-name">Name</label><input id="i-name" type="text" required autocomplete="off">
+      <label for="i-gender">Gender</label><select id="i-gender"><option>male</option><option>female</option><option>neutral</option></select>
+      <label for="i-age">Age (TTSAGE)</label><div class="row tight"><select id="i-age-preset" aria-label="Age preset"></select><input id="i-age" type="number" min="0" max="200" step="1" aria-label="Age value"></div>
+      <label for="i-speaker">Speaker</label><input id="i-speaker" type="text" autocomplete="off">
+      <label for="i-style">Style</label><input id="i-style" type="text" autocomplete="off">
+      <label for="i-pitch">Base pitch (Hz)</label><input id="i-pitch" type="number" min="30" max="1000" step="1">
+      <label for="i-speed">Reference speed (words/min)</label><input id="i-speed" type="number" min="30" max="400" step="1" aria-describedby="i-speed-help">
+      <span></span><label class="check"><input id="i-retime" type="checkbox"> also change the tempo to match (scales every phone duration)</label>
+      <span></span><p class="hint" id="i-speed-help">On its own this value does not change how fast the voice speaks: it is the speed the engine assumes, so it changes how absolute speed requests (<code>\Spd=N\</code>, an MS Agent character's speed) sound; a higher value makes them slower. Tick the box to retime the voice as well, so it really speaks at the new speed.</p>
+      <span class="flabel" id="i-guid-label">Mode GUID</span><div class="row tight" role="group" aria-labelledby="i-guid-label"><code id="i-guid" class="guid"></code><button type="button" id="i-copy-guid" aria-label="Copy the mode GUID">Copy</button></div>
+      <span></span><label class="check"><input id="i-newguid" type="checkbox"> give the voice a new GUID (and its variants new ones)</label>
+    </form>
+    <div class="row"><button type="button" class="primary" id="i-save">Save identity</button></div>
+    <div id="i-msg" class="msg" aria-live="polite"></div>
+  </div>
+</section>
+
+<!-- ============================== BUILD ============================== -->
+<section class="panel" id="panel-build" role="tabpanel" aria-labelledby="tab-build" hidden>
+  <div class="panel-head">
+    <h2>Build &amp; install</h2>
+    <p>Check the voice against the engine's rules, download it, and create the administrator script that installs it next to the original engine. Studio itself never installs anything.</p>
+  </div>
+  <p class="needs-voice hint">Open a voice in the Library first.</p>
+  <div class="grid2">
+    <div class="box">
+      <h3>Validate</h3>
+      <button type="button" id="b-validate">Validate the current voice</button>
+      <div id="b-valid" class="out" aria-live="polite"></div>
+      <h3>Download</h3>
+      <div class="row wrap" id="b-downloads"></div>
+      <h3>Save as a project folder</h3>
+      <label for="b-dir">Folder (empty = the VoiceForge work folder)</label>
+      <div class="row"><input id="b-dir" type="text" placeholder="C:\voices\projects" spellcheck="false"><button type="button" id="b-project">Save project</button></div>
+      <div id="b-pmsg" class="msg" aria-live="polite"></div>
+    </div>
+    <div class="box">
+      <h3>Install for MS Agent</h3>
+      <label class="check"><input id="b-cfg" type="checkbox" checked> include the variants (.cfg)</label>
+      <div class="row"><button type="button" class="primary" id="b-install">Create install script</button></div>
+      <div id="b-imsg" class="msg" aria-live="polite"></div>
+      <div id="b-iout" class="out"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================== L&H ============================== -->
+<section class="panel" id="panel-lh" role="tabpanel" aria-labelledby="tab-lh" hidden>
+  <div class="panel-head">
+    <h2>L&amp;H TTS3000 voices</h2>
+    <p>The character voices of the pack (9 languages). Edits produce a patched copy of the voice DLL; previews run the original DLL through the harness, or the language's SAPI 4 engine for text.</p>
+  </div>
+  <div class="box">
+    <div class="row">
+      <label for="lh-lang" class="inline">Language</label><select id="lh-lang"></select>
+      <label for="lh-gender" class="inline">Voice</label><select id="lh-gender"><option>male</option><option>female</option></select>
+      <button type="button" class="primary" id="lh-open">Open</button>
+    </div>
+    <div id="lh-info" class="stats" aria-live="polite"></div>
+    <div id="lh-msg" class="msg" aria-live="polite"></div>
+  </div>
+  <div id="lh-editor" hidden>
+    <div class="grid2">
+      <div class="box">
+        <h3>Whole voice</h3>
+        <div id="lh-sliders" class="sliders"></div>
+        <label for="lh-formant-method">Formant method</label>
+        <select id="lh-formant-method"><option value="auto">auto (LSF down, spectral refit up)</option><option value="lsf">lsf</option><option value="spectral">spectral</option></select>
+      </div>
+      <div class="box">
+        <h3>Speaker presets</h3>
+        <p class="hint">The engine's 9 speaker presets: rate offset (-8..3, lower = slower) and pitch offset (48 = one octave).</p>
+        <div class="table-wrap"><table id="lh-speakers" class="data compact"><caption class="sr">Speaker presets</caption>
+          <thead><tr><th scope="col">Preset</th><th scope="col">Rate</th><th scope="col">Pitch</th></tr></thead><tbody></tbody></table></div>
+      </div>
+    </div>
+    <div class="box" id="lh-vq-box">
+      <h3>Voice quality (voice source per preset)</h3>
+      <p class="hint">Glottal source floats of the English voices: tilt (higher = brighter, quieter), p4 scale (breath), open quotients, shimmer, jitter.</p>
+      <div class="table-wrap"><table id="lh-vq" class="data compact"><caption class="sr">Voice quality</caption><thead></thead><tbody></tbody></table></div>
+    </div>
+    <div class="box">
+      <h3>Preview and build</h3>
+      <div class="form2">
+        <label for="lh-mode">Preview with</label>
+        <select id="lh-mode"><option value="phones">phones: original DLL (exact)</option><option value="text">text: L&amp;H SAPI 4 engine</option><option value="python">phones: python (approximate, offline)</option></select>
+        <label for="lh-phones">Phones</label><input id="lh-phones" type="text" spellcheck="false" autocomplete="off">
+        <label for="lh-text">Text</label><input id="lh-text" type="text" value="Good morning, how are you today?" autocomplete="off">
+        <label for="lh-speaker">Speaker preset</label><select id="lh-speaker"></select>
+        <label for="lh-rate">Rate step</label><input id="lh-rate" type="number" min="1" max="9" value="5">
+        <label for="lh-pitch">Pitch step</label><input id="lh-pitch" type="number" min="1" max="9" value="5">
+        <label for="lh-effect">Effect</label><select id="lh-effect"></select>
+      </div>
+      <div class="row">
+        <button type="button" class="primary" id="lh-preview">Preview (A original / B edited)</button>
+        <button type="button" id="lh-build">Build patched DLL</button>
+        <button type="button" id="lh-install">Create install script</button>
+        <button type="button" id="lh-reset">Reset edits</button>
+      </div>
+      <div id="lh-progress" class="progress-host" aria-live="polite"></div>
+      <div id="lh-pmsg" class="msg" aria-live="polite"></div>
+      <div id="lh-out" class="out"></div>
+    </div>
+  </div>
+</section>
+
+</main>
+</div>
+
+<div id="tasks" class="tasks" aria-live="polite" aria-label="Background tasks"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<noscript><p class="noscript">VoiceForge Studio needs JavaScript.</p></noscript>
+</body>
+</html>
