@@ -1,0 +1,79 @@
+# Changelog
+
+All notable changes to VoiceForge are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[semantic versioning](https://semver.org/).
+
+## [1.0.0] - 2026-12-01
+
+The first public release. VoiceForge was built in three rounds before it was published; this entry
+sums them up.
+
+### Round 1: the toolkit (library, command line, Studio)
+
+* **Pack unpacking**: all 20 installers of the MS Agent Beginner Pack, with a pure-Python CAB/LZX
+  decoder (`voiceforge unpack`).
+* **Microsoft SAPI 4 voices** (Sam, Mary, Mike, `msttssyn.dll` 4.0.4.2512):
+  * OLE compound-file reader and writer; `Inventory`, `PhoneFile`, `TreeImage`, `Senone`,
+    `AltUnits`, `VcHeader` and the `.cfg` effect variants, all with byte-exact round trips;
+  * decompile a voice into an editable project folder (JSON, CSV, NPZ) and compile it back;
+  * a synthesis back end that reproduces the engine's output bit for bit;
+  * three speaking paths: `engine` (the original DLL), `hybrid` (engine front end + VoiceForge
+    back end, identical output) and `python` (offline front end and prosody model);
+  * voice design: pitch, tempo, vocal-tract length, formant warps, bandwidth, tilt, EQ,
+    breathiness, roughness, loudness and identity, with 13 presets;
+  * effect variants (whisper, FIR/IIR filters, the seven reverbs, monotone) as extra modes;
+  * replace any acoustic unit with your own recording; adapt a voice to a few recorded sentences.
+* **L&H TTS3000 voice fonts** (18 DLLs, 9 languages): decode and re-encode all 26,711 segments
+  bit-exactly, formant, speaker-preset, voice-quality, pitch and volume edits, and patched DLLs that
+  the original language engines load (PE section growth, relocations, checksum).
+* **Engine bridges**: `tools/sapi4render` (renders any SAPI 4 voice, also unregistered voice files,
+  with a read-only registry guard) and `tools/vfharness` (drives L&H voice DLLs directly).
+* **Safe installs**: VoiceForge writes administrator PowerShell scripts (and undo scripts); it never
+  installs anything itself.
+* Command line `voiceforge ...` and **VoiceForge Studio**, an offline local web app.
+
+### Round 2: the desktop program and character voices
+
+* **The desktop program** (`VoiceForge.exe` or `voiceforge gui`): a native Tkinter program with
+  Home, Library, Designer, Units, Adapt, Variants & Effects, Identity, Build & Install, Character
+  Voices and Manual pages; a tooltip on every control; background jobs with progress and Cancel;
+  light and dark themes; a built-in, searchable manual.
+* `VoiceForge.exe`: a small native launcher (`tools/launcher`) that finds a suitable Python.
+* **Character Voices**: L&H TTS3000 and L&H TruVoice voices for MS Agent characters, with presets,
+  sliders, preview, build and MS Agent settings; TruVoice support (`voiceforge.tv`) with the engine's
+  measured parameter limits; `tools/lhtext` speaks TTS3000 text through the pack's own runtime.
+
+### Round 3: effects, Fantasia X, performance tools and the release
+
+* **Effects** (`voiceforge.fx`, numpy) and the same effects in C (`tools/fantasiax/fxdsp`), with
+  parity tests: pitch shift, vibrato, tremolo, autotune, monotone in a set key, chorus, harmony,
+  bitcrush, ring modulation, shout, hysterical laughing, crying, rasp, whisper, echo, reverb, EQ,
+  telephone, radio, underwater, boing, deranged and sing; 21 presets in the style of the old
+  novelty voices (Laughing, Sheep, Underwater, Spring, Deranged, Alien trio, Ring-mod robot, Bell
+  choir, Organ chant, Funeral singer, Victory singer, Cello song, Raspy old man, Whisper, Shouting,
+  Crying, Hysterical, Autotune pop, Robot monotone in A, Chipmunk chorus, 8-bit).
+* **Fantasia X**: a 32-bit SAPI 4 engine that runs an original voice and applies effects live, so
+  MS Agent characters can use them, with word and mouth-shape events passed through. A starter set
+  of 20 voices; previews without installing; administrator install scripts.
+* **MS Agent lip-sync audio**: reads and writes the LWV format, so any rendered or sung line plays
+  through a real Agent character with mouth movement; `tools/agentspeak` drives the installed
+  MS Agent server ("Speak in MS Agent").
+* **Singing**: melodies from a public-domain tune library, note notation or MIDI files, lyrics
+  aligned to notes; exact pitch and timing for the Microsoft voices.
+* **Speech editor**: a word-by-word timeline (pitch curves, timing, pauses, emphasis), "say it like
+  I said it" prosody transfer from a recording, export to WAV, LWV and SAPI-tagged text.
+* **Morph** between two Microsoft voices that share their unit tree (Mary and Mike, and voices made
+  from them).
+* **Pronunciation dictionaries** for the Microsoft engine, TruVoice and TTS3000.
+* **Adapt overhaul**: about 10x faster unit encoding, a guided recording script, unit-level
+  alignment, per-unit quality scores with automatic fallback and a blend control.
+* **Extreme values mode**: every slider can go past the recommended range up to the engines' hard
+  limits; values known to crash an engine are allowed for previews and WAV export only, and an
+  install with them needs a double confirmation.
+* **First-run setup** (`voiceforge setup`): the offline front end's pronunciation data is no longer
+  shipped; it is built on your computer from your own copy of the Microsoft engine.
+* **Release**: MIT license, GitHub repository, CI on Windows, `tools/make_release.py` and a legal
+  audit of the repository content ([docs/LEGAL_AUDIT.md](docs/LEGAL_AUDIT.md)).
+
+[1.0.0]: https://github.com/ExtCan/SAPI4-VoiceForge/releases/tag/v1.0.0

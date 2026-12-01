@@ -1,0 +1,91 @@
+# VoiceForge CI: the fast test suite on Windows, and (optionally) the 32-bit helper programs.
+#
+# The runners have none of the original 1999 engines or voices, and this repository contains none
+# of their files (docs/LEGAL_AUDIT.md). Every test that needs them skips; the rest must pass.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: fast tests (Python ${{ matrix.python }})
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    env:
+      VOICEFORGE_FAST: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install numpy
+        run: python -m pip install --upgrade pip numpy
+
+      - name: Use a scratch work folder
+        shell: pwsh
+        run: |
+          $w = Join-Path $env:RUNNER_TEMP 'voiceforge-work'
+          New-Item -ItemType Directory -Force $w | Out-Null
+          "VOICEFORGE_WORK=$w" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Check that no engine data is in the checkout
+        shell: pwsh
+        run: |
+          $bad = git ls-files | Where-Object { $_ -match '\.(exe|dll|vce|cfg|wav|lwv|asm|lst|bin|f32)$' -or $_ -match '^tests/data/ms_cart/' -or $_ -match 'voiceforge/ms/data/(lexicon\.tsv|lts\.json|frontend_tables\.json)\.gz$' }
+          if ($bad) { $bad; throw 'excluded files are tracked (see docs/LEGAL_AUDIT.md)' }
+
+      - name: Fast test suite (no pack, no engines)
+        run: python -X utf8 run_tests.py --fast
+
+  tools:
+    name: build the C/C++ helper programs (x86)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: Build
+        shell: cmd
+        run: |
+          call tools\sapi4render\build.cmd || exit /b 1
+          call tools\vfharness\build.cmd || exit /b 1
+          call tools\lhtext\build.cmd || exit /b 1
+          call tools\agentspeak\build.cmd || exit /b 1
+          call tools\fantasiax\fxdsp\build.cmd || exit /b 1
+          call tools\fantasiax\build.cmd || exit /b 1
+          call tools\launcher\build.cmd || exit /b 1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voiceforge-tools-x86
+          path: |
+            VoiceForge.exe
+            tools/sapi4render/sapi4render.exe
+            tools/vfharness/vfharness.exe
+            tools/lhtext/lhtext.exe
+            tools/agentspeak/agentspeak.exe
+            tools/fantasiax/FantasiaX.dll
+            tools/fantasiax/fxdsp/fxdsp64.dll
+          if-no-files-found: error
