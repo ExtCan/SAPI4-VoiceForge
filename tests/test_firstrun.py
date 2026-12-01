@@ -1,0 +1,326 @@
+"""Tests for voiceforge.firstrun (the first-run build of the offline pronunciation data) and
+voiceforge.cli_setup. Everything except :class:`TestRealEngine` uses a fake engine and runs anywhere."""
+import argparse
+import contextlib
+import gzip
+import io
+import json
+import os
+import re
+import shutil
+import tempfile
+import threading
+import unittest
+from unittest import mock
+
+from voiceforge import cli_setup, firstrun
+from voiceforge.errors import EngineError
+from voiceforge.ms import frontend
+
+FAST = os.environ.get('VOICEFORGE_FAST') == '1'
+BS = chr(92)
+
+LET = {'a': 'AE1', 'b': 'B', 'c': 'K', 'd': 'D', 'e': 'EH1', 'f': 'F', 'g': 'G', 'h': 'HH', 'i': 'IH1', 'j': 'JH',
+       'k': 'K', 'l': 'L', 'm': 'M', 'n': 'N', 'o': 'AA1', 'p': 'P', 'q': 'K', 'r': 'R', 's': 'S', 't': 'T',
+       'u': 'AH1', 'v': 'V', 'w': 'W', 'x': 'K S', 'y': 'IY1', 'z': 'Z'}
+DIG = ['Z IY1 R OW0', 'W AH1 N', 'T UW1', 'TH R IY1', 'F AO1 R', 'F AY1 V', 'S IH1 K S', 'S EH1 V AH0 N', 'EY1 T',
+       'N AY1 N']
+
+
+def fake_phones(tok: str) -> str:
+    t = tok.lower()
+    if re.fullmatch(r'\d+', t):
+        return ' # '.join(DIG[int(c)] for c in t)
+    m = re.fullmatch(r'(\d+)(st|nd|rd|th)', t)
+    if m:
+        return fake_phones(m.group(1)) + ' TH'
+    return ' '.join(LET[c] for c in t if c in LET)
+
+
+def recs(phones: str) -> list:
+    return [{'name': p} for p in phones.split()] + [{'name': '#'}]
+
+
+class FakeEngine(firstrun._Engine):
+    """Synthesises --dump-segments record streams: each token gets a Wrd mark and letter phones.
+
+    ``misread_index``: in batches of more than one token, the token at that index is read wrongly
+    (like the engine reading two neighbouring numbers together), so only the check pass finds it."""
+
+    def __init__(self, misread_index=None, fail_text=None):
+        self.calls = 0
+        self.lock = threading.Lock()
+        self.misread_index = misread_index
+        self.fail_text = fail_text
+
+    def records(self, text):
+        with self.lock:
+            self.calls += 1
+        if self.fail_text and self.fail_text in text:
+            raise EngineError('fake failure')
+        m = re.fullmatch(r'On (\d+)/1/2000\.', text)
+        if m:
+            month = firstrun.MONTHS[int(m.group(1)) - 1]
+            return [recs('AA1 N') + recs(fake_phones(month)) + recs(fake_phones('1st')) + recs('T UW1 TH AW1 Z AH0 N D')]
+        m = re.fullmatch(r'1((?:,000)+) \.', text)
+        if m:
+            scale = {1: 'TH AW1 Z AH0 N D', 2: 'M IH1 L Y AH0 N', 3: 'B IH1 L Y AH0 N', 4: 'T R IH1 L Y AH0 N'}
+            return [recs(fake_phones('1')) + recs(scale[len(m.group(1)) // 4])]
+        out = [{'name': 'SIL'}, {'name': '#'}]
+        toks = [(mm.start(), mm.group()) for mm in re.finditer(r'[^ ]+', text)]
+        toks = [(s, t[:-1] if t.endswith(',') else t) for s, t in toks]
+        toks = [(s, t) for s, t in toks if t not in ('.', '')]
+        for i, (s, t) in enumerate(toks):
+            ph = fake_phones(t.rstrip('.') if not re.search(r'[a-z]\.[a-z]', t) else t)
+            if (self.misread_index is not None and len(toks) > 1 and i == self.misread_index
+                    and not text.startswith(firstrun.CARRIER[0])):
+                ph = 'ZH ZH'
+            out.append({'name': BS + 'Wrd=%d' % (2 * s) + BS})
+            out += recs(ph)
+        out.append({'name': 'SIL'})
+        return [out]
+
+
+class TestParsing(unittest.TestCase):
+    def test_join_offsets_are_utf16_bytes(self):
+        text, starts = firstrun._join(['ab', 'c', 'def'], ', ', ' .')
+        self.assertEqual(text, 'ab, c, def .')
+        self.assertEqual(starts, {0: 'ab', 8: 'c', 14: 'def'})
+
+    def test_words_from_records(self):
+        u = [[{'name': '#'}, {'name': 'SIL'}, {'name': BS + 'Wrd=0' + BS}, {'name': 'HH'}, {'name': 'AH0'},
+              {'name': '#'}, {'name': BS + 'Wrd=12' + BS}, {'name': 'W'}, {'name': 'AH1'}, {'name': 'N'},
+              {'name': '#'}, {'name': 'T'}, {'name': 'UW1'}, {'name': '#'}, {'name': BS + 'Mrk=3' + BS},
+              {'name': 'SIL'}]]
+        got = firstrun.words_from_records(u, {0: 'ha', 12: '12'})
+        self.assertEqual(got, {'ha': 'HH AH0', '12': 'W AH1 N # T UW1'})
+
+    def test_unknown_offsets_are_ignored(self):
+        u = [[{'name': BS + 'Wrd=4' + BS}, {'name': 'K'}, {'name': '#'}]]
+        self.assertEqual(firstrun.words_from_records(u, {0: 'x'}), {})
+
+    def test_ordinal_tokens(self):
+        self.assertEqual([firstrun.ordinal_token(n) for n in (0, 1, 2, 3, 4, 11, 12, 13, 21, 101, 111, 112, 999)],
+                         ['0th', '1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '101st', '111th', '112th',
+                          '999th'])
+
+    def test_lists(self):
+        self.assertEqual(len(firstrun.ABBREVIATIONS), len(set(firstrun.ABBREVIATIONS)))
+        self.assertTrue(all(a.endswith('.') and a == a.lower() for a in firstrun.ABBREVIATIONS))
+        for w in ('and', 'point', 'percent', 'minus', 'oh', 'dollar', 'dollars', 'cent', 'cents'):
+            self.assertIn(w, firstrun.SPECIAL_WORDS)       # voiceforge.ms.frontend reads these keys
+        self.assertEqual(len(firstrun.MONTHS), 12)
+
+
+class TestVocabulary(unittest.TestCase):
+    def test_extra_text_only(self):
+        v = firstrun.harvest_vocabulary(include_python=False, include_docs=False, include_pack=False,
+                                        include_engine=False,
+                                        extra_text=['The cat sat. The dog sat, the cat ran! A b x123 I'])
+        d = dict(v)
+        self.assertEqual(v[0], ('the', 3))
+        self.assertEqual(d['cat'], 2)
+        self.assertIn('a', d)
+        self.assertIn('i', d)
+        self.assertNotIn('b', d)                        # one letter: only 'a' and 'i'
+
+    def test_speakable_filter(self):
+        self.assertEqual(firstrun._speakable(['the', 'xkcd', 'rhythm', "don't", 'a', 'b', 'c3po']),
+                         ['the', 'rhythm', "don't", 'a'])
+
+    def test_python_docstrings(self):
+        n = 0
+        for name, src in firstrun._python_sources():
+            n += 1
+            if n >= 5:
+                break
+        self.assertGreaterEqual(n, 1, 'the standard library sources were not found')
+
+
+class TestCapture(unittest.TestCase):
+    def test_capture_tokens(self):
+        eng = FakeEngine()
+        got = firstrun.capture_tokens(['1', '22', 'cab', '1'], batch=2, threads=2, engine=eng)
+        self.assertEqual(got, {'1': 'W AH1 N', '22': 'T UW1 # T UW1', 'cab': 'K AE1 B'})
+
+    def test_check_pass_repairs_batch_misreads(self):
+        toks = [str(n) for n in range(40)]
+        eng = FakeEngine(misread_index=3)
+        plain = firstrun.capture_tokens(toks, batch=8, threads=3, engine=eng)
+        self.assertTrue(any(v == 'ZH ZH' for v in plain.values()))
+        got = firstrun.capture_tokens(toks, batch=8, threads=3, engine=FakeEngine(misread_index=3), verify=True)
+        self.assertEqual(got, {t: fake_phones(t) for t in toks})
+
+    def test_progress_is_monotonic(self):
+        seen = []
+        firstrun.capture_tokens([str(n) for n in range(30)], batch=4, threads=2, engine=FakeEngine(),
+                                progress=lambda f, m=None: seen.append(f), verify=True)
+        self.assertTrue(seen)
+        self.assertEqual(seen, sorted(seen))
+        self.assertAlmostEqual(seen[-1], 1.0)
+
+
+class TestBuild(unittest.TestCase):
+    # a made-up vocabulary: 'the', 'cat', 'may', then consonant-vowel-consonant(-vowel) words
+    VOCAB = [(w, 1000 - i) for i, w in enumerate(
+        ['the', 'cat', 'may'] + sorted({c1 + v + c2 + e for c1 in 'bdfgklmnprst' for v in 'aeiou' for c2 in 'dgkmnt'
+                                        for e in ('', 'o')})[:257])]
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='vf_firstrun_')
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_build_with_fake_engine(self):
+        seen = []
+        rep = firstrun.build(out_dir=self.tmp, vocabulary=self.VOCAB, engine=FakeEngine(), threads=3,
+                             lexicon_words=200, extra_words=50, progress=lambda f, m=None: seen.append((f, m)))
+        for n in firstrun.BUILT_FILES:
+            self.assertTrue(os.path.isfile(os.path.join(self.tmp, n)), n)
+        self.assertEqual(rep['lexicon_words'], 200)
+        self.assertEqual(rep['lts_words'], 250)                     # 200 lexicon + 50 extra words
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp, firstrun.MARKER)))
+        self.assertEqual([f for f, _ in seen], sorted(f for f, _ in seen))
+        self.assertAlmostEqual(seen[-1][0], 1.0)
+        # the front end can read what was written
+        lx = frontend.Lexicon.load(os.path.join(self.tmp, 'lexicon.tsv.gz'))
+        self.assertEqual(lx.entries['cat'], fake_phones('cat').split())
+        self.assertEqual(len(lx.entries), 200)
+        self.assertEqual(lx.rank['the'], 0)
+        lts = frontend.LTSModel.load(os.path.join(self.tmp, 'lts.json.gz'))
+        self.assertGreater(lts.n_nodes(), 1)
+        with gzip.open(os.path.join(self.tmp, 'frontend_tables.json.gz'), 'rt', encoding='utf-8') as f:
+            t = json.load(f)
+        self.assertEqual(t['format'], 'voiceforge.frontend_tables/1')
+        self.assertEqual(len(t['cardinal']), 1000)
+        self.assertEqual(len(t['ordinal']), 1000)
+        self.assertEqual(len(t['year']), 1100)
+        self.assertEqual(t['cardinal'][7], 'S EH1 V AH0 N')
+        self.assertEqual(t['ordinal'][1], 'W AH1 N TH')
+        self.assertEqual(t['scale']['million'], 'M IH1 L Y AH0 N')
+        self.assertEqual(sorted(t['letters']), [chr(c) for c in range(65, 91)])
+        self.assertEqual(sorted(t['abbrev']), sorted(firstrun.ABBREVIATIONS))
+        self.assertEqual(sorted(t['words']), sorted(firstrun.SPECIAL_WORDS))
+        self.assertEqual(len(t['month']), 12)
+        self.assertEqual(t['month']['may'], fake_phones('may'))
+
+    def test_skips_when_present_unless_forced(self):
+        for n in firstrun.BUILT_FILES:
+            open(os.path.join(self.tmp, n), 'wb').close()
+        eng = FakeEngine()
+        rep = firstrun.build(out_dir=self.tmp, vocabulary=self.VOCAB, engine=eng)
+        self.assertTrue(rep.get('skipped'))
+        self.assertEqual(eng.calls, 0)
+
+    def test_cancel_writes_nothing(self):
+        ev = threading.Event()
+
+        def prog(f, m=None):
+            if f > 0.2:
+                ev.set()
+        with self.assertRaises(firstrun.SetupCancelled):
+            firstrun.build(out_dir=self.tmp, vocabulary=self.VOCAB, engine=FakeEngine(), threads=2,
+                           lexicon_words=200, progress=prog, cancel=ev)
+        self.assertEqual([n for n in os.listdir(self.tmp) if not n.startswith('.')], [])
+
+    def test_engine_failures_raise(self):
+        with self.assertRaises(EngineError):
+            firstrun.build(out_dir=self.tmp, vocabulary=self.VOCAB, engine=FakeEngine(fail_text='the'),
+                           lexicon_words=200, threads=2)
+        self.assertFalse(any(os.path.isfile(os.path.join(self.tmp, n)) for n in firstrun.BUILT_FILES))
+
+
+class TestStatus(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='vf_firstrun_')
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_status_missing_and_ready(self):
+        with mock.patch.object(frontend, 'DATA_DIR', self.tmp):
+            st = firstrun.status(check_engine=False)
+            self.assertFalse(st.ready)
+            self.assertEqual(st.missing, list(firstrun.BUILT_FILES))
+            self.assertTrue(firstrun.needed())
+            self.assertIn('missing', st.summary)
+            self.assertIn('summary', st.to_dict())
+            for n in firstrun.BUILT_FILES + firstrun.SHIPPED_FILES:
+                open(os.path.join(self.tmp, n), 'wb').close()
+            st = firstrun.status(check_engine=False)
+            self.assertTrue(st.ready)
+            self.assertFalse(firstrun.needed())
+            self.assertEqual(st.shipped_missing, [])
+            self.assertIn('ready', st.summary)
+
+    def test_can_build_returns_reason(self):
+        ok, why = firstrun.can_build()
+        self.assertIsInstance(ok, bool)
+        if not ok:
+            self.assertTrue(why)
+
+    def test_unwritable_target(self):
+        target = os.path.join(self.tmp, 'file_not_dir')
+        open(target, 'w').close()
+        with self.assertRaises(Exception):
+            firstrun.build(out_dir=target, vocabulary=TestBuild.VOCAB, engine=FakeEngine(), force=True)
+
+
+class TestCli(unittest.TestCase):
+    def test_register(self):
+        ap = argparse.ArgumentParser()
+        sub = ap.add_subparsers(dest='command')
+        cli_setup.register(sub)
+        a = ap.parse_args(['setup', '--status', '--json', '--threads', '2'])
+        self.assertIs(a.func, cli_setup.cmd_setup)
+        self.assertTrue(a.status and a.json)
+        self.assertEqual(a.threads, 2)
+
+    def test_status_command(self):
+        tmp = tempfile.mkdtemp(prefix='vf_firstrun_')
+        try:
+            with mock.patch.object(frontend, 'DATA_DIR', tmp), \
+                    mock.patch.object(firstrun, 'can_build', return_value=(False, 'no engine (test)')):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    rc = cli_setup.main(['--status', '--json'])
+                self.assertEqual(rc, cli_setup.EXIT_MISSING)
+                d = json.loads(out.getvalue())
+                self.assertFalse(d['ready'])
+                self.assertEqual(d['reason'], 'no engine (test)')
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                    rc = cli_setup.main([])
+                self.assertEqual(rc, 1)
+                self.assertIn('no engine (test)', err.getvalue())
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+@unittest.skipIf(FAST, 'engine test (VOICEFORGE_FAST=1)')
+class TestRealEngine(unittest.TestCase):
+    """A few tokens through the original engine (needs Windows, sapi4render and the Microsoft engine)."""
+
+    @classmethod
+    def setUpClass(cls):
+        ok, why = firstrun.can_build()
+        if not ok:
+            raise unittest.SkipTest(why)
+
+    def test_numbers_and_letters(self):
+        got = firstrun.capture_tokens(['1', '2nd', '1999', 'B'], threads=2, verify=True)
+        self.assertEqual(got.get('1'), 'W AH1 N')
+        self.assertEqual(got.get('B'), 'B IY1')
+        self.assertTrue(got.get('2nd', '').startswith('S EH1 K'))
+        self.assertIn('#', got.get('1999', '') + ' #')
+
+    def test_words_batch(self):
+        eng = firstrun._Engine()
+        got = eng.batch(['hello', 'world'], ' ', '.')
+        self.assertEqual(set(got), {'hello', 'world'})
+        self.assertTrue(all(got.values()))
+
+
+if __name__ == '__main__':
+    unittest.main()

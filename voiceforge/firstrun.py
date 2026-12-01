@@ -1,0 +1,764 @@
+"""First-run setup: build the offline pronunciation data from *your own* Microsoft engine.
+
+VoiceForge does not ship any data taken from the original engines. The offline ("python") speaking
+path, the singing lyrics aligner, the speech editor's offline mode and the guided adapt script need
+three files in ``voiceforge/ms/data/`` that describe how the Microsoft engine (msttssyn.dll) reads
+English text:
+
+* ``lexicon.tsv.gz``: the engine's pronunciation of the most frequent words, in frequency order
+  (the line number is the frequency rank the prosody model uses);
+* ``lts.json.gz``: a letter-to-sound decision tree trained on those pronunciations
+  (:func:`voiceforge.ms.frontend.train_lts`);
+* ``frontend_tables.json.gz``: the engine's readings of numbers 0-999 (cardinal and ordinal), the
+  years 1000-2099, number scales, letter names, abbreviations, months and a few special words.
+
+They are word-to-pronunciation tables taken from the engine, so they are built on the user's
+computer from the user's own copy of the engine, and never distributed (docs/LEGAL_AUDIT.md).
+:func:`build` does that:
+
+1. collect a vocabulary from text already on this computer: the Python standard library's
+   documentation strings and comments, VoiceForge's own documentation, the text files of the
+   unpacked voice installers and the word strings inside msttssyn.dll;
+2. let the engine read those words in batches (``sapi4render --dump-segments`` with stock Sam; the
+   front-end records are the same for every Microsoft voice) and keep the phones of each word;
+3. capture the number, year, letter, abbreviation, month and special-word readings the same way;
+4. train the letter-to-sound tree;
+5. write the three files (atomically) and clear the front end's caches.
+
+It takes one to three minutes on a typical PC and needs Windows, ``tools/sapi4render`` and the
+Microsoft engine (installed, or inside the unpacked MS Agent voice installers).
+
+``prosody_model.json.gz`` (the offline intonation and phrase-break model) is not rebuilt here: it is
+a small set of regression trees with no words, pronunciations or audio in it, and it ships with
+VoiceForge (docs/LEGAL_AUDIT.md explains why).
+
+API::
+
+    status() -> SetupStatus                  # ready? what is missing? can it be built here?
+    needed() -> bool                         # True when a front-end data file is missing
+    build(progress=None, cancel=None, ...) -> dict    # the report (counts, sizes, seconds)
+
+``progress(fraction, message)`` follows the convention of the rest of VoiceForge (the desktop
+program passes ``job.progress``); ``cancel`` is a callable returning True, or a ``threading.Event``.
+Cancelling raises :class:`SetupCancelled` and leaves the data folder untouched.
+
+Command line (``voiceforge setup``): :mod:`voiceforge.cli_setup`.
+"""
+from __future__ import annotations
+
+import ast
+import collections
+import gzip
+import io
+import json
+import logging
+import os
+import re
+import shutil
+import tempfile
+import threading
+import time
+import tokenize
+import zipfile
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from dataclasses import asdict, dataclass, field
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+
+from . import paths
+from .errors import EngineError, VoiceForgeError
+
+log = logging.getLogger('voiceforge.firstrun')
+
+__all__ = ['BUILT_FILES', 'SHIPPED_FILES', 'MARKER', 'SetupCancelled', 'SetupStatus', 'data_dir', 'status',
+           'needed', 'can_build', 'build', 'harvest_vocabulary', 'words_from_records', 'capture_tokens',
+           'ordinal_token', 'ABBREVIATIONS', 'SPECIAL_WORDS', 'MONTHS', 'CARRIER', 'MISSING_HINT', 'clear_caches']
+
+#: the files :func:`build` writes (engine-derived, never distributed)
+BUILT_FILES = ('lexicon.tsv.gz', 'lts.json.gz', 'frontend_tables.json.gz')
+#: front-end data that ships with VoiceForge (no words, pronunciations or audio inside)
+SHIPPED_FILES = ('prosody_model.json.gz',)
+#: build report written next to the data
+MARKER = 'firstrun.json'
+#: one line for error messages elsewhere in the program
+MISSING_HINT = ('The offline pronunciation data has not been built yet. Run "voiceforge setup" (or the '
+                'first-run step on the Home page of the desktop program): it builds it from your own '
+                'Microsoft engine in a few minutes.')
+
+ProgressFn = Callable[[float, Optional[str]], Any]
+CancelFn = Union[Callable[[], bool], Any]
+
+# Common English abbreviations the engine expands (the readings themselves come from the engine).
+ABBREVIATIONS = (
+    'a.m.', 'approx.', 'apr.', 'aug.', 'ave.', 'blvd.', 'cm.', 'co.', 'corp.', 'dec.', 'dept.', 'dr.', 'e.g.',
+    'etc.', 'feb.', 'fri.', 'ft.', 'hr.', 'hrs.', 'i.e.', 'inc.', 'jan.', 'jr.', 'jul.', 'jun.', 'kg.', 'km.',
+    'lb.', 'lbs.', 'ltd.', 'mar.', 'min.', 'mm.', 'mon.', 'mr.', 'mrs.', 'ms.', 'mt.', 'no.', 'nov.', 'oct.',
+    'oz.', 'p.m.', 'prof.', 'rd.', 'sat.', 'sec.', 'sep.', 'sept.', 'sr.', 'st.', 'sun.', 'thu.', 'tue.', 'vs.',
+    'wed.',
+)
+# Words the number, money and symbol readers of voiceforge.ms.frontend need.
+SPECIAL_WORDS = (
+    'and', 'at', 'cent', 'cents', 'dash', 'degrees', 'doctor', 'dollar', 'dollars', 'drive', 'equals', 'euro',
+    'euros', 'minus', 'number', 'oh', 'percent', 'plus', 'point', 'pound', 'pounds', 'saint', 'slash', 'star',
+    'street', 'yen',
+)
+MONTHS = ('January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October',
+          'November', 'December')
+SCALES = (('thousand', '1,000'), ('million', '1,000,000'), ('billion', '1,000,000,000'),
+          ('trillion', '1,000,000,000,000'))
+
+#: a token read on its own is put between these (``'The value is 7 today.'``)
+CARRIER = ('The value is ', ' today.')
+
+LEXICON_WORDS = 20000          # words kept in lexicon.tsv.gz (most frequent first)
+EXTRA_WORDS = 20000            # further words captured only to train the letter-to-sound tree
+WORD_BATCH = 120               # words per engine render
+TOKEN_BATCH = 60               # number/letter tokens per engine render
+DEFAULT_THREADS = 4
+
+_BS = chr(92)
+_WORD = re.compile(r"[A-Za-z]+(?:'[a-z]+)?")
+_VOCAB_WORD = re.compile(r"[a-z]+(?:'[a-z]+)?")
+_DLL_WORD = re.compile(rb'(?<![A-Za-z])[A-Za-z]{2,15}(?![A-Za-z])')
+_SKIP_LIB_DIRS = {'site-packages', 'test', 'tests', 'idlelib', '__pycache__', 'lib2to3', 'tkinter', 'encodings'}
+
+
+class SetupCancelled(VoiceForgeError):
+    """The user cancelled :func:`build`; nothing was written."""
+
+
+@dataclass
+class SetupStatus:
+    """What :func:`status` found.
+
+    ``ready``: every front-end data file is present. ``missing``: the built files that are not.
+    ``buildable``/``reason``: whether :func:`build` can run on this computer, and why not.
+    ``built``: the build report of a previous :func:`build` (``firstrun.json``), or None when the
+    files came from somewhere else (for example a developer checkout)."""
+    ready: bool
+    data_dir: str
+    missing: List[str] = field(default_factory=list)
+    present: List[str] = field(default_factory=list)
+    shipped_missing: List[str] = field(default_factory=list)
+    buildable: bool = False
+    reason: str = ''
+    built: Optional[dict] = None
+
+    @property
+    def summary(self) -> str:
+        """One sentence for the Home page / ``voiceforge setup --status``."""
+        if self.ready:
+            when = (self.built or {}).get('date')
+            return ('Offline pronunciation data is ready%s.' % (' (built %s)' % when if when else ''))
+        if self.buildable:
+            return ('Offline pronunciation data is missing (%s). Build it now from your Microsoft engine '
+                    '(about 1-3 minutes).' % ', '.join(self.missing))
+        return 'Offline pronunciation data is missing (%s) and cannot be built here: %s' % (
+            ', '.join(self.missing), self.reason)
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d['summary'] = self.summary
+        return d
+
+
+# =============================================================================================
+# status
+# =============================================================================================
+def data_dir() -> str:
+    """The folder the offline front end reads (``voiceforge/ms/data``)."""
+    from .ms import frontend
+    return frontend.DATA_DIR
+
+
+def can_build() -> Tuple[bool, str]:
+    """(True, '') when :func:`build` can run here; otherwise (False, the reason)."""
+    if os.name != 'nt':
+        return False, 'the original Microsoft engine runs on Windows only'
+    try:
+        from .engines import sapi4
+    except Exception as e:                                   # pragma: no cover - broken install
+        return False, 'the engine bridge could not be loaded (%s)' % e
+    try:
+        if not sapi4.exe_path(build=False) and not sapi4.exe_path(build=True):
+            return False, ('tools/sapi4render/sapi4render.exe is missing (build it with tools/sapi4render/'
+                           'build.cmd, or use the release zip, which includes it)')
+    except Exception as e:
+        return False, 'sapi4render is not usable (%s)' % e
+    if not (paths.sapi4_runtime_dll() or paths.msttssyn_dll()):
+        return False, ('the Microsoft SAPI 4 engine (msttssyn.dll) was not found: install the Microsoft voices '
+                       'or unpack your copy of the MS Agent voice installers (VOICEFORGE_PACK)')
+    try:
+        paths.stock_ms_voice('sam')
+    except (OSError, KeyError) as e:
+        return False, 'the stock Sam voice was not found (%s)' % e
+    return True, ''
+
+
+def _read_marker(d: str) -> Optional[dict]:
+    try:
+        with open(os.path.join(d, MARKER), encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def status(check_engine: bool = True) -> SetupStatus:
+    """Is the offline front-end data there, and can it be built here?
+
+    ``check_engine=False`` skips the (slightly slower) engine probe; ``buildable`` is then False and
+    ``reason`` says it was not checked."""
+    d = data_dir()
+    present = [n for n in BUILT_FILES if os.path.isfile(os.path.join(d, n))]
+    missing = [n for n in BUILT_FILES if n not in present]
+    shipped_missing = [n for n in SHIPPED_FILES if not os.path.isfile(os.path.join(d, n))]
+    if check_engine:
+        ok, why = can_build()
+    else:
+        ok, why = False, 'not checked'
+    return SetupStatus(ready=not missing, data_dir=d, missing=missing, present=present,
+                       shipped_missing=shipped_missing, buildable=ok, reason=why, built=_read_marker(d))
+
+
+def needed() -> bool:
+    """True when a front-end data file is missing (the first-run step should be offered)."""
+    d = data_dir()
+    return any(not os.path.isfile(os.path.join(d, n)) for n in BUILT_FILES)
+
+
+def clear_caches() -> None:
+    """Forget the front end's cached data, so newly built files are used without a restart."""
+    try:
+        from .ms import frontend
+        for fn in (frontend.lexicon, frontend.lts_model, frontend.tables):
+            fn.cache_clear()
+    except Exception as e:                                   # pragma: no cover
+        log.debug('could not clear the front-end caches: %s', e)
+
+
+# =============================================================================================
+# progress / cancel
+# =============================================================================================
+class _Progress:
+    def __init__(self, progress: Optional[ProgressFn], cancel: Optional[CancelFn]):
+        self.cb = progress
+        self.cancel = cancel
+        self.lo, self.hi, self.last = 0.0, 1.0, 0.0
+        self.lock = threading.Lock()
+
+    def cancelled(self) -> bool:
+        c = self.cancel
+        if c is None:
+            return False
+        if hasattr(c, 'is_set'):
+            return bool(c.is_set())
+        return bool(c())
+
+    def check(self) -> None:
+        if self.cancelled():
+            raise SetupCancelled('setup cancelled')
+
+    def stage(self, lo: float, hi: float, message: Optional[str] = None) -> None:
+        self.lo, self.hi = float(lo), float(hi)
+        self.report(0.0, message)
+
+    def report(self, frac: float, message: Optional[str] = None) -> None:
+        self.check()
+        if self.cb is not None:
+            with self.lock:
+                f = self.lo + (self.hi - self.lo) * min(max(float(frac), 0.0), 1.0)
+                f = max(f, self.last)
+                self.last = f
+            self.cb(f, message)
+        self.check()
+
+
+# =============================================================================================
+# 1. vocabulary
+# =============================================================================================
+def _python_sources() -> Iterable[Tuple[str, str]]:
+    """(name, source) of the standard library's .py files (a folder, or the embeddable zip)."""
+    lib = os.path.dirname(os.__file__)
+    if os.path.isdir(lib) and os.path.isfile(os.path.join(lib, 'ast.py')):
+        for root, dirs, files in os.walk(lib):
+            dirs[:] = sorted(d for d in dirs if d not in _SKIP_LIB_DIRS)
+            for fn in sorted(files):
+                if fn.endswith('.py'):
+                    p = os.path.join(root, fn)
+                    try:
+                        with open(p, encoding='utf-8') as f:
+                            yield p, f.read()
+                    except (OSError, UnicodeDecodeError):
+                        continue
+    else:                                                    # embeddable Python: os.py inside pythonXY.zip
+        zips = [lib] if zipfile.is_zipfile(lib) else [
+            os.path.join(lib, z) for z in sorted(os.listdir(lib) if os.path.isdir(lib) else [])
+            if re.fullmatch(r'python\d+\.zip', z.lower())]
+        for zp in zips:
+            try:
+                with zipfile.ZipFile(zp) as zf:
+                    for n in sorted(zf.namelist()):
+                        if n.endswith('.py') and not any(part in _SKIP_LIB_DIRS for part in n.split('/')[:-1]):
+                            try:
+                                yield n, zf.read(n).decode('utf-8')
+                            except (KeyError, UnicodeDecodeError):
+                                continue
+            except (OSError, zipfile.BadZipFile):
+                continue
+
+
+def _doc_folders() -> List[str]:
+    here = paths.VOICEFORGE_DIR
+    out = [os.path.join(here, 'docs'), os.path.join(paths.PACKAGE_DIR, 'gui', 'manual')]
+    pack = paths.pack_root()
+    if pack:
+        out.append(os.path.join(pack, 'Decompiled', 'notes'))
+    return [d for d in out if os.path.isdir(d)]
+
+
+def harvest_vocabulary(progress: Optional[ProgressFn] = None, include_python: bool = True,
+                       include_docs: bool = True, include_pack: bool = True,
+                       include_engine: bool = True, extra_text: Iterable[str] = ()) -> List[Tuple[str, int]]:
+    """Collect English words from text already on this computer, most frequent first.
+
+    Returns ``[(word, count), ...]`` (lower case, ASCII, 2-15 letters, plus 'a' and 'i'). The
+    sources: the Python standard library's documentation strings and comments, VoiceForge's docs and
+    manual, the unpacked voice installers' text files and the word strings in msttssyn.dll."""
+    counts: collections.Counter = collections.Counter()
+
+    def add(text: str) -> None:
+        for w in _WORD.findall(text):
+            counts[w.lower()] += 1
+
+    pr = progress or (lambda f, m=None: None)
+    for t in extra_text:
+        add(t)
+    if include_python:
+        n = 0
+        for name, src in _python_sources():
+            n += 1
+            if n % 200 == 0:
+                pr(min(0.7, n / 2000.0), 'reading Python documentation strings (%d files)' % n)
+            try:
+                tree = ast.parse(src)
+            except (SyntaxError, ValueError):
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                    d = ast.get_docstring(node)
+                    if d:
+                        add(d)
+            try:
+                for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+                    if tok.type == tokenize.COMMENT:
+                        add(tok.string.lstrip('#'))
+            except (tokenize.TokenError, SyntaxError, IndentationError):
+                pass
+    if include_pack:
+        ext = paths.extracted_root()
+        if ext and os.path.isdir(ext):
+            for root, dirs, files in os.walk(ext):
+                dirs.sort()
+                rel = os.path.relpath(root, ext)
+                if rel.startswith('AgtX') and not rel.startswith('AgtX0409'):
+                    continue                       # other languages' Agent localisation packs
+                for fn in sorted(files):
+                    if fn.lower().endswith(('.txt', '.inf')) or 'licen' in fn.lower():
+                        try:
+                            with open(os.path.join(root, fn), 'rb') as f:
+                                add(f.read().decode('latin-1'))
+                        except OSError:
+                            pass
+    if include_docs:
+        pr(0.75, 'reading the documentation')
+        for d in _doc_folders():
+            for root, dirs, files in os.walk(d):
+                dirs.sort()
+                for fn in sorted(files):
+                    if fn.endswith('.md'):
+                        try:
+                            with open(os.path.join(root, fn), encoding='utf-8', errors='replace') as f:
+                                add(f.read())
+                        except OSError:
+                            pass
+    if include_engine:
+        dll = paths.msttssyn_dll(prefer='extracted')
+        if dll and os.path.isfile(dll):
+            try:
+                with open(dll, 'rb') as f:
+                    raw = f.read()
+                for w in sorted(set(m.group().decode('ascii').lower() for m in _DLL_WORD.finditer(raw))):
+                    counts[w] += 1
+            except OSError:
+                pass
+    pr(1.0, 'vocabulary: %d distinct words' % len(counts))
+    return [(w, c) for w, c in counts.most_common()
+            if (2 <= len(w) <= 15 or w in ('a', 'i')) and w.isascii()]
+
+
+def _speakable(words: Iterable[str]) -> List[str]:
+    out = []
+    for w in words:
+        if (_VOCAB_WORD.fullmatch(w) and re.search('[aeiouy]', w)) or w in ('a', 'i'):
+            out.append(w)
+    return out
+
+
+# =============================================================================================
+# 2./3. engine captures
+# =============================================================================================
+def words_from_records(utterances: Sequence[Sequence[dict]], starts: Dict[int, str]) -> Dict[str, str]:
+    """Phones per token from a ``--dump-segments`` record stream.
+
+    ``starts`` maps the ``\\Wrd=`` offset of each token (2 x its character offset: the engine
+    counts bytes of UTF-16) to the token. A token the engine reads as several words gets ``'#'``
+    between them. Returns ``{token: 'PH PH # PH'}``."""
+    res: Dict[str, List[str]] = {}
+    cur = None
+    for utt in utterances:
+        for rec in utt:
+            nm = rec['name'] if isinstance(rec, dict) else str(rec)
+            if nm.startswith(_BS + 'Wrd='):
+                try:
+                    cur = starts.get(int(nm[5:-1]))
+                except ValueError:
+                    cur = None
+                if cur is not None:
+                    res.setdefault(cur, [])
+            elif nm.startswith(_BS) or nm == 'SIL':
+                continue
+            elif nm == '#':
+                if cur is not None and res[cur] and res[cur][-1] != '#':
+                    res[cur].append('#')
+            elif cur is not None:
+                res[cur].append(nm)
+    return {w: ' '.join(p).strip(' #') for w, p in res.items()}
+
+
+def _join(tokens: Sequence[str], sep: str, tail: str) -> Tuple[str, Dict[int, str]]:
+    text = ''
+    starts: Dict[int, str] = {}
+    for w in tokens:
+        if text:
+            text += sep
+        starts[2 * len(text)] = w
+        text += w
+    return text + tail, starts
+
+
+class _Engine:
+    """Renders through the original engine with stock Sam and returns front-end records."""
+
+    def __init__(self, voice_file: Optional[str] = None):
+        from .engines import sapi4
+        self.sapi4 = sapi4
+        self.voice_file = voice_file or paths.stock_ms_voice('sam')
+
+    def records(self, text: str) -> list:
+        r = self.sapi4.render(text, voice_file=self.voice_file, dump_segments=True, timeout=120.0)
+        if r.segments is None:
+            raise EngineError('the engine returned no segment dump')
+        return r.segments.utterances
+
+    def batch(self, tokens: Sequence[str], sep: str = ' ', tail: str = ' .') -> Dict[str, str]:
+        text, starts = _join(tokens, sep, tail)
+        return words_from_records(self.records(text), starts)
+
+    def single(self, token: str) -> Optional[str]:
+        """One token in its own render, inside a neutral carrier sentence (a bare 'A' would be read
+        as the article)."""
+        return words_from_records(self.records(CARRIER[0] + token + CARRIER[1]),
+                                  {2 * len(CARRIER[0]): token}).get(token)
+
+
+def _run_batches(fn: Callable[[Sequence[str]], Dict[str, str]], batches: List[List[str]], threads: int,
+                 pr: _Progress, what: str) -> Dict[str, str]:
+    """Run ``fn`` over ``batches`` in ``threads`` threads with progress and cancel."""
+    out: Dict[str, str] = {}
+    if not batches:
+        pr.report(1.0, what)
+        return out
+    done = 0
+    errors: List[BaseException] = []
+    ex = ThreadPoolExecutor(max(1, int(threads)), thread_name_prefix='vf-setup')
+    try:
+        pending = set()
+        it = iter(batches)
+        for b in it:
+            pending.add(ex.submit(fn, b))
+            if len(pending) >= max(1, int(threads)) * 2:
+                break
+        while pending:
+            finished, pending = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
+            pr.check()
+            for f in finished:
+                try:
+                    out.update(f.result())
+                except EngineError as e:
+                    errors.append(e)
+                    log.warning('%s: one engine render failed: %s', what, e)
+                done += 1
+                nxt = next(it, None)
+                if nxt is not None:
+                    pending.add(ex.submit(fn, nxt))
+            if finished:
+                pr.report(done / len(batches), '%s (%d of %d engine renders)' % (what, done, len(batches)))
+            if len(errors) > max(3, len(batches) // 10):
+                raise EngineError('%s: too many engine renders failed (last: %s)' % (what, errors[-1]))
+    except BaseException:
+        ex.shutdown(wait=False, cancel_futures=True)
+        raise
+    ex.shutdown(wait=True)
+    return out
+
+
+def _sub(pr: _Progress, lo: float, hi: float) -> _Progress:
+    """A progress object whose 0..1 covers [lo, hi] of ``pr``'s current stage."""
+    return _Progress(lambda f, m=None: pr.report(lo + (hi - lo) * f, m), pr.cancel)
+
+
+def capture_tokens(tokens: Sequence[str], sep: str = ', ', batch: int = TOKEN_BATCH,
+                   threads: int = DEFAULT_THREADS, progress: Optional[ProgressFn] = None,
+                   cancel: Optional[CancelFn] = None, engine: Any = None, what: str = 'tokens',
+                   retry_single: bool = True, verify: bool = False) -> Dict[str, str]:
+    """The engine's phones for each token, rendered ``batch`` at a time joined by ``sep``.
+
+    Tokens missing from a batch (or empty) are read again one per render, in the carrier sentence
+    :data:`CARRIER`. ``verify`` renders the tokens a second time in reverse order, with the batch
+    boundaries moved by half a batch, and reads every token on which the two passes disagree on its
+    own (the engine reads some neighbours together, e.g. two numbers as a phone number, which shifts
+    the word marks). ``engine`` may be any object with ``batch(tokens, sep, tail) -> {token:
+    phones}`` and ``single(token) -> phones`` (tests pass a fake)."""
+    eng = engine or _Engine()
+    pr = progress if isinstance(progress, _Progress) else _Progress(progress, cancel)
+    toks = list(dict.fromkeys(t for t in tokens if t))
+    batches = [toks[i:i + batch] for i in range(0, len(toks), batch)]
+    two = verify and len(toks) > 1
+    out = _run_batches(lambda b: eng.batch(b, sep, ' .'), batches, threads, _sub(pr, 0.0, 0.5 if two else 0.95),
+                       what)
+    single = [t for t in toks if not out.get(t)] if retry_single else []
+    if two:
+        # reversed order and boundaries moved by half a batch: every token gets other neighbours
+        shift = max(1, batch // 2)
+        rev = toks[::-1]
+        batches2 = [rev[:shift]] + [rev[i:i + batch] for i in range(shift, len(rev), batch)]
+        out2 = _run_batches(lambda b: eng.batch(b, sep, ' .'), batches2, threads, _sub(pr, 0.5, 0.95),
+                            what + ', check pass')
+        single = list(dict.fromkeys(single + [t for t in toks if out.get(t) != out2.get(t)]))
+        if single:
+            log.info('%s: %d token(s) read differently in the two passes; reading them one by one', what, len(single))
+    for i, t in enumerate(single):
+        pr.report(0.95 + 0.05 * i / max(1, len(single)), what)
+        try:
+            got = eng.single(t) if hasattr(eng, 'single') else eng.batch([t], sep, ' .').get(t)
+        except EngineError as e:
+            log.warning('%s: %r failed: %s', what, t, e)
+            got = None
+        if got:
+            out[t] = got
+    pr.report(1.0, what)
+    return {t: out[t] for t in toks if out.get(t)}
+
+
+def ordinal_token(n: int) -> str:
+    """'1st', '2nd', '13th', '101st' ..."""
+    return '%d%s' % (n, 'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th'))
+
+
+def _split_records(utterances: Sequence[Sequence[dict]]) -> List[List[str]]:
+    words, cur = [], []
+    for utt in utterances:
+        for rec in utt:
+            n = rec['name'] if isinstance(rec, dict) else str(rec)
+            if n == '#':
+                if cur:
+                    words.append(cur)
+                cur = []
+            elif n != 'SIL' and not n.startswith(_BS):
+                cur.append(n)
+    if cur:
+        words.append(cur)
+    return words
+
+
+def _capture_tables(eng: Any, threads: int, pr: _Progress) -> dict:
+    """Numbers, years, scales, letters, abbreviations, special words and months."""
+    cards = [str(n) for n in range(1000)]
+    ords = [ordinal_token(n) for n in range(1000)]
+    years = [str(y) for y in range(1000, 2100)]
+    letters = [chr(c) for c in range(ord('A'), ord('Z') + 1)]
+    steps = [('numbers', cards), ('ordinals', ords), ('years', years), ('letters', letters),
+             ('abbreviations', list(ABBREVIATIONS)), ('special words', list(SPECIAL_WORDS))]
+    total = sum(len(t) for _, t in steps) + len(SCALES) + len(MONTHS)
+    got: Dict[str, Dict[str, str]] = {}
+    base = 0
+    for name, toks in steps:
+        got[name] = capture_tokens(toks, ', ', TOKEN_BATCH, threads, _sub(pr, base / total, (base + len(toks)) / total),
+                                   engine=eng, what='reading ' + name, verify=True)
+        base += len(toks)
+    num = dict(got['numbers'])
+    num.update(got['ordinals'])
+    num.update(got['years'])
+    missing = [t for t in cards + ords + years if not num.get(t)]
+    if missing:
+        raise EngineError('the engine did not read %d number tokens (first: %s)' % (len(missing), missing[:5]))
+    scale = {}
+    for key, tok in SCALES:
+        pr.report(base / total, 'reading number scales')
+        words = _split_records(eng.records(tok + ' .'))
+        flat = [p for w in words for p in w]
+        one = num['1'].split()
+        if flat[:len(one)] != one or len(flat) <= len(one):
+            raise EngineError('unexpected engine reading of %s: %s' % (tok, ' '.join(flat)))
+        scale[key] = ' '.join(flat[len(one):])
+        base += 1
+    month = {}
+    for m, mname in enumerate(MONTHS, 1):
+        pr.report(base / total, 'reading month names')
+        words = _split_records(eng.records('On %d/1/2000.' % m))
+        # expected: ['AA1 N'] [month] ['F ER1 S T'] ['T UW1 TH AW1 Z AH0 N D']
+        if len(words) == 4 and ' '.join(words[2]) == num.get('1st', ''):
+            month[mname.lower()] = ' '.join(words[1])
+        else:
+            log.warning('unexpected engine reading of the date %d/1/2000; month %s skipped', m, mname)
+        base += 1
+    pr.report(1.0, 'tables done')
+    return {
+        'format': 'voiceforge.frontend_tables/1',
+        'source': 'built on this computer by voiceforge setup from msttssyn.dll (sapi4render --dump-segments, '
+                  'stock Sam)',
+        'cardinal': [num[t] for t in cards],
+        'ordinal': [num[t] for t in ords],
+        'year': {t: num[t] for t in years},
+        'scale': scale,
+        'letters': {k: v for k, v in got['letters'].items()},
+        'abbrev': {k.lower(): v for k, v in got['abbreviations'].items()},
+        'words': dict(got['special words']),
+        'month': month,
+    }
+
+
+# =============================================================================================
+# build
+# =============================================================================================
+def _writable(d: str) -> bool:
+    try:
+        os.makedirs(d, exist_ok=True)
+        fd, p = tempfile.mkstemp(prefix='.vfw', dir=d)
+        os.close(fd)
+        os.remove(p)
+        return True
+    except OSError:
+        return False
+
+
+def build(out_dir: Optional[str] = None, progress: Optional[ProgressFn] = None, cancel: Optional[CancelFn] = None,
+          lexicon_words: int = LEXICON_WORDS, extra_words: int = EXTRA_WORDS, threads: int = DEFAULT_THREADS,
+          force: bool = False, vocabulary: Optional[Sequence[Tuple[str, int]]] = None,
+          engine: Any = None) -> dict:
+    """Build ``lexicon.tsv.gz``, ``lts.json.gz`` and ``frontend_tables.json.gz`` from the user's engine.
+
+    * ``out_dir``: where to write (default :func:`data_dir`, the folder the front end reads). The
+      files are written to a temporary folder first and moved into place at the end, so a cancelled
+      or failed build leaves the old files untouched.
+    * ``force``: rebuild even when the files are already there (otherwise returns at once with
+      ``{'skipped': True}``).
+    * ``lexicon_words`` / ``extra_words``: how many of the most frequent words go into the lexicon,
+      and how many more are read only to train the letter-to-sound tree.
+    * ``vocabulary``: ``[(word, count), ...]`` instead of :func:`harvest_vocabulary` (tests).
+    * ``engine``: an object with ``batch(tokens, sep, tail)`` and ``records(text)`` (tests).
+
+    Returns a report: ``{'out_dir', 'files': {name: bytes}, 'lexicon_words', 'lts_words',
+    'lts_nodes', 'seconds', 'date', ...}``. Raises :class:`SetupCancelled` or
+    :class:`voiceforge.errors.EngineError`."""
+    t0 = time.time()
+    out = os.path.abspath(out_dir or data_dir())
+    pr = _Progress(progress, cancel)
+    if not force and all(os.path.isfile(os.path.join(out, n)) for n in BUILT_FILES):
+        pr.report(1.0, 'the offline pronunciation data is already there')
+        return {'skipped': True, 'out_dir': out}
+    if engine is None:
+        ok, why = can_build()
+        if not ok:
+            raise EngineError('cannot build the offline pronunciation data: ' + why)
+    if not _writable(out):
+        raise VoiceForgeError('cannot write to %s (copy VoiceForge to a folder you can write to, or pass '
+                              'out_dir)' % out)
+    from .ms import frontend
+    eng = engine or _Engine()
+
+    # 1. vocabulary
+    pr.stage(0.0, 0.08, 'collecting words from text on this computer')
+    vocab = list(vocabulary) if vocabulary is not None else harvest_vocabulary(progress=pr.report)
+    rank = {w: i for i, (w, _) in enumerate(vocab)}
+    speak = _speakable(w for w, _ in vocab)
+    lex_list = speak[:max(0, int(lexicon_words))]
+    extra_list = speak[len(lex_list):len(lex_list) + max(0, int(extra_words))]
+    if not lex_list:
+        raise VoiceForgeError('no words were found to build the lexicon from')
+
+    # 2. word pronunciations
+    pr.stage(0.08, 0.72, 'the engine reads %d words' % (len(lex_list) + len(extra_list)))
+    todo = lex_list + extra_list
+    batches = [todo[i:i + WORD_BATCH] for i in range(0, len(todo), WORD_BATCH)]
+    prons = _run_batches(lambda b: eng.batch(b, ' ', '.'), batches, threads, pr, 'reading words')
+    missing = [w for w in lex_list if w not in prons]
+    if len(missing) > len(lex_list) // 20:
+        raise EngineError('the engine did not read %d of %d words' % (len(missing), len(lex_list)))
+
+    # 3. tables
+    pr.stage(0.72, 0.88, 'reading numbers, letters and abbreviations')
+    tables = _capture_tables(eng, threads, pr)
+
+    # 4. letter-to-sound tree
+    pr.stage(0.88, 0.98, 'training the letter-to-sound rules')
+    train = {w: p.split() for w, p in prons.items() if p and '#' not in p}
+    model = frontend.train_lts(train)
+    pr.report(1.0, 'letter-to-sound rules: %d nodes' % model.n_nodes())
+
+    # 5. write
+    pr.stage(0.98, 1.0, 'writing the data files')
+    words = sorted((w for w in lex_list if prons.get(w)), key=lambda w: (rank.get(w, 1 << 30), w))
+    os.makedirs(out, exist_ok=True)
+    tmp = tempfile.mkdtemp(prefix='.vfsetup', dir=out)
+    try:
+        with gzip.open(os.path.join(tmp, 'lexicon.tsv.gz'), 'wt', encoding='utf-8', newline='\n',
+                       compresslevel=9) as f:
+            f.write('; voiceforge lexicon built on this computer by voiceforge setup: word<TAB>phones, most frequent '
+                    'first (sapi4render --dump-segments, stock Sam). Engine-derived: do not distribute.\n')
+            for w in words:
+                f.write('%s\t%s\n' % (w, prons[w]))
+        with gzip.open(os.path.join(tmp, 'lts.json.gz'), 'wt', encoding='utf-8', compresslevel=9) as f:
+            json.dump(model.to_json(), f, separators=(',', ':'))
+        with gzip.open(os.path.join(tmp, 'frontend_tables.json.gz'), 'wt', encoding='utf-8', compresslevel=9) as f:
+            json.dump(tables, f, separators=(',', ':'), sort_keys=True)
+        pr.check()
+        sizes = {}
+        for n in BUILT_FILES:
+            os.replace(os.path.join(tmp, n), os.path.join(out, n))
+            sizes[n] = os.path.getsize(os.path.join(out, n))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    report = {
+        'format': 'voiceforge.firstrun/1',
+        'out_dir': out,
+        'files': sizes,
+        'vocabulary': len(vocab),
+        'lexicon_words': len(words),
+        'lexicon_missing': len(missing),
+        'lts_words': len(train),
+        'lts_nodes': model.n_nodes(),
+        'months': len(tables['month']),
+        'abbreviations': len(tables['abbrev']),
+        'engine': paths.msttssyn_dll() or '',
+        'seconds': round(time.time() - t0, 1),
+        'date': time.strftime('%Y-%m-%d %H:%M'),
+    }
+    try:
+        with open(os.path.join(out, MARKER), 'w', encoding='utf-8') as f:
+            json.dump(report, f, indent=1)
+    except OSError:
+        pass
+    if os.path.normcase(out) == os.path.normcase(os.path.abspath(data_dir())):
+        clear_caches()
+    pr.report(1.0, 'done: %d words, %.0f s' % (len(words), report['seconds']))
+    return report
