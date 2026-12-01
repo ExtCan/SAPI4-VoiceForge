@@ -1,0 +1,5 @@
+; Fantasia X exports (the module name comes from the output file, so a dev build may be renamed)
+EXPORTS
+    DllGetClassObject   PRIVATE
+    DllCanUnloadNow     PRIVATE
+    FantasiaXVersion

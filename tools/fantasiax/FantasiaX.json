@@ -1,0 +1,1100 @@
+{
+ "version": 1,
+ "generator": "VoiceForge",
+ "modes": [
+  {
+   "mode_guid": "{6EA2B482-BEC3-5851-A6CB-F6E69BB5E42A}",
+   "name": "Sam (Fantasia X: Robot monotone in A)",
+   "base": {
+    "kind": "msttssyn",
+    "mode_guid": "{C5C35D60-DA44-11D1-B1F1-0000F803E456}"
+   },
+   "chain": [
+    {
+     "effect": "monotone",
+     "note": 57.0,
+     "fit_octave": 1.0,
+     "amount": 100.0
+    },
+    {
+     "effect": "bitcrush",
+     "bits": 8.0,
+     "rate": 11025.0,
+     "mix": 50.0
+    }
+   ],
+   "gender": 2,
+   "description": "Dead flat on the note A (nearest octave), slightly digital."
+  },
+  {
+   "mode_guid": "{3686ED34-85C4-5770-AB5B-EB2347288A8B}",
+   "name": "Sam (Fantasia X: Ring-mod robot)",
+   "base": {
+    "kind": "msttssyn",
+    "mode_guid": "{C5C35D60-DA44-11D1-B1F1-0000F803E456}"
+   },
+   "chain": [
+    {
+     "effect": "monotone",
+     "note": 50.0,
+     "fit_octave": 1.0,
+     "amount": 90.0
+    },
+    {
+     "effect": "ring_mod",
+     "freq": 55.0,
+     "mix": 70.0,
+     "shape": "sine"
+    }
+   ],
+   "gender": 2,
+   "description": "Flat robotic monotone through a ring modulator."
+  },
+  {
+   "mode_guid": "{9317DE67-BF4F-58F5-814C-2183448FEF2A}",
+   "name": "Sam (Fantasia X: 8-bit)",
+   "base": {
+    "kind": "msttssyn",
+    "mode_guid": "{C5C35D60-DA44-11D1-B1F1-0000F803E456}"
+   },
+   "chain": [
+    {
+     "effect": "autotune",
+     "key": "C",
+     "scale": "chromatic",
+     "speed": 0.0,
+     "amount": 100.0
+    },
+    {
+     "effect": "bitcrush",
+     "bits": 5.0,
+     "rate": 5500.0,
+     "mix": 100.0
+    }
+   ],
+   "gender": 2,
+   "description": "Chiptune: pitch stepped to semitones and crushed to a few bits."
+  },
+  {
+   "mode_guid": "{63ED5A93-8B35-594F-809E-486B139EDB81}",
+   "name": "Sam (Fantasia X: Alien trio)",
+   "base": {
+    "kind": "msttssyn",
+    "mode_guid": "{C5C35D60-DA44-11D1-B1F1-0000F803E456}"
+   },
+   "chain": [
+    {
+     "effect": "monotone",
+     "note": 57.0,
+     "fit_octave": 1.0,
+     "amount": 60.0
+    },
+    {
+     "effect": "harmony",
+     "voices": 2.0,
+     "interval2": 4.0,
+     "interval3": -8.0,
+     "level": 85.0,
+     "detune": 20.0
+    },
+    {
+     "effect": "ring_mod",
+     "freq": 40.0,
+     "mix": 30.0,
+     "shape": "sine"
+    }
+   ],
+   "gender": 2,
+   "description": "Three detuned, half-flattened voices with a metallic edge."
+  },
+  {
+   "mode_guid": "{94A764CA-59B0-5BCB-8C12-E563EF43197A}",
+   "name": "Sam (Fantasia X: Funeral singer)",
+   "base": {
+    "kind": "msttssyn",
+    "mode_guid": "{C5C35D60-DA44-11D1-B1F1-0000F803E456}"
+   },
+   "chain": [
+    {
+     "effect": "sing",
+     "melody": "funeral_march|chopin",
+     "unit": "auto",
+     "transpose": 0.0,
+     "fit_octave": 1,
+     "glide": 60.0,
+     "amount": 100.0,
+     "vib_depth": 40.0,
+     "vib_rate": 5.0,
+     "tempo": 100.0,
+     "loop": 1,
+     "notes": [
+      [
+       58.0,
+       0.0,
+       1.0
+      ],
+      [
+       58.0,
+       1.0,
+       0.75
+      ],
+      [
+       58.0,
+       1.75,
+       0.25
+      ],
+      [
+       58.0,
+       2.0,
+       2.0
+      ],
+      [
+       61.0,
+       4.0,
+       0.75
+      ],
+      [
+       60.0,
+       4.75,
+       0.25
+      ],
+      [
+       60.0,
+       5.0,
+       0.75
+      ],
+      [
+       58.0,
+       5.75,
+       0.25
+      ],
+      [
+       58.0,
+       6.0,
+       0.75
+      ],
+      [
+       57.0,
+       6.75,
+       0.25
+      ],
+      [
+       58.0,
+       7.0,
+       1.0
+      ],
+      [
+       58.0,
+       8.0,
+       1.0
+      ],
+      [
+       58.0,
+       9.0,
+       0.75
+      ],
+      [
+       58.0,
+       9.75,
+       0.25
+      ],
+      [
+       58.0,
+       10.0,
+       2.0
+      ],
+      [
+       61.0,
+       12.0,
+       0.75
+      ],
+      [
+       60.0,
+       12.75,
+       0.25
+      ],
+      [
+       60.0,
+       13.0,
+       0.75
+      ],
+      [
+       58.0,
+       13.75,
+       0.25
+      ],
+      [
+       58.0,
+       14.0,
+       0.75
+      ],
+      [
+       57.0,
+       14.75,
+       0.25
+      ],
+      [
+       58.0,
+       15.0,
+       2.0
+      ]
+     ],
+     "bpm": 54.0
+    },
+    {
+     "effect": "reverb",
+     "room": 70.0,
+     "damping": 40.0,
+     "mix": 30.0,
+     "predelay": 10.0
+    }
+   ],
+   "gender": 2,
+   "description": "Sings Chopin's funeral march, slow vibrato, in a hall."
+  },
+  {
+   "mode_guid": "{CAF6612E-A8C6-5BC4-AB7E-DD4F0E987437}",
+   "name": "Mary (Fantasia X: Autotune pop)",
+   "base": {
+    "kind": "msttssyn",
+    "mode_guid": "{C77C5170-2867-11D0-847B-444553540000}"
+   },
+   "chain": [
+    {
+     "effect": "autotune",
+     "key": "C",
+     "scale": "major",
+     "speed": 0.0,
+     "amount": 100.0
+    },
+    {
+     "effect": "chorus",
+     "voices": 2.0,
+     "depth": 1.5,
+     "rate": 0.8,
+     "mix": 25.0,
+     "delay": 15.0
+    },
+    {
+     "effect": "reverb",
+     "room": 40.0,
+     "damping": 40.0,
+     "mix": 20.0,
+     "predelay": 10.0
+    }
+   ],
+   "gender": 1,
+   "description": "Hard-snapped to C major, doubled and shiny."
+  },
+  {
+   "mode_guid": "{0BDB775F-0262-524B-B776-D2E230AE4A2D}",
+   "name": "Mary (Fantasia X: Chipmunk chorus)",
+   "base": {
+    "kind": "msttssyn",
+    "mode_guid": "{C77C5170-2867-11D0-847B-444553540000}"
+   },
+   "chain": [
+    {
+     "effect": "pitch_shift",
+     "semitones": 12.0,
+     "cents": 0.0,
+     "formant": 4.0
+    },
+    {
+     "effect": "harmony",
+     "voices": 2.0,
+     "interval2": 4.0,
+     "interval3": 7.0,
+     "level": 60.0,
+     "detune": 10.0
+    },
+    {
+     "effect": "chorus",
+     "voices": 2.0,
+     "depth": 2.0,
+     "rate": 0.8,
+     "mix": 25.0,
+     "delay": 15.0
+    }
+   ],
+   "gender": 1,
+   "description": "Three tiny high voices singing along in a chord."
+  },
+  {
+   "mode_guid": "{3E1A62D4-FC11-5CDE-B266-1C38CA339BE4}",
+   "name": "Mary (Fantasia X: Whisper)",
+   "base": {
+    "kind": "msttssyn",
+    "mode_guid": "{C77C5170-2867-11D0-847B-444553540000}"
+   },
+   "chain": [
+    {
+     "effect": "whisperize",
+     "amount": 100.0,
+     "lowcut": 400.0,
+     "smooth": 400.0
+    }
+   ],
+   "gender": 1,
+   "description": "A breathy whisper with the same words."
+  },
+  {
+   "mode_guid": "{372EAE2F-0A76-54DE-BED1-7FBBD0DCCC30}",
+   "name": "Mary (Fantasia X: Underwater)",
+   "base": {
+    "kind": "msttssyn",
+    "mode_guid": "{C77C5170-2867-11D0-847B-444553540000}"
+   },
+   "chain": [
+    {
+     "effect": "underwater",
+     "depth": 65.0,
+     "warble": 60.0,
+     "gurgle": 45.0,
+     "bubbles": 50.0
+    }
+   ],
+   "gender": 1,
+   "description": "Muffled and gurgling, wavering pitch, with bubbles."
+  },
+  {
+   "mode_guid": "{4B9C5D04-2E48-58CF-A349-9B1168CC35F5}",
+   "name": "Mary (Fantasia X: Laughing)",
+   "base": {
+    "kind": "msttssyn",
+    "mode_guid": "{C77C5170-2867-11D0-847B-444553540000}"
+   },
+   "chain": [
+    {
+     "effect": "hysterical",
+     "intensity": 100.0,
+     "laugh_rate": 5.0
+    }
+   ],
+   "gender": 1,
+   "description": "Laughs all the way through: ha-ha pitch and loudness pulses with breath."
+  },
+  {
+   "mode_guid": "{253303DD-28B6-564A-A713-0F78DA252783}",
+   "name": "Mike (Fantasia X: Raspy old man)",
+   "base": {
+    "kind": "msttssyn",
+    "mode_guid": "{C77C5160-2867-11D0-847B-444553540000}"
+   },
+   "chain": [
+    {
+     "effect": "pitch_shift",
+     "semitones": -2.0,
+     "cents": 0.0,
+     "formant": 0.0
+    },
+    {
+     "effect": "rasp",
+     "jitter": 3.0,
+     "shimmer": 2.5,
+     "noise": 35.0,
+     "creak": 45.0
+    },
+    {
+     "effect": "tremolo",
+     "depth": 12.0,
+     "rate": 5.5
+    },
+    {
+     "effect": "eq",
+     "low_gain": 0.0,
+     "mid_gain": 0.0,
+     "mid_freq": 1000.0,
+     "mid_q": 1.0,
+     "high_gain": -3.0,
+     "lowcut": 120.0,
+     "highcut": 0.0
+    }
+   ],
+   "gender": 2,
+   "description": "Low, rough, creaky and breathy, with an old man's tremor."
+  },
+  {
+   "mode_guid": "{6FBA10E6-2270-5E94-95A7-06504EDFA657}",
+   "name": "Mike (Fantasia X: Shouting)",
+   "base": {
+    "kind": "msttssyn",
+    "mode_guid": "{C77C5160-2867-11D0-847B-444553540000}"
+   },
+   "chain": [
+    {
+     "effect": "shout",
+     "drive": 9.0,
+     "brightness": 60.0,
+     "lift": 3.0,
+     "compression": 4.0
+    }
+   ],
+   "gender": 2,
+   "description": "Raised, bright, strained and compressed: shouting."
+  },
+  {
+   "mode_guid": "{4A870550-D295-5FDF-B434-8719DF48B18E}",
+   "name": "Mike (Fantasia X: Deranged)",
+   "base": {
+    "kind": "msttssyn",
+    "mode_guid": "{C77C5160-2867-11D0-847B-444553540000}"
+   },
+   "chain": [
+    {
+     "effect": "deranged",
+     "range": 9.0,
+     "glide": 50.0,
+     "wobble": 2.0,
+     "interval": 280.0
+    },
+    {
+     "effect": "tremolo",
+     "depth": 15.0,
+     "rate": 6.0
+    }
+   ],
+   "gender": 2,
+   "description": "Wild random pitch jumps and wobbles."
+  },
+  {
+   "mode_guid": "{1FF3B79E-B49D-528D-9C80-402A09131F18}",
+   "name": "Mike (Fantasia X: Spring)",
+   "base": {
+    "kind": "msttssyn",
+    "mode_guid": "{C77C5160-2867-11D0-847B-444553540000}"
+   },
+   "chain": [
+    {
+     "effect": "boing",
+     "depth": 6.0,
+     "freq": 7.0,
+     "decay": 300.0,
+     "interval": 500.0
+    },
+    {
+     "effect": "echo",
+     "delay": 110.0,
+     "feedback": 20.0,
+     "damping": 30.0,
+     "mix": 18.0
+    }
+   ],
+   "gender": 2,
+   "description": "Boing: every word bounces on a spring."
+  },
+  {
+   "mode_guid": "{657B1782-166A-5B67-8D95-10C1F064E3D9}",
+   "name": "Mike (Fantasia X: Victory singer)",
+   "base": {
+    "kind": "msttssyn",
+    "mode_guid": "{C77C5160-2867-11D0-847B-444553540000}"
+   },
+   "chain": [
+    {
+     "effect": "sing",
+     "melody": "pomp_and_circumstance|pomp|elgar|ode_to_joy",
+     "unit": "auto",
+     "transpose": 0.0,
+     "fit_octave": 1,
+     "glide": 30.0,
+     "amount": 100.0,
+     "vib_depth": 30.0,
+     "vib_rate": 5.5,
+     "tempo": 100.0,
+     "loop": 1,
+     "notes": [
+      [
+       66.0,
+       0.0,
+       1.0
+      ],
+      [
+       66.0,
+       1.0,
+       1.0
+      ],
+      [
+       67.0,
+       2.0,
+       1.0
+      ],
+      [
+       69.0,
+       3.0,
+       1.0
+      ],
+      [
+       69.0,
+       4.0,
+       1.0
+      ],
+      [
+       67.0,
+       5.0,
+       1.0
+      ],
+      [
+       66.0,
+       6.0,
+       1.0
+      ],
+      [
+       64.0,
+       7.0,
+       1.0
+      ],
+      [
+       62.0,
+       8.0,
+       1.0
+      ],
+      [
+       62.0,
+       9.0,
+       1.0
+      ],
+      [
+       64.0,
+       10.0,
+       1.0
+      ],
+      [
+       66.0,
+       11.0,
+       1.0
+      ],
+      [
+       66.0,
+       12.0,
+       1.5
+      ],
+      [
+       64.0,
+       13.5,
+       0.5
+      ],
+      [
+       64.0,
+       14.0,
+       2.0
+      ],
+      [
+       66.0,
+       16.0,
+       1.0
+      ],
+      [
+       66.0,
+       17.0,
+       1.0
+      ],
+      [
+       67.0,
+       18.0,
+       1.0
+      ],
+      [
+       69.0,
+       19.0,
+       1.0
+      ],
+      [
+       69.0,
+       20.0,
+       1.0
+      ],
+      [
+       67.0,
+       21.0,
+       1.0
+      ],
+      [
+       66.0,
+       22.0,
+       1.0
+      ],
+      [
+       64.0,
+       23.0,
+       1.0
+      ],
+      [
+       62.0,
+       24.0,
+       1.0
+      ],
+      [
+       62.0,
+       25.0,
+       1.0
+      ],
+      [
+       64.0,
+       26.0,
+       1.0
+      ],
+      [
+       66.0,
+       27.0,
+       1.0
+      ],
+      [
+       64.0,
+       28.0,
+       1.5
+      ],
+      [
+       62.0,
+       29.5,
+       0.5
+      ],
+      [
+       62.0,
+       30.0,
+       2.0
+      ],
+      [
+       64.0,
+       32.0,
+       1.0
+      ],
+      [
+       64.0,
+       33.0,
+       1.0
+      ],
+      [
+       66.0,
+       34.0,
+       1.0
+      ],
+      [
+       62.0,
+       35.0,
+       1.0
+      ],
+      [
+       64.0,
+       36.0,
+       1.0
+      ],
+      [
+       66.0,
+       37.0,
+       0.5
+      ],
+      [
+       67.0,
+       37.5,
+       0.5
+      ],
+      [
+       66.0,
+       38.0,
+       1.0
+      ],
+      [
+       62.0,
+       39.0,
+       1.0
+      ],
+      [
+       64.0,
+       40.0,
+       1.0
+      ],
+      [
+       66.0,
+       41.0,
+       0.5
+      ],
+      [
+       67.0,
+       41.5,
+       0.5
+      ],
+      [
+       66.0,
+       42.0,
+       1.0
+      ],
+      [
+       64.0,
+       43.0,
+       1.0
+      ],
+      [
+       62.0,
+       44.0,
+       1.0
+      ],
+      [
+       64.0,
+       45.0,
+       1.0
+      ],
+      [
+       57.0,
+       46.0,
+       2.0
+      ],
+      [
+       66.0,
+       48.0,
+       1.0
+      ],
+      [
+       66.0,
+       49.0,
+       1.0
+      ],
+      [
+       67.0,
+       50.0,
+       1.0
+      ],
+      [
+       69.0,
+       51.0,
+       1.0
+      ],
+      [
+       69.0,
+       52.0,
+       1.0
+      ],
+      [
+       67.0,
+       53.0,
+       1.0
+      ],
+      [
+       66.0,
+       54.0,
+       1.0
+      ],
+      [
+       64.0,
+       55.0,
+       1.0
+      ],
+      [
+       62.0,
+       56.0,
+       1.0
+      ],
+      [
+       62.0,
+       57.0,
+       1.0
+      ],
+      [
+       64.0,
+       58.0,
+       1.0
+      ],
+      [
+       66.0,
+       59.0,
+       1.0
+      ],
+      [
+       64.0,
+       60.0,
+       1.5
+      ],
+      [
+       62.0,
+       61.5,
+       0.5
+      ],
+      [
+       62.0,
+       62.0,
+       2.0
+      ]
+     ],
+     "bpm": 110.0
+    },
+    {
+     "effect": "shout",
+     "drive": 4.0,
+     "brightness": 40.0,
+     "lift": 0.0,
+     "compression": 3.0
+    },
+    {
+     "effect": "reverb",
+     "room": 50.0,
+     "damping": 40.0,
+     "mix": 25.0,
+     "predelay": 10.0
+    }
+   ],
+   "gender": 2,
+   "description": "Sings a triumphant march tune, bright and strong."
+  },
+  {
+   "mode_guid": "{266D116D-1374-5316-B967-3B5A46AB4AAD}",
+   "name": "TruVoice Male #1 (Fantasia X: Hysterical)",
+   "base": {
+    "kind": "truvoice",
+    "mode_guid": "{CA141FD0-AC7F-11D1-97A3-006008273000}"
+   },
+   "chain": [
+    {
+     "effect": "hysterical",
+     "intensity": 70.0,
+     "laugh_rate": 4.5
+    }
+   ],
+   "gender": 2,
+   "description": "Talking while trying not to laugh: giggle bursts between words. Base: TruVoice Male #1, the voice MS Agent's Genie uses."
+  },
+  {
+   "mode_guid": "{3B2C617B-5F52-5333-9DE1-F8670089A20F}",
+   "name": "TruVoice Male #2 (Fantasia X: Chipmunk chorus)",
+   "base": {
+    "kind": "truvoice",
+    "mode_guid": "{CA141FD0-AC7F-11D1-97A3-006008273001}"
+   },
+   "chain": [
+    {
+     "effect": "pitch_shift",
+     "semitones": 12.0,
+     "cents": 0.0,
+     "formant": 4.0
+    },
+    {
+     "effect": "harmony",
+     "voices": 2.0,
+     "interval2": 4.0,
+     "interval3": 7.0,
+     "level": 60.0,
+     "detune": 10.0
+    },
+    {
+     "effect": "chorus",
+     "voices": 2.0,
+     "depth": 2.0,
+     "rate": 0.8,
+     "mix": 25.0,
+     "delay": 15.0
+    }
+   ],
+   "gender": 2,
+   "description": "Three tiny high voices singing along in a chord. Base: TruVoice Male #2, the voice MS Agent's Peedy uses."
+  },
+  {
+   "mode_guid": "{F32F7395-6CF9-5E21-9990-6C26BD29F3EF}",
+   "name": "TruVoice Male #3 (Fantasia X: Raspy old man)",
+   "base": {
+    "kind": "truvoice",
+    "mode_guid": "{CA141FD0-AC7F-11D1-97A3-006008273002}"
+   },
+   "chain": [
+    {
+     "effect": "pitch_shift",
+     "semitones": -2.0,
+     "cents": 0.0,
+     "formant": 0.0
+    },
+    {
+     "effect": "rasp",
+     "jitter": 3.0,
+     "shimmer": 2.5,
+     "noise": 35.0,
+     "creak": 45.0
+    },
+    {
+     "effect": "tremolo",
+     "depth": 12.0,
+     "rate": 5.5
+    },
+    {
+     "effect": "eq",
+     "low_gain": 0.0,
+     "mid_gain": 0.0,
+     "mid_freq": 1000.0,
+     "mid_q": 1.0,
+     "high_gain": -3.0,
+     "lowcut": 120.0,
+     "highcut": 0.0
+    }
+   ],
+   "gender": 2,
+   "description": "Low, rough, creaky and breathy, with an old man's tremor. Base: TruVoice Male #3, the voice MS Agent's Merlin uses."
+  },
+  {
+   "mode_guid": "{817BACF0-C5C5-5380-9DD6-6843A80E3FA6}",
+   "name": "TruVoice Male #3 (Fantasia X: Organ chant)",
+   "base": {
+    "kind": "truvoice",
+    "mode_guid": "{CA141FD0-AC7F-11D1-97A3-006008273002}"
+   },
+   "chain": [
+    {
+     "effect": "sing",
+     "melody": "dies_irae|chant",
+     "unit": "auto",
+     "transpose": 0.0,
+     "fit_octave": 1,
+     "glide": 60.0,
+     "amount": 100.0,
+     "vib_depth": 10.0,
+     "vib_rate": 5.5,
+     "tempo": 100.0,
+     "loop": 1,
+     "notes": [
+      [
+       65.0,
+       0.0,
+       1.0
+      ],
+      [
+       64.0,
+       1.0,
+       1.0
+      ],
+      [
+       65.0,
+       2.0,
+       1.0
+      ],
+      [
+       62.0,
+       3.0,
+       1.0
+      ],
+      [
+       64.0,
+       4.0,
+       1.0
+      ],
+      [
+       60.0,
+       5.0,
+       1.0
+      ],
+      [
+       62.0,
+       6.0,
+       1.0
+      ],
+      [
+       62.0,
+       7.0,
+       2.0
+      ],
+      [
+       65.0,
+       10.0,
+       1.0
+      ],
+      [
+       65.0,
+       11.0,
+       1.0
+      ],
+      [
+       67.0,
+       12.0,
+       1.0
+      ],
+      [
+       65.0,
+       13.0,
+       1.0
+      ],
+      [
+       64.0,
+       14.0,
+       1.0
+      ],
+      [
+       62.0,
+       15.0,
+       1.0
+      ],
+      [
+       60.0,
+       16.0,
+       1.0
+      ],
+      [
+       64.0,
+       17.0,
+       1.0
+      ],
+      [
+       65.0,
+       18.0,
+       1.0
+      ],
+      [
+       64.0,
+       19.0,
+       1.0
+      ],
+      [
+       62.0,
+       20.0,
+       2.0
+      ]
+     ],
+     "bpm": 80.0
+    },
+    {
+     "effect": "harmony",
+     "voices": 2.0,
+     "interval2": -5.0,
+     "interval3": -12.0,
+     "level": 70.0,
+     "detune": 4.0
+    },
+    {
+     "effect": "chorus",
+     "voices": 2.0,
+     "depth": 1.5,
+     "rate": 5.5,
+     "mix": 30.0,
+     "delay": 15.0
+    },
+    {
+     "effect": "reverb",
+     "room": 90.0,
+     "damping": 40.0,
+     "mix": 40.0,
+     "predelay": 30.0
+    }
+   ],
+   "gender": 2,
+   "description": "Chants the Dies Irae in parallel fourths and octaves in a big church. Base: TruVoice Male #3, the voice MS Agent's Merlin uses."
+  },
+  {
+   "mode_guid": "{55C32518-4835-5700-A450-A0F94EB3CED2}",
+   "name": "TruVoice Male #7 (Fantasia X: Ring-mod robot)",
+   "base": {
+    "kind": "truvoice",
+    "mode_guid": "{CA141FD0-AC7F-11D1-97A3-006008273006}"
+   },
+   "chain": [
+    {
+     "effect": "monotone",
+     "note": 50.0,
+     "fit_octave": 1.0,
+     "amount": 90.0
+    },
+    {
+     "effect": "ring_mod",
+     "freq": 55.0,
+     "mix": 70.0,
+     "shape": "sine"
+    }
+   ],
+   "gender": 2,
+   "description": "Flat robotic monotone through a ring modulator. Base: TruVoice Male #7, the voice MS Agent's Robby uses."
+  }
+ ]
+}
