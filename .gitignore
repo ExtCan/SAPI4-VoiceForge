@@ -1,0 +1,109 @@
+# VoiceForge .gitignore
+#
+# LEGAL: this repository must never contain Microsoft or Lernout & Hauspie files, data taken from
+# them, or audio made with them. See docs/LEGAL_AUDIT.md before you add a data file or a binary.
+
+# --- Python ----------------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.tox/
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# --- scratch and build output -----------------------------------------------------------------
+build_tmp/
+/dist/
+**/obj/
+*.obj
+*.o
+*.lib
+*.exp
+*.res
+*.pdb
+*.ilk
+*.idb
+*.iobj
+*.ipdb
+*.map
+
+# --- binaries: our own tools are release assets (tools/make_release.py), never committed;
+#     engine DLLs and installers are third-party and are never distributed at all
+*.exe
+*.dll
+*.ocx
+*.sys
+*.cab
+*.msi
+*.acs
+*.acf
+*.aca
+
+# --- voice data, engine data and audio (third-party, or made with third-party voices) --------
+*.vce
+*.cfg
+*.lex
+*.dic
+*.dcb
+*.wav
+*.lwv
+*.mp3
+*.ogg
+*.flac
+*.f32
+*.i8
+*.i16
+*.pcm
+*.raw
+*.bin
+*.npz
+*.npy
+
+# --- disassembly and listings of engine code ---------------------------------------------------
+*.asm
+*.lst
+*.lss
+*.cod
+*.dis
+
+# --- engine-derived data built on the user's computer by "voiceforge setup" ----------------------
+voiceforge/ms/data/lexicon.tsv.gz
+voiceforge/ms/data/lts.json.gz
+voiceforge/ms/data/frontend_tables.json.gz
+voiceforge/ms/data/firstrun.json
+voiceforge/ms/data/.vfsetup*/
+
+# --- test fixtures recorded from the original engine (tests skip without them) ------------------
+tests/data/ms_cart/
+
+# --- research scratch (engine copies, renders, dumps) -----------------------------------------
+research/**/tmp/
+research/**/build/
+research/**/corpus/
+research/**/__pycache__/
+
+# --- user files the programs write ----------------------------------------------------------------
+*.vfvoice/
+*.vfchar
+*.vfpack
+VoiceForge.ini
+install_*.ps1
+uninstall_*.ps1
+Install-*.ps1
+Uninstall-*.ps1
+
+# --- editors and OS -----------------------------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+*~
+Thumbs.db
+desktop.ini
+.DS_Store

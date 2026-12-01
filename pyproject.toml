@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "voiceforge"
+dynamic = ["version"]
+description = "Decompile the 1999 MS Agent-era TTS voices (Microsoft SAPI 4 Sam/Mary/Mike, L&H TTS3000, L&H TruVoice) and make new voices and live effects that the original engines and MS Agent use."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "ExtCan" }]
+dependencies = ["numpy"]
+keywords = ["tts", "sapi4", "ms-agent", "speech-synthesis", "voice", "retro", "text-to-speech", "truvoice"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Win32 (MS Windows)",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: C",
+    "Programming Language :: C++",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: OS Independent",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+]
+
+[project.urls]
+Homepage = "https://github.com/ExtCan/SAPI4-VoiceForge"
+Repository = "https://github.com/ExtCan/SAPI4-VoiceForge"
+Issues = "https://github.com/ExtCan/SAPI4-VoiceForge/issues"
+Changelog = "https://github.com/ExtCan/SAPI4-VoiceForge/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/ExtCan/SAPI4-VoiceForge/tree/main/docs"
+
+[project.scripts]
+voiceforge = "voiceforge.cli:main"
+
+[project.gui-scripts]
+voiceforge-gui = "voiceforge.gui:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "voiceforge.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["voiceforge*"]
+
+# Only the prosody model ships in voiceforge/ms/data. The other files there (lexicon.tsv.gz,
+# lts.json.gz, frontend_tables.json.gz, firstrun.json) are built on the user's computer from the
+# user's own engine by "voiceforge setup" and must never be packaged (docs/LEGAL_AUDIT.md).
+[tool.setuptools.package-data]
+"voiceforge.ms" = ["data/prosody_model.json.gz"]
+"voiceforge.studio" = ["static/*"]
+"voiceforge.gui" = ["assets/*", "manual/*.md"]
+
+[tool.setuptools.exclude-package-data]
+"voiceforge.ms" = ["data/lexicon.tsv.gz", "data/lts.json.gz", "data/frontend_tables.json.gz", "data/firstrun.json"]

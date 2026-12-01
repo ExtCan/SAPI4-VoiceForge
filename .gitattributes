@@ -1,0 +1,35 @@
+# Line endings: the repository stores LF. Python, Markdown and config files are checked out with
+# LF everywhere; the Windows scripts with CRLF (cmd.exe and Windows PowerShell 5.1 read those most
+# reliably); everything else follows the platform (core.autocrlf / core.eol).
+* text=auto
+
+*.py     text eol=lf diff=python
+*.md     text eol=lf diff=markdown
+*.toml   text eol=lf
+*.json   text eol=lf
+*.yml    text eol=lf
+*.yaml   text eol=lf
+LICENSE  text eol=lf
+
+*.cmd    text eol=crlf
+*.bat    text eol=crlf
+*.ps1    text eol=crlf
+*.psm1   text eol=crlf
+*.ini    text eol=crlf
+
+*.c      text diff=cpp
+*.h      text diff=cpp
+*.cpp    text diff=cpp
+*.rc     text
+*.def    text
+*.manifest text
+*.html   text diff=html
+*.css    text
+*.js     text
+
+# binary
+*.png    binary
+*.ico    binary
+*.gz     binary
+*.zip    binary
+*.mid    binary
