@@ -20,10 +20,11 @@ Therefore the repository and the release contain **only VoiceForge's own work**:
 * documentation of those formats and of the engines' observable behaviour;
 * binaries built from that source code, as release assets only (they are not in git).
 
-They contain **no** Microsoft or L&H files, no data taken out of those files, no audio made with
-the original voices, no disassembly of their code and no tables of what their engines say for lists
-of words. Everything of that kind that VoiceForge needs is read from, or built with, the user's own
-copy at run time.
+They contain **no** Microsoft or L&H files, no audio made with the original voices, no disassembly
+of their code and no tables of what their engines say for lists of words. Data taken out of those
+files is limited to a few small parameter tables (about 630 numbers in all) that are needed to
+interoperate; section 3 lists each one with its source, its size and why it is kept. Everything
+else that VoiceForge needs is read from, or built with, the user's own copy at run time.
 
 VoiceForge is not affiliated with, endorsed by or sponsored by Microsoft Corporation, Lernout &
 Hauspie, or the current owners of their speech technology. The names Microsoft, Windows, MS Agent,
@@ -45,28 +46,30 @@ refuses to build a zip that contains it.
 | Renders of the original voices (WAV) | `research/ms_header/tmp/eng*/*.wav`; demo folders outside the repository | audio made with the original voices | renders are made on the user's computer |
 | Disassembly and listings of engine code | `research/ms_dsp/tmp/msttssyn.asm` (3.4 MB), `research/ms_dsp/tmp/f_*.asm`, the function listings in `research/ms_header/tmp/*.txt`, builders' scratch in `build_tmp/` | copies of Microsoft code | the docs describe the formats and cite addresses where needed |
 | Raw engine buffers and dumps | `research/ms_dsp/tmp/*.f32`, `*.bin`, `*.i8` (decoded units, filter outputs, the noise table) | engine output | tests compare against the user's engine at run time, or against SHA-1 digests |
-| Engine-derived pronunciation tables: `lexicon.tsv.gz` (the engine's pronunciation of about 18,000 words), `frontend_tables.json.gz` (its readings of numbers, years, letters, abbreviations, months and symbols) | `voiceforge/ms/data/` | word-to-pronunciation tables taken from the engine | built on the user's computer from the user's engine by `voiceforge setup` (`voiceforge/firstrun.py`, 1-3 minutes) |
-| The letter-to-sound tree `lts.json.gz` | `voiceforge/ms/data/` | it was trained on about 58,000 engine pronunciations and reproduces 97 % of the lexicon above, so it is treated like the table itself | trained by `voiceforge setup` from the user's own captures |
+| Engine-derived pronunciation tables: `lexicon.tsv.gz` (the engine's pronunciation of up to 20,000 words), `frontend_tables.json.gz` (its readings of numbers, years, letters, abbreviations, months and symbols) | `voiceforge/ms/data/` | word-to-pronunciation tables taken from the engine | built on the user's computer from the user's engine by `voiceforge setup` (`voiceforge/firstrun.py`, a few minutes) |
+| The letter-to-sound tree `lts.json.gz` | `voiceforge/ms/data/` | the development copy was trained on about 58,000 engine pronunciations and reproduces 97 % of the lexicon above, so it is treated like the table itself | trained by `voiceforge setup` from the user's own captures (about 55,000 words: the lexicon, the rest of the harvested words, Windows' English message text and regular inflections) |
 | Engine-recorded test fixtures | `tests/data/ms_cart/` (15 MB: every decision-tree lookup of the three voices, the engine's segment pipeline for 3 x 415 phrases, and the engine's answers for 7 synthetic stream sets) | engine output | the tests that use them skip when they are missing; the recorder (`research/ms_cart/oracle/`) recreates them from the user's engine |
 | Intermediate captures of the front-end build | `research/build_scripts/frontend_data/corpus/` (already deleted) | engine output | recreated by the capture scripts |
 | A hunspell `en_US.dic` word list | found on the build machine, never in the repository | third-party word list | the old letter-to-sound tree used its stems as query words; that tree is no longer shipped, and `voiceforge setup` does not use hunspell (it collects words from the Python documentation, VoiceForge's docs and the user's pack and engine) |
 | Our own built binaries (`VoiceForge.exe`, `sapi4render.exe`, `vfharness.exe`, `lhtext.exe`, `agentspeak.exe`, `FantasiaX.dll`, `fxdsp64.dll`) and research oracles | `tools/`, `research/*/oracle/` | binaries do not belong in git | built from source with MSVC (each tool has `build.cmd`; CI builds them) and attached to the GitHub release as `VoiceForge-<version>-win.zip` |
 | Builders' scratch | `build_tmp/` | working files, logs, listings, renders | not needed |
 
-## 3. What is in the repository, and why that is fine
+## 3. What is in the repository, and why
 
 * **Source code.** All of it was written for VoiceForge. The Microsoft back end reproduces the
-  engine's output bit for bit by reimplementing its algorithm; the constants it needs are either
+  engine's output bit for bit by reimplementing its algorithm; its large constant tables are either
   computed from formulas (window and sine tables) or **read from the user's own `msttssyn.dll` at
-  run time** (the resampler coefficients, `voiceforge/ms/synth.py`). No table is copied out of an
-  engine into the source.
+  run time** (the resampler coefficients, `voiceforge/ms/synth.py`). The only engine data copied
+  into the source are the small parameter tables listed under "Small engine parameter tables" below.
 * **SAPI 4 declarations** (`tools/sapi4render/sapi4.h`, `tools/fantasiax/sapi4x.h`) were
   reconstructed without the SAPI 4 SDK, from the interface and class identifiers registered by the
   installed runtime and from experiments with the running engines. They declare only what is needed
   to call the interfaces.
 * **Format documentation** (`docs/formats/`, `docs/FORMATS.md`) describes the file layouts and the
   engines' observable behaviour. It cites addresses and individual constants where that explains a
-  format; it does not reproduce code listings or data tables.
+  format; it does not reproduce code listings or bulk data. The only engine tables it prints in full
+  are small ones from the list below: the TruVoice stock rows (`truvoice.md`), the Microsoft reverb
+  presets (`ms-dsp.md`) and the L&H codec field widths (`lh-truvoice.md`).
 * **Identifiers** (engine CLSIDs, voice mode GUIDs, phone names, the phone-to-IPA symbol tables) are
   facts needed to interoperate with the engines and MS Agent.
 * **`voiceforge/ms/data/prosody_model.json.gz`** ships. It is VoiceForge's own statistical model of
@@ -85,6 +88,32 @@ refuses to build a zip that contains it.
 * **Screenshots** in `docs/images/` show only VoiceForge's own windows.
 * **The icon** (`voiceforge/gui/assets/`) is generated by `tools/launcher/make_icon.py`.
 
+### Small engine parameter tables
+
+These few tables were copied out of the engines' DLLs, because VoiceForge cannot interoperate
+without them. Each is a short list of settings (levels, rates, delays, field widths). None holds
+voice data, words, pronunciations, audio or code. Together they are about 630 numbers, taken from
+DLLs of 0.3 to 1.3 MB. A later version may read them from the user's DLL at run time, as it already
+does for the resampler coefficients. A new table may be added only with an entry here
+(CONTRIBUTING.md).
+
+| Table | Where | Taken from | Size | Why it is kept |
+|---|---|---|---|---|
+| TruVoice stock speaker settings (`STOCK_ROWS`, `STOCK_TABLES`) | `voiceforge/tv/engine.py`; printed again in `docs/formats/truvoice.md` ("Stock rows") | `tv_enua.dll` 6.0.0.10: the speaker rows at 0x100cc368 and the per-speaker pitch, speed, intonation, voice gain, tilt and frication tables (0x100cc5c0-0x100cc6e0, 0x101287c8) | 10 speakers x 15 row fields + 7 tables x 10 values = 220 integers | the starting values of the 10 TruVoice speakers: the Character Voices page shows them, resets to them and checks them against the crash limits. Voices are always built from the user's own DLL, and the tests compare these values with it |
+| TTS3000 SAPI step tables (`SAPI_STEP_TABLES`) | `voiceforge/lh/backend.py` | the pack's `Lhsapi30.dll`: pitch tables at 0x1003b858 / 0x1003ba08, speed tables at 0x1003bd68 / 0x1003bbb8 | 9 languages x 2 genders x (9 pitch + 9 speed) = 324 integers | which SAPI pitch and speed values MS Agent must send to reach each step of a character voice, without loading the DLL |
+| Microsoft reverb presets (`REVERB_PRESETS`) | `voiceforge/ms/synth.py` and its prototype `research/ms_dsp/synth.py`; printed again in `docs/formats/ms-dsp.md` | `msttssyn.dll` 4.0.4.2512: the 7 reverb structs in `.rdata` (0x6371f018-0x6371f108) | 7 presets, 53 numbers (levels in dB, delays in ms, damping) | the bit-exact back end needs them for the stock effect variants that use reverb (Hall, Stadium, Space, RoboSoft) |
+| L&H codec field widths | `voiceforge/lh/voicefont.py` and `research/lh_truvoice/truvoice.py` (two 10-byte signatures), `docs/formats/lh-truvoice.md` section 3.3 | the TTS3000 voice-font codec (`Engvm160.dll`) | 3 x 12 small integers | format facts: how many bits each parameter group takes in a voice font. The signatures find the tables in the user's own DLL |
+
+**Measurements, not copies.** The following record what the engines did when VoiceForge ran them;
+they are not tables stored in the DLLs:
+
+* the parameter limits and crash ranges in `voiceforge/limits.py`, from sweeps;
+* `_TV_GAP_FRONTIER_SRC` in the same file: 25 lists of (F2, F3) formant-code pairs, 684 numbers in
+  all. They were recorded at a breakpoint inside `tv_enua.dll` while it read test sentences, and
+  predict where TruVoice crashes;
+* the per-speaker breath limits in `voiceforge/tv/backend.py`;
+* the prosody model described above.
+
 ## 4. Users' responsibilities
 
 To use VoiceForge you need your own lawful copy of the engines and voices you work with, and you
@@ -97,11 +126,23 @@ them.
 
 * `.gitignore` blocks binaries, voice data, audio, listings, the engine-derived data files and the
   engine-recorded fixtures.
-* CI (`.github/workflows/ci.yml`) fails when a tracked file has one of those types, and runs the fast
+* CI (`.github/workflows/ci.yml`) fails when a tracked file breaks the rules below, and runs the fast
   test suite on a runner without any engine, pack or engine-derived data, where every test that
   needs them must skip.
-* `tools/make_release.py` checks the finished zip: only the listed binaries may have a PE header; no
+* `tools/make_release.py` holds the rules in one place (forbidden file types, engine file names,
+  engine-derived data files, excluded folders, the 4 MB limit). `--check-repo` applies them to every
+  file git tracks: no PE (`MZ`) or RIFF headers at all, no forbidden type, name, data file or folder,
+  and a `.gitignore` that blocks every forbidden type. CI runs it on every push and pull request.
+* The same script checks the finished zip: only the listed binaries may have a PE header; no
   RIFF/WAVE files, voice files, listings or engine-derived data; `voiceforge/ms/data` may hold only
-  the prosody model; no file over 4 MB.
-* Before publishing, the history was scanned with `git ls-files` for PE (`MZ`) and RIFF headers,
-  forbidden extensions and large files.
+  the prosody model; no file over 4 MB; no trace of the build machine's user name.
+* Tables are reviewed by hand: `py -X utf8 tools/make_release.py --scan-tables 9` lists every
+  tracked text file with a run of 9 or more numbers. For 1.0.0 each hit was checked. They are the
+  tables listed in section 3, format constants (codebook sizes), interface and class identifiers
+  (GUIDs), addresses, VoiceForge's own presets, curves and configuration, measured limits, and test
+  inputs. Repeat the review when a file appears in that list for the first time.
+* Before publishing, every blob in the history was scanned with the same rules (PE and RIFF headers,
+  forbidden types, names and folders, large files), and the tracked files for word-pronunciation
+  pairs and disassembly-like lines. The last scan (2026-12-01) found none of the forbidden files in
+  any commit, no disassembly listings, and only test words and examples (at most 14 distinct
+  words per file) where words and phones stand together.

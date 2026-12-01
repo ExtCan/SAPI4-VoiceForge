@@ -5,6 +5,8 @@
     py -X utf8 tools/make_release.py --build-tools   # first build missing helper programs with MSVC
     py -X utf8 tools/make_release.py --worktree      # use the files on disk instead of the last commit
     py -X utf8 tools/make_release.py --check FILE    # only run the content checks on an existing zip
+    py -X utf8 tools/make_release.py --check-repo    # check the tracked files (CI runs this)
+    py -X utf8 tools/make_release.py --scan-tables 9 # list runs of 9+ numbers in tracked files (legal audit)
 
 The zip holds one folder, ``VoiceForge-<version>/``, with:
 
@@ -27,6 +29,11 @@ tools, and anything listed in docs/LEGAL_AUDIT.md (Microsoft or L&H files, voice
 disassembly, engine-derived tables). The finished zip is checked against those rules, and for the
 build machine's user name; a violation deletes the zip and exits with status 1. Prints a short
 summary only.
+
+``--check-repo`` applies the same rules to every file git tracks (no binaries at all, no forbidden
+file types, engine file names, engine-derived data, recorded fixtures, audio or large files) and
+checks that ``.gitignore`` blocks every forbidden file type. CI runs it, so the rules live in one
+place: the lists below.
 """
 from __future__ import annotations
 
@@ -79,6 +86,13 @@ THIRD_PARTY_NAMES = {'msttssyn.dll', 'msttssyn_copy.dll', 'speech.dll', 'tv_enua
 TEXT_EXT = ('.py', '.md', '.txt', '.json', '.toml', '.cmd', '.bat', '.c', '.cpp', '.h', '.rc', '.def', '.manifest',
             '.html', '.css', '.js', '.yml')
 MAX_FILE = 4 * 1024 * 1024
+#: binaries: release assets only, never tracked in git (.gitignore blocks them too)
+BINARY_EXT = ('.exe', '.dll')
+#: tracked folders that must never exist in git: fixtures recorded from the engine, research scratch
+FORBIDDEN_TRACKED = ('tests/data/ms_cart/',)
+FORBIDDEN_TRACKED_DIRS = {'tmp', 'build', 'corpus', 'build_tmp', 'dist'}
+#: binary files that --scan-tables does not read
+_TABLE_SKIP_EXT = ('.png', '.ico', '.gz', '.mid', '.zip')
 
 
 def version() -> str:
@@ -246,6 +260,124 @@ def check_zip(path: str, top: str = '') -> list:
     return problems
 
 
+def tracked_problem(rel: str, head: bytes, size: int) -> list:
+    """Why a file must not be tracked in git (empty list = fine). ``head``: its first bytes."""
+    problems = []
+    low = rel.lower()
+    parts = low.split('/')
+    if low.endswith(FORBIDDEN_EXT):
+        problems.append('forbidden file type: %s' % rel)
+    if low.endswith(BINARY_EXT):
+        problems.append('binary (release asset only): %s' % rel)
+    if parts[-1] in THIRD_PARTY_NAMES:
+        problems.append('third-party engine file: %s' % rel)
+    if rel in ENGINE_DERIVED:
+        problems.append('engine-derived data: %s' % rel)
+    if any(low.startswith(p) for p in FORBIDDEN_TRACKED) or any(p in FORBIDDEN_TRACKED_DIRS for p in parts[:-1]):
+        problems.append('excluded folder: %s' % rel)
+    if head[:2] == b'MZ':
+        problems.append('executable (PE header): %s' % rel)
+    if head[:4] == b'RIFF':
+        problems.append('RIFF (audio) file: %s' % rel)
+    if size > MAX_FILE:
+        problems.append('unexpectedly large file (%d bytes): %s' % (size, rel))
+    return problems
+
+
+def gitignore_gaps(text: str) -> list:
+    """Forbidden file types that a .gitignore text does not block with a ``*.ext`` line."""
+    lines = {l.strip().lower() for l in text.splitlines()}
+    return ['*' + e for e in FORBIDDEN_EXT + BINARY_EXT if '*' + e not in lines]
+
+
+def tracked_files() -> list:
+    """Paths git tracks (``git ls-files``), or None when this is not a git checkout."""
+    r = _git('rev-parse', '--is-inside-work-tree')
+    if r.returncode != 0 or r.stdout.strip() != 'true':
+        return None
+    r = _git('ls-files', '-z')
+    if r.returncode != 0:
+        raise SystemExit('git ls-files failed: %s' % r.stderr.strip())
+    return sorted(p for p in r.stdout.split('\0') if p)
+
+
+def check_repo() -> list:
+    """Problems with the tracked files and .gitignore (empty list = fine)."""
+    files = tracked_files()
+    if files is None:
+        return ['not a git checkout (run --check-repo inside the repository)']
+    problems = []
+    for rel in files:
+        p = os.path.join(ROOT, rel.replace('/', os.sep))
+        try:
+            size = os.path.getsize(p)
+            with open(p, 'rb') as f:
+                head = f.read(4)
+        except OSError:
+            continue                                         # deleted in the work tree
+        problems += tracked_problem(rel, head, size)
+    try:
+        with open(os.path.join(ROOT, '.gitignore'), encoding='utf-8') as f:
+            gaps = gitignore_gaps(f.read())
+    except OSError:
+        gaps = ['.gitignore is missing']
+    if gaps:
+        problems.append('.gitignore does not block: %s' % ', '.join(gaps))
+    return problems
+
+
+_NUM_RUN = re.compile(rb'(-?(?:0x[0-9a-fA-F]+|\d+(?:\.\d+)?(?:[eE][-+]?\d+)?))([\s,;\[\]\(\)\{\}]*)')
+
+
+def numeric_runs(data: bytes, min_run: int) -> list:
+    """[(length, line)] of the runs of ``min_run`` or more numbers that are separated only by commas,
+    semicolons, brackets and white space, leaving out counting sequences and repeats of one value."""
+    runs, cur, pos, start = [], 0, -1, 0
+    found = []
+    for m in _NUM_RUN.finditer(data):
+        if m.start() == pos and cur:
+            cur += 1
+        else:
+            if cur >= min_run:
+                found.append((cur, start))
+            cur, start = 1, m.start()
+        pos = m.end()
+    if cur >= min_run:
+        found.append((cur, start))
+    for n, s in found:
+        vals = []
+        for m in _NUM_RUN.finditer(data, s):
+            vals.append(m.group(1))
+            if len(vals) == n:
+                break
+        try:
+            v = [int(x, 0) if x.lower().lstrip(b'-').startswith(b'0x') else float(x) for x in vals]
+        except ValueError:
+            v = []
+        if len(v) >= 3 and (len(set(v)) == 1 or all(b - a == v[1] - v[0] for a, b in zip(v, v[1:]))):
+            continue
+        runs.append((n, data.count(b'\n', 0, s) + 1))
+    return runs
+
+
+def scan_tables(min_run: int = 9) -> list:
+    """[(path, number of runs, longest, first line)] for the tracked text files with numeric runs of
+    ``min_run`` or more: the starting point of the legal audit's table review (docs/LEGAL_AUDIT.md)."""
+    out = []
+    for rel in tracked_files() or []:
+        if rel.lower().endswith(_TABLE_SKIP_EXT):
+            continue
+        try:
+            with open(os.path.join(ROOT, rel.replace('/', os.sep)), 'rb') as f:
+                data = f.read()
+        except OSError:
+            continue
+        runs = numeric_runs(data, min_run)
+        if runs:
+            out.append((rel, len(runs), max(n for n, _ in runs), min(l for _, l in runs)))
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--out', default=os.path.join(ROOT, 'dist'), help='output folder (default dist/)')
@@ -253,7 +385,23 @@ def main(argv=None) -> int:
     ap.add_argument('--rebuild-tools', action='store_true', help='rebuild every helper program first (MSVC)')
     ap.add_argument('--worktree', action='store_true', help='take the text files from disk, not from the last commit')
     ap.add_argument('--check', metavar='ZIP', help='only check an existing release zip')
+    ap.add_argument('--check-repo', action='store_true',
+                    help='only check the files git tracks and .gitignore (CI runs this)')
+    ap.add_argument('--scan-tables', type=int, metavar='N', nargs='?', const=9, default=None,
+                    help='list the tracked files with runs of N or more numbers (default 9), for the legal audit')
     args = ap.parse_args(argv)
+    if args.check_repo:
+        probs = check_repo()
+        for p in probs:
+            print('PROBLEM:', p)
+        print('tracked files: %s' % ('OK' if not probs else '%d problem(s) (see docs/LEGAL_AUDIT.md)' % len(probs)))
+        return 1 if probs else 0
+    if args.scan_tables is not None:
+        rows = scan_tables(max(2, args.scan_tables))
+        for rel, n, longest, line in rows:
+            print('%-64s runs %3d  longest %4d  first at line %d' % (rel, n, longest, line))
+        print('%d file(s) with runs of %d or more numbers' % (len(rows), max(2, args.scan_tables)))
+        return 0
     ver = version()
     top = 'VoiceForge-%s/' % ver
     if args.check:
@@ -292,7 +440,19 @@ def main(argv=None) -> int:
     print('built %s: %d files (%d binaries), %.1f MB, sha256 %s..., %.0f s'
           % (os.path.relpath(zpath, ROOT), len(files), len(BINARIES), os.path.getsize(zpath) / 1e6,
              h.hexdigest()[:16], time.time() - t0))
+    note = tag_note(ver)
+    if note and not args.worktree:
+        print(note)
     return 0
+
+
+def tag_note(ver: str) -> str:
+    """A reminder when the last commit has no ``v<version>`` tag (CHANGELOG.md links to it), else ''."""
+    r = _git('tag', '--points-at', 'HEAD')
+    if r.returncode != 0 or ('v' + ver) in r.stdout.split():
+        return ''
+    return ('note: the last commit has no tag v%s. Tag the commit you publish (git tag -a v%s -m "VoiceForge %s"): '
+            'the CHANGELOG links to it.' % (ver, ver, ver))
 
 
 if __name__ == '__main__':

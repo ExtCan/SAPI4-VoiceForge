@@ -4,6 +4,11 @@ All notable changes to VoiceForge are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+Nothing yet. Add changes here (CONTRIBUTING.md); they move into a numbered section at the next
+release.
+
 ## [1.0.0] - 2026-12-01
 
 The first public release. VoiceForge was built in three rounds before it was published; this entry
@@ -66,14 +71,20 @@ sums them up.
 * **Morph** between two Microsoft voices that share their unit tree (Mary and Mike, and voices made
   from them).
 * **Pronunciation dictionaries** for the Microsoft engine, TruVoice and TTS3000.
-* **Adapt overhaul**: about 10x faster unit encoding, a guided recording script, unit-level
+* **Adapt overhaul**: faster unit encoding (measured 6-10 times faster than round 2 with 8 worker
+  processes, 3-5 times of it from the workers alone), a guided recording script, unit-level
   alignment, per-unit quality scores with automatic fallback and a blend control.
 * **Extreme values mode**: every slider can go past the recommended range up to the engines' hard
   limits; values known to crash an engine are allowed for previews and WAV export only, and an
   install with them needs a double confirmation.
 * **First-run setup** (`voiceforge setup`): the offline front end's pronunciation data is no longer
-  shipped; it is built on your computer from your own copy of the Microsoft engine.
-* **Release**: MIT license, GitHub repository, CI on Windows, `tools/make_release.py` and a legal
-  audit of the repository content ([docs/LEGAL_AUDIT.md](docs/LEGAL_AUDIT.md)).
+  shipped; it is built on your computer from your own copy of the Microsoft engine (about 55,000
+  words, including Windows' English message text and regular inflections for the letter-to-sound
+  rules, and titles such as "Ms." read in front of a name).
+* **Release**: MIT license, GitHub repository, CI on Windows (Python 3.9, 3.11 and 3.13),
+  `tools/make_release.py` (the release zip, and `--check-repo`, which CI runs on the tracked files)
+  and a legal audit of the repository content ([docs/LEGAL_AUDIT.md](docs/LEGAL_AUDIT.md)), which
+  also lists the few small engine parameter tables in the source.
 
+[Unreleased]: https://github.com/ExtCan/SAPI4-VoiceForge/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/ExtCan/SAPI4-VoiceForge/releases/tag/v1.0.0

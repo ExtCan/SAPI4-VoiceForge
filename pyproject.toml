@@ -22,7 +22,6 @@ classifiers = [
     "Programming Language :: C",
     "Programming Language :: C++",
     "Operating System :: Microsoft :: Windows",
-    "Operating System :: OS Independent",
     "Topic :: Multimedia :: Sound/Audio :: Speech",
 ]
 

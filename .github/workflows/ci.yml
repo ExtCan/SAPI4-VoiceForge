@@ -25,7 +25,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.13"]
+        # 3.9 is the oldest version pyproject.toml accepts (requires-python)
+        python: ["3.9", "3.11", "3.13"]
     env:
       VOICEFORGE_FAST: "1"
       PYTHONUTF8: "1"
@@ -46,11 +47,11 @@ jobs:
           New-Item -ItemType Directory -Force $w | Out-Null
           "VOICEFORGE_WORK=$w" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
+      # The rules (forbidden file types, engine file names, engine-derived data, recorded fixtures,
+      # PE and RIFF headers, file size, .gitignore coverage) live in tools/make_release.py, the
+      # same lists that check the release zip (docs/LEGAL_AUDIT.md, section 5).
       - name: Check that no engine data is in the checkout
-        shell: pwsh
-        run: |
-          $bad = git ls-files | Where-Object { $_ -match '\.(exe|dll|vce|cfg|wav|lwv|asm|lst|bin|f32)$' -or $_ -match '^tests/data/ms_cart/' -or $_ -match 'voiceforge/ms/data/(lexicon\.tsv|lts\.json|frontend_tables\.json)\.gz$' }
-          if ($bad) { $bad; throw 'excluded files are tracked (see docs/LEGAL_AUDIT.md)' }
+        run: python -X utf8 tools/make_release.py --check-repo
 
       - name: Fast test suite (no pack, no engines)
         run: python -X utf8 run_tests.py --fast

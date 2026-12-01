@@ -19,7 +19,14 @@ to the repository, to an issue or to a pull request:
 Describing a file format, citing an address or a constant that is needed to interoperate, and
 short excerpts needed to explain a format are fine; whole tables and dumps are not. If you are not
 sure, ask in an issue first. [docs/LEGAL_AUDIT.md](docs/LEGAL_AUDIT.md) lists what is excluded and why.
-`.gitignore` blocks the usual file types, and CI fails if one of them is tracked.
+`.gitignore` blocks the usual file types, and CI (`py tools/make_release.py --check-repo`) fails if
+one of them is tracked.
+
+The one exception is a **small parameter table** that VoiceForge cannot interoperate without, such as
+an engine's stock speaker settings: a few hundred numbers at most, with no voice data, words or
+code. Prefer reading it from the user's DLL at run time. If it has to be in the source, list it in
+section 3 of [docs/LEGAL_AUDIT.md](docs/LEGAL_AUDIT.md) (where it is, where it comes from, its size
+and why it is needed) in the same pull request.
 
 Tests that need engine output must create it at run time from the tester's own engine, or skip
 when it is missing. They must never ship it as a fixture.
@@ -73,7 +80,7 @@ py -X utf8 run_tests.py ms_voice fx_dsp :: some modules only
 2. Run `py -X utf8 run_tests.py --fast` (and the full suite for engine-related changes, if you have
    the engines).
 3. Describe what you verified with the real engines, and how.
-4. Update the docs and `CHANGELOG.md` (section "Unreleased").
+4. Update the docs and the "Unreleased" section at the top of `CHANGELOG.md`.
 
 ## Reporting problems
 

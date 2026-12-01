@@ -159,7 +159,14 @@ MS Agent needs to use them.
 **Release zip** (recommended): download `VoiceForge-1.0.0-win.zip` from the
 [releases page](https://github.com/ExtCan/SAPI4-VoiceForge/releases) and unzip it. Put the
 `VoiceForge-1.0.0` folder **inside the folder that holds your pack** (next to `MS Voices`), or
-anywhere else and set the environment variable `VOICEFORGE_PACK` to your pack folder.
+anywhere else and set the environment variable `VOICEFORGE_PACK` to your pack folder. Then open a
+command prompt in that folder: VoiceForge is not installed with pip, so the `py -m voiceforge ...`
+commands below work only from inside it.
+
+```bat
+cd VoiceForge-1.0.0
+py -m pip install numpy
+```
 
 **From source**:
 
@@ -178,10 +185,12 @@ Visual Studio is installed, or by hand with each tool's `build.cmd`.
 py -m voiceforge setup
 ```
 
-VoiceForge's offline speaking path, the singing lyrics aligner and the speech editor's offline mode
-need to know how the Microsoft engine pronounces English words. That data is not distributed: this
-step builds it in one to three minutes **from your own Microsoft engine** (`voiceforge setup
---status` shows what is there).
+Run it from the `VoiceForge-1.0.0` folder (or from your clone). VoiceForge's offline speaking
+path, the singing lyrics aligner and the speech editor's offline mode need to know how the Microsoft
+engine pronounces English words. That data is not distributed: this step builds it in a few minutes
+**from your own Microsoft engine** (`voiceforge setup --status` shows what is there). It reads about
+55,000 words through the engine: up to 20,000 of the most frequent become the lexicon, and all of
+them train the letter-to-sound rules for unknown words.
 
 ### 3. Start
 
@@ -312,8 +321,10 @@ formats and behaviour so that new voices and tools can work with the original en
 repository and the release contain only VoiceForge's own code, documentation and the binaries
 built from that code. They contain **no** Microsoft or L&H software, voice data, extracted files,
 recordings or renders of the original voices, disassembly, or engine-derived word lists; the
-pronunciation data that VoiceForge needs is built on your computer from your own engine.
-[docs/LEGAL_AUDIT.md](docs/LEGAL_AUDIT.md) lists what was excluded and why.
+pronunciation data that VoiceForge needs is built on your computer from your own engine. The only
+engine data in the source are a few small parameter tables needed to interoperate (for example the
+stock settings of the ten TruVoice speakers), about 630 numbers in all.
+[docs/LEGAL_AUDIT.md](docs/LEGAL_AUDIT.md) lists them, and what was excluded and why.
 
 **You must own the software you use VoiceForge with**, and follow its licence terms. Voices made
 with VoiceForge are derived from the original voices; think about those terms before you
