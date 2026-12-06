@@ -41,7 +41,9 @@ class TestLayout(unittest.TestCase):
                               {'start': 5000, 'end': 9000, 'phone': 'EH1'},
                               {'start': 9000, 'end': 15000, 'ipa': 'tʃ'}],
                    'words': [{'word': 'hello', 'start': 1000}, {'word': 'world', 'start': 9000}]}
-        self.blob, self.info = lwv.build_lwv(self.pcm, SR, 'hello world', self.tl)
+        # out_rate=None: these tests check the layout at the audio's own rate (TestAgentRate checks
+        # the default, which writes files with words at 16000 Hz)
+        self.blob, self.info = lwv.build_lwv(self.pcm, SR, 'hello world', self.tl, out_rate=None)
 
     def test_riff_then_wpmk_at_top_level(self):
         top = _top_chunks(self.blob)
@@ -91,16 +93,106 @@ class TestLayout(unittest.TestCase):
     def test_write_file_atomic(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, 'x.lwv')
-            info = lwv.write_lwv(p, self.pcm, SR, 'hello world', self.tl)
+            info = lwv.write_lwv(p, self.pcm, SR, 'hello world', self.tl, out_rate=None)
             self.assertFalse(os.path.exists(p + '.tmp'))
             with open(p, 'rb') as f:
                 self.assertEqual(f.read(), self.blob)
             self.assertEqual(len(info.phones), 5)
 
     def test_odd_length_audio_is_padded(self):
-        blob, _ = lwv.build_lwv(np.zeros(3, np.int16), 8000, None, {'phones': [{'start': 0, 'end': 3, 'ipa': 'a'}]})
+        blob, _ = lwv.build_lwv(np.zeros(3, np.int16), 8000, None, {'phones': [{'start': 0, 'end': 3, 'ipa': 'a'}]},
+                                out_rate=None)
         self.assertEqual(len(blob) % 2, 0)
         self.assertEqual(lwv.read_lwv(blob).frames, 3)
+
+
+def _band_db(x, sr, lo, hi, ref_lo, ref_hi):
+    """Energy in lo..hi Hz relative to ref_lo..ref_hi Hz (dB), Hann-windowed."""
+    X = np.abs(np.fft.rfft(np.asarray(x, np.float64) * np.hanning(len(x)))) ** 2
+    f = np.fft.rfftfreq(len(x), 1.0 / sr)
+    band = X[(f >= lo) & (f < hi)].sum()
+    ref = X[(f >= ref_lo) & (f < ref_hi)].sum()
+    return 10 * np.log10(band / ref + 1e-30)
+
+
+class TestAgentRate(unittest.TestCase):
+    """Regression for round 4, item 4 ("MS Agent characters always sound bitcrushed").
+
+    MS Agent plays every LWV with word marks through its 16000 Hz player and converts other rates
+    with Windows' ACM converter, which filters nothing: Merlin's own TruVoice voice (11025 Hz)
+    came out with mirror images 8-11 dB below the speech. The writer now resamples cleanly to the
+    rate Agent plays, so Agent converts nothing."""
+
+    def _tones(self, sr, freqs, seconds=1.0, amp=0.3):
+        t = np.arange(int(sr * seconds)) / sr
+        return (sum(amp * np.sin(2 * np.pi * f * t) for f in freqs) * 32767).astype(np.int16)
+
+    def test_rule(self):
+        self.assertEqual(lwv.AGENT_PLAYER_RATES, (16000, 11025, 22050))
+        for sr in (8000, 11025, 16000, 22050, 44100, 48000):
+            self.assertEqual(lwv.agent_rate(sr, True), 16000, sr)          # files with words
+        for sr, want in ((11025, 11025), (16000, 16000), (22050, 22050), (8000, 11025), (12000, 16000),
+                         (32000, 22050), (44100, 22050), (48000, 22050)):
+            self.assertEqual(lwv.agent_rate(sr, False), want, sr)
+
+    def test_truvoice_rate_with_words_is_written_at_16k_without_images(self):
+        sr = 11025
+        pcm = self._tones(sr, (1000, 3000))
+        n = len(pcm)
+        tl = {'phones': [{'start': 1000, 'end': 5000, 'ipa': 'h'}, {'start': 5000, 'end': 9000, 'ipa': 'a'}],
+              'words': [{'word': 'ha', 'start': 1000}]}
+        blob, info = lwv.build_lwv(pcm, sr, 'ha', tl)
+        self.assertEqual(lwv.validate_lwv(blob), [])
+        r = lwv.read_lwv(blob)
+        self.assertEqual((r.rate, info.rate), (16000, 16000))
+        self.assertEqual(struct.unpack_from('<I', r.fmt, 4)[0], 16000)       # nSamplesPerSec
+        self.assertEqual(r.frames, -(-n * 16000 // sr))                       # same length in seconds
+        # marks move with the audio: same times, still contiguous from 0 to the end
+        self.assertEqual([(p.start, p.end) for p in r.phones],
+                         [(0, 1451), (1451, 7256), (7256, 13061), (13061, r.frames)])
+        self.assertEqual([(w.start, w.end, w.text) for w in r.words], [(1451, 13061, 'ha')])
+        # no mirror images of the tones above the source's 5512 Hz Nyquist (Agent's own conversion
+        # put them at -8..-11 dB; a clean resampler leaves nothing)
+        y = r.pcm()[2000:-2000]
+        self.assertLess(_band_db(y, 16000, 5600, 8000, 900, 3100), -60)
+        # and the tones themselves are intact
+        self.assertGreater(_band_db(y, 16000, 2900, 3100, 900, 1100), -1)
+
+    def test_22050_with_words_is_band_limited_without_aliasing(self):
+        sr = 22050
+        pcm = self._tones(sr, (2000, 9500))                 # 9500 Hz is above 16 kHz's Nyquist
+        _, info = lwv.build_lwv(pcm, sr, 'la', [{'start': 0, 'end': len(pcm), 'ipa': 'a'}])
+        self.assertEqual(info.rate, 16000)
+        y = info.pcm()[2000:-2000]
+        # 9500 Hz must be filtered out, not folded down to 16000 - 9500 = 6500 Hz
+        self.assertLess(_band_db(y, 16000, 6300, 6700, 1900, 2100), -60)
+
+    def test_files_without_words_keep_an_agent_rate(self):
+        for sr in (11025, 16000, 22050):
+            pcm = self._tones(sr, (440,), 0.3)
+            _, info = lwv.build_lwv(pcm, sr, None, [{'start': 0, 'end': len(pcm), 'ipa': 'a'}])
+            self.assertEqual(info.rate, sr)
+            np.testing.assert_array_equal(info.pcm(), pcm)              # untouched
+        pcm = self._tones(44100, (440,), 0.3)
+        _, info = lwv.build_lwv(pcm, 44100, None, [{'start': 0, 'end': len(pcm), 'ipa': 'a'}])
+        self.assertEqual((info.rate, info.frames), (22050, len(pcm) // 2))
+
+    def test_out_rate_option(self):
+        pcm = self._tones(22050, (440,), 0.3)
+        tl = [{'start': 0, 'end': len(pcm), 'ipa': 'a'}]
+        _, keep = lwv.build_lwv(pcm, 22050, 'la', tl, out_rate=None)
+        self.assertEqual(keep.rate, 22050)
+        np.testing.assert_array_equal(keep.pcm(), pcm)
+        _, forced = lwv.build_lwv(pcm, 22050, 'la', tl, out_rate=11025)
+        self.assertEqual((forced.rate, forced.phones[-1].end, forced.words[0].end), (11025, forced.frames, forced.frames))
+        for bad in ('fast', 1000):
+            with self.assertRaises(ValueError):
+                lwv.build_lwv(pcm, 22050, 'la', tl, out_rate=bad)
+
+    def test_stereo_integer_input_is_mixed_not_rescaled(self):
+        x = np.stack([np.full(100, 1000, np.int16), np.full(100, 3000, np.int16)], axis=1)
+        _, info = lwv.build_lwv(x, 16000, None, [{'start': 0, 'end': 100, 'ipa': 'a'}])
+        np.testing.assert_array_equal(info.pcm(), np.full(100, 2000, np.int16))
 
 
 class TestLabelsAndMouths(unittest.TestCase):
@@ -178,7 +270,7 @@ class TestTimelines(unittest.TestCase):
     def test_words_spread_from_text(self):
         pcm = _tone(SR)
         tl = {'phones': [{'start': 2205, 'end': 19845, 'ipa': 'a'}]}
-        _, info = lwv.build_lwv(pcm, SR, 'aa bbbb', tl)
+        _, info = lwv.build_lwv(pcm, SR, 'aa bbbb', tl, out_rate=None)
         self.assertEqual([w.text for w in info.words], ['aa', 'bbbb'])
         self.assertEqual(info.words[0].start, 2205)
         self.assertEqual(info.words[-1].end, 19845)
@@ -196,9 +288,9 @@ class TestTimelines(unittest.TestCase):
 
     def test_float_and_stereo_input(self):
         x = np.stack([np.full(100, 0.5), np.full(100, -0.5)], axis=1)
-        _, info = lwv.build_lwv(x, 8000, None, [{'start': 0, 'end': 100, 'ipa': 'a'}])
+        _, info = lwv.build_lwv(x, 8000, None, [{'start': 0, 'end': 100, 'ipa': 'a'}], out_rate=None)
         self.assertTrue(np.all(info.pcm() == 0))
-        _, info = lwv.build_lwv(np.full(100, 0.5), 8000, None, [{'start': 0, 'end': 100, 'ipa': 'a'}])
+        _, info = lwv.build_lwv(np.full(100, 0.5), 8000, None, [{'start': 0, 'end': 100, 'ipa': 'a'}], out_rate=None)
         self.assertEqual(int(info.pcm()[0]), 16384)
 
     def test_bad_input(self):

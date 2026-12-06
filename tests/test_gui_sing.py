@@ -91,9 +91,10 @@ class TestHelpers(unittest.TestCase):
         data, f = lwv.build_lwv(res.pcm, res.rate, None, tl)
         self.assertEqual(lwv.validate_lwv(data), [])
         starts = {p.start for p in f.phones}
-        self.assertIn(int(round(0.3 * res.rate)), starts)
+        self.assertEqual(f.rate, lwv.AGENT_WORDS_RATE)        # words: the rate MS Agent plays at
+        self.assertIn(int(round(0.3 * f.rate)), starts)
         self.assertEqual([w.text for w in f.words], ['hello', 'there'])
-        self.assertEqual(f.words[1].start, int(round(1.0 * res.rate)))
+        self.assertEqual(f.words[1].start, int(round(1.0 * f.rate)))
         self.assertIsNone(S.sing_lwv_timeline(None))
         self.assertIsNone(S.sing_lwv_timeline(sing.SingTimeline(sample_rate=1, engine='exact', voice='x')))
 
@@ -441,7 +442,8 @@ class TestLyricsAndRender(PageBase):
         f = lwv.read_lwv(path)
         self.assertEqual(lwv.validate_lwv(path), [])
         self.assertEqual([w.text for w in f.words], ['hello', 'there'])
-        self.assertEqual(f.words[1].start, int(round(1.0 * 22050)))
+        self.assertEqual(f.rate, lwv.AGENT_WORDS_RATE)       # the rate MS Agent plays it at (round 4, item 4)
+        self.assertEqual(f.words[1].start, int(round(1.0 * f.rate)))
         mid = os.path.join(self.tmp, 'song.mid')
         self.app.auto_answers['save_file'] = mid
         p.export_midi()

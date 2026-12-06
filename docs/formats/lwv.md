@@ -66,7 +66,25 @@ LIST <m> 'WPMK'                  word/phoneme marks, a SIBLING of the RIFF chunk
   byte after an odd-sized list).
 
 * `fmt `: any format ACM can convert (`acmStreamOpen`, `acmFormatSuggest`); VoiceForge writes 16-bit
-  PCM mono and verified 8000, 11025, 16000, 22050 and 44100 Hz in Agent [C].
+  PCM mono and verified 8000, 11025, 16000, 22050 and 44100 Hz in Agent [C]. "Plays" is not "sounds
+  right", though: the next section explains why VoiceForge writes 16000 Hz.
+
+**Sample rate: Agent's three players** (round 4) [D, C]. `AgentSvr.exe` creates three LWV players
+(0x412bbd: `CLSID_MMAudioDest` on WAVE_MAPPER, `WaveFormatSet`, then `mslwvtts`), 16-bit mono at **16000,
+11025 and 22050 Hz** (table 0x412f10). A file **with word marks always goes to the 16000 Hz player**: the
+rate chooser (0x41280c..0x41290a) runs only for files without words (`cmp [ebp-0x18], 0; jne 0x4129fa` at
+0x412803). `mslwvtts` asks the player for its format (`IAudio::WaveFormatGet`) and converts every chunk
+with ACM (`acmStreamOpen`, fallback `acmFormatSuggest`). Windows' PCM converter resamples without a
+low-pass filter, so an 11025 Hz TruVoice file came out of Agent with mirror images of the voice at
+-8..-12 dB between 5.6 and 8 kHz, and a 22050 Hz Microsoft-voice file with folded-back highs: the
+"bitcrushed" sound of round 3 [C: per-process loopback capture of AgentSvr.exe, Merlin with a TruVoice
+LWV and with Sam's]. Plain TTS through Agent and `PlaySound` of the same files were clean [C].
+`lwv.build_lwv` therefore writes a file with word marks at 16000 Hz, resampled by VoiceForge with a
+band-limited (Kaiser-windowed sinc) filter, and a file without words at the nearest player rate at or
+above its own (`lwv.agent_rate`; `out_rate=None` keeps the input rate). Measured through Agent: the
+TruVoice images in 5.6-7.9 kHz went from -11.7 dB to -78 dB [C]. The cost for the 22050 Hz voices: with
+word marks Agent can only play 8 kHz of bandwidth; a file without word marks keeps 22050 Hz (but the
+balloon is then not in step with the words).
 
 ## 3. Phoneme marks (PMRK) [D, C]
 

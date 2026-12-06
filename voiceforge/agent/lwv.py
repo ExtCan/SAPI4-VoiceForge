@@ -42,6 +42,15 @@ player then picks the mouth from the loudness of each slot (0x67f71540), which s
 of a few shapes. With phone marks the loudness is ignored (verified: an all-``m`` LWV keeps the
 mouth closed over loud audio).
 
+Sample rate: AgentSvr.exe plays sound files through one of three players, 16-bit mono at 16000,
+11025 and 22050 Hz (:data:`AGENT_PLAYER_RATES`). A file with word marks always goes to the
+16000 Hz player; any other file goes to the player of its own rate when there is one. Every other
+rate is converted by Windows' ACM PCM converter, which resamples without filtering: an 11025 Hz
+file through the 16 kHz player gets mirror images 8-11 dB below the speech, a 22050 Hz one is cut
+at 8 kHz with aliasing (measured from Agent's own output; this was the "bitcrushed" sound of round
+4). So :func:`build_lwv` writes the file at :func:`agent_rate` by default, resampled with
+:func:`voiceforge.wavio.resample`.
+
 Positions in this module's public API are in **samples** (``LwvFile.words/phones``); the byte
 offsets of the file format are converted with ``nBlockAlign``.
 """
@@ -66,7 +75,7 @@ __all__ = [
     'LwvWord', 'LwvPhone', 'LwvFile', 'write_lwv', 'build_lwv', 'read_lwv', 'validate_lwv',
     'normalize_timeline', 'timeline_from_render', 'timeline_from_amplitude', 'phone_to_ipa',
     'ipa_codes', 'nearest_ipa', 'mouth_for_ipa', 'player_mouth', 'mouth_track', 'MOUTH_NAMES',
-    'IPA_MOUTH', 'MOUTH_IPA', 'NEUTRAL_IPA',
+    'IPA_MOUTH', 'MOUTH_IPA', 'NEUTRAL_IPA', 'agent_rate', 'AGENT_PLAYER_RATES', 'AGENT_WORDS_RATE',
     'SLOTS_PER_SECOND', 'SILENCE_CODE', 'PARAMS', 'check',
 ]
 
@@ -82,6 +91,13 @@ SLOTS_PER_SECOND = 30
 #: Code mslwvtts uses for "no phone" (gaps and the tail after the last phone): '_' (0x67f738aa);
 #: Agent shows it as the closed mouth ('_' -> 'm', 0x67f715f9).
 SILENCE_CODE = 0x5F
+
+#: Output rates of MS Agent's three sound-file players, in AgentSvr.exe's order (table at
+#: 0x412f10; each player is an MMAudioDest set to 16-bit mono at that rate, 0x412c90).
+AGENT_PLAYER_RATES = (16000, 11025, 22050)
+#: Rate of the player Agent uses for every file with word marks: the first one. The rate is
+#: chosen only for files without word marks (0x412803), and Agent's own output confirms it [C].
+AGENT_WORDS_RATE = 16000
 
 #: Agent's seven mouth overlays, in the order of the mouth index (ACS overlay type).
 MOUTH_NAMES = ('closed', 'wide1', 'wide2', 'wide3', 'wide4', 'medium', 'narrow')
@@ -148,7 +164,8 @@ _ARPABET_IPA = {
 PARAMS = {
     'text': {'label': 'Text', 'help': 'The words spoken in the audio; stored as word marks so Agent can keep its word balloon in step.'},
     'timeline': {'label': 'Timing', 'help': 'Phone and word timings from the engine render or the speech editor; leave empty to animate the mouth from loudness.'},
-    'sr': {'label': 'Sample rate', 'help': 'Sample rate of the audio in Hz; Agent converts it to its own output format.'},
+    'sr': {'label': 'Sample rate', 'help': 'Sample rate of the audio in Hz. The file is written at the rate MS Agent plays without converting (16000 Hz when it has words), because Agent\'s own converter makes the sound harsh, like a bitcrusher.'},
+    'out_rate': {'label': 'File sample rate', 'help': '"agent" (default): the rate MS Agent plays without converting, 16000 Hz for a file with words. None keeps the audio\'s own rate; a number resamples to that rate.'},
     'amplitude_fps': {'label': 'Loudness frames/s', 'help': 'How often the mouth may change when it follows loudness (no phone timings); Agent itself updates 30 times per second.', 'min': 5, 'max': 30, 'default': 15},
 }
 
@@ -740,32 +757,79 @@ def _list(kind: bytes, body: bytes) -> bytes:
     return b'LIST' + struct.pack('<I', len(blob)) + blob + (b'\0' if len(blob) & 1 else b'')
 
 
-def _to_int16(pcm: Any) -> np.ndarray:
+def _mono_units(pcm: Any) -> np.ndarray:
+    """``pcm`` as 1-D float64 in int16 units (full scale 32768): integer input is taken as int16
+    values, float input as -1..1; 2-D input (frames x channels) is mixed to mono."""
     x = np.asarray(pcm)
+    is_int = np.issubdtype(x.dtype, np.integer)
     if x.ndim == 2:
         if x.shape[1] > 1:
             log.info('mixing %d channels down to mono', x.shape[1])
-        x = x.mean(axis=1) if not np.issubdtype(x.dtype, np.integer) else np.round(x.astype(np.float64).mean(axis=1))
+        x = x.astype(np.float64).mean(axis=1)
     elif x.ndim != 1:
         raise ValueError('pcm must be 1-D (or frames x channels)')
-    if np.issubdtype(x.dtype, np.integer):
-        return np.clip(x.astype(np.int64), -32768, 32767).astype(np.int16)
-    return np.clip(np.round(x.astype(np.float64) * 32768.0), -32768, 32767).astype(np.int16)
+    x = x.astype(np.float64)
+    return x if is_int else x * 32768.0
+
+
+def agent_rate(sr: int, has_words: bool) -> int:
+    """The sample rate at which MS Agent plays a sound file without converting it.
+
+    AgentSvr.exe has three sound-file players, 16-bit mono at 16000, 11025 and 22050 Hz
+    (:data:`AGENT_PLAYER_RATES`). A file with word marks always plays through the 16000 Hz one
+    (:data:`AGENT_WORDS_RATE`). Other files play through the player with their own rate when there
+    is one. A file at any other rate is converted by Windows' ACM PCM converter, which filters
+    nothing and sounds harsh. For such files this returns the lowest player rate at or above
+    ``sr``, or 22050 Hz above that, so no part of the sound that Agent can play is lost."""
+    if has_words:
+        return AGENT_WORDS_RATE
+    sr = int(sr)
+    if sr in AGENT_PLAYER_RATES:
+        return sr
+    higher = [r for r in sorted(AGENT_PLAYER_RATES) if r >= sr]
+    return higher[0] if higher else max(AGENT_PLAYER_RATES)
+
+
+def _map_pos(pos: int, src_frames: int, sr: int, out_sr: int, out_frames: int) -> int:
+    """A sample position at ``sr`` as the position at ``out_sr`` (rounded half up; the end of the
+    source maps to the end of the resampled audio)."""
+    if pos >= src_frames:
+        return out_frames
+    return min(out_frames, (2 * pos * out_sr + sr) // (2 * sr))
+
+
+def _resample_marks(phones: list[LwvPhone], words: list[LwvWord], src_frames: int, sr: int,
+                    out_sr: int, out_frames: int) -> tuple[list[LwvPhone], list[LwvWord]]:
+    """Phones and words moved from ``sr`` to ``out_sr``. Shared boundaries map to the same
+    position, so the phones stay contiguous; phones that shrink to nothing are dropped."""
+    def m(p: int) -> int:
+        return _map_pos(p, src_frames, sr, out_sr, out_frames)
+    ph = [LwvPhone(m(p.start), m(p.end), p.codes, p.label) for p in phones]
+    ph = [p for p in ph if p.end > p.start]
+    wd = [LwvWord(m(w.start), m(w.end), w.text) for w in words]
+    return ph, wd
 
 
 def build_lwv(pcm: Any, sr: int, text: Optional[str] = None, timeline: Any = None, *,
-              amplitude_fps: int = 15, words_from_text: bool = True) -> tuple[bytes, LwvFile]:
+              amplitude_fps: int = 15, words_from_text: bool = True,
+              out_rate: Union[str, int, None] = 'agent') -> tuple[bytes, LwvFile]:
     """Build LWV file bytes (16-bit mono PCM) and the parsed view of what was written.
 
     ``pcm``: int16 samples, or float in -1..1 (2-D input is mixed to mono). ``timeline``: see
     :func:`normalize_timeline`; ``None`` animates the mouth from loudness
     (:func:`timeline_from_amplitude`, approximate). ``text``: the words; used for the word marks
     when the timeline has none (spread over the speech by letter count, approximate) and checked
-    against the timeline's words otherwise."""
+    against the timeline's words otherwise.
+
+    ``out_rate``: the sample rate of the file. ``'agent'`` (default) is :func:`agent_rate`, the
+    rate MS Agent plays without converting: 16000 Hz for a file with words. Agent's own converter
+    makes the sound harsh, so the audio is resampled here with :func:`voiceforge.wavio.resample`
+    and the marks are moved with it. ``None`` keeps ``sr``; a number resamples to that rate."""
     sr = int(sr)
     if sr < 4000 or sr > 96000:
         raise ValueError('sample rate %d Hz is outside 4000..96000' % sr)
-    x = _to_int16(pcm)
+    units = _mono_units(pcm)
+    x = np.clip(np.round(units), -32768, 32767).astype(np.int16)
     frames = len(x)
     if frames == 0:
         raise ValueError('pcm is empty')
@@ -782,6 +846,24 @@ def build_lwv(pcm: Any, sr: int, text: Optional[str] = None, timeline: Any = Non
         if [w.text.lower() for w in words] != [w.lower() for w in tw]:
             log.warning('timeline words (%d) differ from text words (%d); Agent may not keep the '
                         'balloon in step', len(words), len(tw))
+    if out_rate == 'agent':
+        target = agent_rate(sr, bool(words))
+    elif out_rate is None:
+        target = sr
+    elif isinstance(out_rate, str):
+        raise ValueError("out_rate must be 'agent', None or a sample rate, not %r" % (out_rate,))
+    else:
+        target = int(out_rate)
+        if target < 4000 or target > 96000:
+            raise ValueError('out_rate %d Hz is outside 4000..96000' % target)
+    if target != sr:
+        from ..wavio import resample
+        y = resample(units, sr, target)
+        x = np.clip(np.round(y), -32768, 32767).astype(np.int16)
+        phones, words = _resample_marks(phones, words, frames, sr, target, len(x))
+        log.info('LWV audio resampled from %d to %d Hz, the rate MS Agent plays it at%s', sr, target,
+                 ' (a file with words always plays at %d Hz)' % AGENT_WORDS_RATE if words else '')
+        sr, frames = target, len(x)
     blk = 2
     fmt = struct.pack('<HHIIHH', 1, 1, sr, sr * blk, blk, 16)
     data = x.astype('<i2').tobytes()
@@ -803,8 +885,9 @@ def write_lwv(path: PathLike, pcm: Any, sr: int, text: Optional[str] = None, tim
 
     ``timeline`` gives the phones (and words): engine events (:func:`timeline_from_render`), a
     sing/perform timeline, or a dict/list (:func:`normalize_timeline`). Without one the mouth follows
-    loudness. Returns the parsed view of the written file. Keyword arguments go to
-    :func:`build_lwv`."""
+    loudness. The file is written at the rate MS Agent plays without converting (16000 Hz when it
+    has words; ``out_rate=None`` keeps ``sr``, see :func:`build_lwv`). Returns the parsed view of
+    the written file. Keyword arguments go to :func:`build_lwv`."""
     blob, info = build_lwv(pcm, sr, text, timeline, **kw)
     path = os.fspath(path)
     tmp = path + '.tmp'

@@ -576,7 +576,9 @@ class TestEditorWithVoice(_App):
         self.pump()
         f = lwv.read_lwv(os.path.join(d, 'line.lwv'))
         self.assertEqual(lwv.validate_lwv(f), [])
-        self.assertEqual(f.frames, len(r['pcm']))
+        # written at the rate MS Agent plays it at (16000 Hz with words), same length in seconds
+        self.assertEqual(f.rate, lwv.AGENT_WORDS_RATE)
+        self.assertEqual(f.frames, -(-len(r['pcm']) * f.rate // r['sr']))
         self.assertEqual([w.text for w in f.words], [w.text for w in tl.words])
         starts = [w.start for w in f.words]
         self.assertEqual(starts, sorted(starts))

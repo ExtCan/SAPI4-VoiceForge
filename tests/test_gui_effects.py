@@ -149,7 +149,9 @@ class TestHelpers(unittest.TestCase):
         data, f = lwv.build_lwv(d.pcm, d.rate, 'Hello there', tl)
         self.assertEqual(lwv.validate_lwv(data), [])
         self.assertEqual([w.text for w in f.words], ['Hello', 'there'])
-        self.assertEqual(f.words[1].start, len(d.pcm) // 2)
+        # a file with words is written at the rate MS Agent plays it at (round 4, item 4)
+        self.assertEqual(f.rate, lwv.AGENT_WORDS_RATE)
+        self.assertAlmostEqual(f.words[1].start / f.rate, (len(d.pcm) // 2) / d.rate, places=4)
         ipa = E.events_timeline([{'type': 'phone', 'pos': 0, 'text': 'h'}, {'type': 'phone', 'pos': 10, 'text': 'ɛ'}],
                                 100, 11025)
         self.assertEqual([p['ipa'] for p in ipa['phones']], ['h', 'ɛ'])
@@ -465,7 +467,9 @@ class TestPreview(PageBase):
         p.export_lwv()
         f = lwv.read_lwv(path)
         self.assertEqual(lwv.validate_lwv(path), [])
-        self.assertEqual(f.frames, len(p.wet))
+        # written at the rate MS Agent plays it at (16000 Hz with words), same length in seconds
+        self.assertEqual(f.rate, lwv.AGENT_WORDS_RATE)
+        self.assertEqual(f.frames, -(-len(p.wet) * f.rate // p.wet_rate))
         self.assertEqual([w.text for w in f.words], ['Hello', 'there'])
         from voiceforge.agent.msagent import SpeakResult
         ok = SpeakResult(ok=True, returncode=0, summary={'ok': True}, events=[], captures=[], stderr='')

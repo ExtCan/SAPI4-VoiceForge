@@ -6,8 +6,16 @@ All notable changes to VoiceForge are listed here. The format follows
 
 ## [Unreleased]
 
-Nothing yet. Add changes here (CONTRIBUTING.md); they move into a numbered section at the next
-release.
+### Fixed
+
+* **MS Agent made every VoiceForge voice sound bitcrushed.** Agent plays a sound file with word marks
+  through a fixed 16000 Hz player, and Windows converts other rates without a low-pass filter: an
+  11025 Hz TruVoice file got mirror images of the voice at about -10 dB between 5.6 and 8 kHz, a
+  22050 Hz Microsoft-voice file folded-back highs. LWV files with word marks are now written at
+  16000 Hz with a clean band-limited resample (files without words at the nearest of Agent's player
+  rates, 11025 / 16000 / 22050 Hz); measured through Agent, the images dropped from -12 dB to -78 dB.
+  `lwv.build_lwv(..., out_rate=None)` keeps the input rate; `lwv.agent_rate` names the rule.
+  `build_lwv` also no longer scales stereo integer input by 32768.
 
 ## [1.0.0] - 2026-12-06
 
