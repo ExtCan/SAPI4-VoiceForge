@@ -24,6 +24,7 @@ from unittest import mock
 
 import numpy as np
 
+from tests import size_window
 from voiceforge import paths
 
 FAST = os.environ.get('VOICEFORGE_FAST') == '1'
@@ -319,8 +320,7 @@ class TestMorphLayout(unittest.TestCase):
         self.addCleanup(gc.collect)                     # runs last: the closed window is freed on this thread
         self.addCleanup(lambda: app.quit(force=True))
         s = ui_scale(root)
-        root.minsize(1, 1)
-        root.geometry('%dx%d+0+0' % (int(MIN_SIZE[0] * s), int(MIN_SIZE[1] * s)))
+        size_window(self, root, int(MIN_SIZE[0] * s), int(MIN_SIZE[1] * s))
         page = app.show_page('morph')
         if extreme:                                      # the red badge and the extrapolation note showing
             app.set_extreme(True, persist=False)

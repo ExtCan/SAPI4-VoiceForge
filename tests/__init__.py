@@ -121,6 +121,23 @@ def stand_in_stock_voices(test: _unittest.TestCase, session) -> None:
     test.addCleanup(patch.stop)
 
 
+def size_window(test: _unittest.TestCase, root, width: int, height: int) -> None:
+    """Make a test's main window ``width`` x ``height`` at the top left, even on a smaller screen.
+
+    Tk keeps a window within the screen unless ``wm maxsize`` allows more. GitHub's runners have a
+    1024 x 768 screen, and at 150 % text size the program's smallest window is 1500 x 930: there a layout
+    check would measure the screen, not the layout. Windows lets a window be bigger than the screen once
+    Tk allows it. Skips the test if the window still comes out smaller."""
+    root.minsize(1, 1)
+    root.maxsize(max(width, root.winfo_screenwidth()), max(height, root.winfo_screenheight()))
+    root.geometry('%dx%d+0+0' % (width, height))
+    root.update()
+    got = (root.winfo_width(), root.winfo_height())
+    if got[0] < width - 1 or got[1] < height - 1:
+        test.skipTest('the window is %dx%d, not %dx%d: the screen is too small for this check'
+                      % (got + (width, height)))
+
+
 def streaming_chain(chain: list) -> list:
     """``chain`` with every emotion style (voiceforge.fx.emotion: whole-line, longer output) switched
     to the classic one, the streaming 1.0.0 effect of the same length; an effect without a classic

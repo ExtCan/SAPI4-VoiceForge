@@ -14,6 +14,7 @@ import tkinter as tk
 import unittest
 from unittest import mock
 
+from tests import size_window
 from voiceforge import paths
 
 INTERACTIVE = {'TButton', 'TEntry', 'TScale', 'TCombobox', 'TCheckbutton', 'TRadiobutton', 'TSpinbox', 'Treeview',
@@ -98,8 +99,7 @@ class TestLayout(_TmpWork):
         if scaling:
             self.assertAlmostEqual(s, scaling * 72 / 96.0, places=2)
         w, h = int(round(MIN_SIZE[0] * s)), int(round(MIN_SIZE[1] * s))
-        app.root.minsize(1, 1)
-        app.root.geometry('%dx%d+0+0' % (w, h))
+        size_window(self, app.root, w, h)
         problems = []
         for key in app.page_order:
             page = app.show_page(key)
@@ -141,8 +141,7 @@ class TestLayout(_TmpWork):
         for scaling in (None, 2.0):
             app = self.make_app(scaling=scaling, visible=True)
             s = ui_scale(app.root)
-            app.root.minsize(1, 1)
-            app.root.geometry('%dx%d+0+0' % (int(round(MIN_SIZE[0] * s)), int(round(MIN_SIZE[1] * s))))
+            size_window(self, app.root, int(round(MIN_SIZE[0] * s)), int(round(MIN_SIZE[1] * s)))
             self.pump(app)
             bottom = app.sidebar.winfo_rooty() + app.sidebar.winfo_height()
             for key, b in app.nav_buttons.items():
@@ -161,8 +160,7 @@ class TestLayout(_TmpWork):
         app = self.make_app(visible=True)
         try:
             s = ui_scale(app.root)                 # Tk keeps the text size of an earlier test's window
-            app.root.minsize(1, 1)
-            app.root.geometry('%dx%d+0+0' % (int(round(MIN_SIZE[0] * s)), int(round(MIN_SIZE[1] * s))))
+            size_window(self, app.root, int(round(MIN_SIZE[0] * s)), int(round(MIN_SIZE[1] * s)))
             app.set_extreme(True)
             d = app.show_page('designer')
             for k, v in (('pitch_scale', 8.0), ('formant_shift', 2.5), ('bandwidth_scale', 0.15)):

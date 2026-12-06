@@ -37,6 +37,10 @@ All notable changes to VoiceForge are listed here. The format follows
   Effects and Sing page tests, whose renders are mocked, use a stand-in for the voice
   (`tests.stand_in_stock_voices`). `run_tests.py` also writes every failure as a GitHub error
   annotation, which the run's summary page shows without a sign-in (the log needs one).
+  The annotations then showed a second cause: the runner's screen is 1024 x 768, and Tk keeps a window
+  within the screen, so the layout tests at 150 % text size (a 1500 x 930 window) measured the screen
+  instead of the layout. They now lift that limit (`tests.size_window`); Windows then lets the window be
+  bigger than the screen.
 
 ## [1.1.0] - 2026-12-06
 

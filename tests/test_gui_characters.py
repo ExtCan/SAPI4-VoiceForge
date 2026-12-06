@@ -20,6 +20,7 @@ from unittest import mock
 
 import numpy as np
 
+from tests import size_window
 from voiceforge import character as C
 from voiceforge.gui.pages import characters as P
 
@@ -825,7 +826,7 @@ class TestSpectrograms(unittest.TestCase):
                                  probe=False, testing=True, synchronous_jobs=True)
         self.addCleanup(gc.collect)                     # runs last: the closed window is freed on this thread
         self.addCleanup(self._close)
-        self.root.geometry('1100x720+0+0')
+        size_window(self, self.root, 1100, 720)
 
     def _close(self):
         try:
@@ -875,7 +876,7 @@ class TestSpectrograms(unittest.TestCase):
             img = canvas._vf_image
             self.assertEqual((img.width(), img.height()), (canvas.winfo_width(), canvas.winfo_height()), which)
             before[which] = (canvas.winfo_width(), canvas.winfo_height())
-        self.root.geometry('1500x900+0+0')                              # as after a maximise
+        size_window(self, self.root, 1500, 900)                         # as after a maximise
         self.settle(1.0)
         for which, canvas in (('a', page.canvas_a), ('b', page.canvas_b)):
             size = (canvas.winfo_width(), canvas.winfo_height())
