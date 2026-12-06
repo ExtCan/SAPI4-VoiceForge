@@ -282,7 +282,7 @@ class TestSpecs(unittest.TestCase):
             ip = [p for p in sp.params if p.key == 'intensity'][0]
             self.assertEqual((ip.min, ip.max, ip.default), (0, 150, 100))
         self.assertNotIn(emotion.CLASSIC, emotion.STYLES['laughter'])
-        self.assertFalse(fx.EFFECTS['laughter'].live)
+        self.assertTrue(fx.EFFECTS['laughter'].live)          # Fantasia X runs it on whole utterances
         self.assertEqual(fx.effect_name('laugh'), 'hysterical')
 
     def test_legacy_entries_are_classic(self):
@@ -308,8 +308,20 @@ class TestSpecs(unittest.TestCase):
             self.assertIn('"style"', fx.chain_to_json(chain))
 
     def test_presets(self):
-        for name in ('Laughing', 'Hysterical', 'Crying', 'Deranged'):        # 1.0.0: classic, same length
-            self.assertFalse(fx.changes_length(fx.preset_chain(name)), name)
+        # the 1.0.0 names play each effect's main style; their 1.0.0 chains are kept as '<name> (1.0)'
+        main = {'Laughing': ('laughter', 'between words'), 'Hysterical': ('hysterical', 'losing it'),
+                'Crying': ('crying', 'sobbing'), 'Deranged': ('deranged', 'unhinged')}
+        old = {'Laughing': [{'effect': 'hysterical', 'intensity': 100, 'laugh_rate': 5.0}],
+               'Hysterical': [{'effect': 'hysterical', 'intensity': 70}],
+               'Crying': [{'effect': 'crying', 'intensity': 80}],
+               'Deranged': [{'effect': 'deranged', 'range': 9, 'glide': 50, 'wobble': 2, 'interval': 280},
+                            {'effect': 'tremolo', 'depth': 15, 'rate': 6}]}
+        for name, (effect, style) in main.items():
+            e = fx.validate_effect(fx.preset_chain(name)[0])
+            self.assertEqual((e['effect'], e['style']), (effect, style), name)
+            classic = fx.preset_chain(name + ' (1.0)')
+            self.assertFalse(fx.changes_length(classic), name)
+            self.assertEqual(fx.chain_to_json(classic), fx.chain_to_json(old[name]), name)   # the 1.0.0 sound
         styled = [n for n in fx.PRESETS if fx.changes_length(fx.preset_chain(n))]
         self.assertEqual(len(styled), 12)
         got = sorted((fx.validate_effect(fx.preset_chain(n)[0])['effect'], fx.validate_effect(fx.preset_chain(n)[0])['style'])
@@ -319,13 +331,17 @@ class TestSpecs(unittest.TestCase):
             self.assertEqual(fx.preset(n)['events'], '')               # they need the text only
 
     def test_fantasiax_chain_check(self):
-        for chain in ([{'effect': 'crying', 'style': 'tearful'}], [{'effect': 'deranged'}]):
-            probs = fantasiax.chain_problems(chain)
-            self.assertTrue(any('renders only' in p for p in probs), probs)
-        self.assertTrue(any('renders only' in p for p in fantasiax.chain_problems([{'effect': 'laughter'}])))
-        for chain in ([{'effect': 'crying', 'intensity': 80}], [{'effect': 'hysterical', 'style': 'classic'}],
-                      json.loads(fx.chain_to_json(fx.preset_chain('Deranged')))):
+        # the styles run live (Fantasia X holds each utterance), at most MAX_LIVE_STYLES in one chain
+        for chain in ([{'effect': 'crying', 'style': 'tearful'}], [{'effect': 'deranged'}], [{'effect': 'laughter'}],
+                      [{'effect': 'crying', 'intensity': 80}], [{'effect': 'hysterical', 'style': 'classic'}],
+                      json.loads(fx.chain_to_json(fx.preset_chain('Deranged'))),
+                      [{'effect': 'laughter'}, {'effect': 'echo'}, {'effect': 'crying', 'style': 'bawling'}]):
             self.assertEqual(fantasiax.chain_problems(chain), [], chain)
+        self.assertTrue(fantasiax.needs_kit([{'effect': 'echo'}, {'effect': 'laughter'}]))
+        self.assertFalse(fantasiax.needs_kit([{'effect': 'crying', 'intensity': 80}]))
+        self.assertFalse(fantasiax.needs_kit([{'effect': 'passthrough'}]))
+        many = [{'effect': 'laughter'}] * (fantasiax.MAX_LIVE_STYLES + 1)
+        self.assertTrue(any('at most %d' % fantasiax.MAX_LIVE_STYLES in p for p in fantasiax.chain_problems(many)))
 
 
 class TestKit(unittest.TestCase):

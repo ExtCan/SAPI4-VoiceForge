@@ -22,7 +22,7 @@ class TestSpecs(unittest.TestCase):
         listed = ['pitch_shift', 'vibrato', 'tremolo', 'autotune', 'monotone', 'chorus', 'bitcrush', 'ring_mod', 'shout',
                   'hysterical', 'crying', 'rasp', 'whisperize', 'echo', 'reverb', 'eq', 'telephone', 'radio',
                   'underwater', 'sing']
-        for name in listed + ['boing', 'deranged', 'harmony']:
+        for name in listed + ['boing', 'deranged', 'harmony', 'laughter']:
             self.assertIn(name, fx.EFFECTS)
             self.assertTrue(fx.EFFECTS[name].live, name)
 
@@ -52,8 +52,8 @@ class TestSpecs(unittest.TestCase):
         names = ['Laughing', 'Sheep', 'Underwater', 'Spring', 'Deranged', 'Alien trio', 'Ring-mod robot', 'Bell choir',
                  'Organ chant', 'Funeral singer', 'Victory singer', 'Cello song', 'Raspy old man', 'Whisper', 'Shouting',
                  'Crying', 'Hysterical', 'Autotune pop', 'Robot monotone in A', 'Chipmunk chorus', '8-bit',
-                 'Laughing between words', 'Laughing through words', 'Belly laugh', 'Losing it', 'Giggle fit',
-                 'Wheezing laugh', 'Sobbing', 'Tearful', 'Bawling', 'Unhinged', 'Creepy', 'Manic']
+                 'Laughing through words', 'Belly laugh', 'Giggle fit', 'Wheezing laugh', 'Tearful', 'Bawling',
+                 'Creepy', 'Manic', 'Laughing (1.0)', 'Hysterical (1.0)', 'Crying (1.0)', 'Deranged (1.0)']
         self.assertEqual(sorted(names), sorted(fx.PRESETS))
         for n in names:
             p = fx.PRESETS[n]

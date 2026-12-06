@@ -34,7 +34,7 @@ extern "C" {
 #define FXDSP_API
 #endif
 
-#define FXDSP_VERSION "1.1.0"
+#define FXDSP_VERSION "1.2.0"
 
 /* event types (shared with voiceforge.fx.events and tools/fantasiax/fxchain.h) */
 #define FX_EV_MARK     0   /* an engine bookmark / unit boundary placed before the next samples */
@@ -82,6 +82,45 @@ FXDSP_API const char *fx_chain_stage_name(const fx_chain *ch, int i);
 
 /* Diagnostics: nonzero when a stage ever needed input beyond its declared look-ahead (a bug). */
 FXDSP_API int fx_chain_faults(const fx_chain *ch);
+
+/* ---------------------------------------------------------------- whole utterances (1.2.0)
+ * The emotion styles (laughter, and the hysterical / crying / deranged styles other than
+ * "classic") perform a whole line: they read its pauses and syllables, insert laughs, sobs and
+ * breaths and stretch the speech, so the output is longer than the input. A chain with one of
+ * them does not stream (fx_chain_process copies the input and returns -1); run each utterance
+ * with fx_chain_utterance instead, which works for any chain and equals voiceforge.fx.apply_ex:
+ *   - deliver the utterance's events first (positions in samples of `in`, 0 = its first sample);
+ *     the FX_EV_TEXT texts, joined with ' ', tell the styles where the phrases break;
+ *   - fx_chain_utterance(ch, in, n) returns the output length m (or -1); read the output with
+ *     fx_chain_utterance_read and move bookmarks with fx_chain_map_pos;
+ *   - afterwards the events and the text are cleared (the next utterance starts at 0); the
+ *     output and the map stay until the next fx_chain_utterance or fx_chain_destroy. */
+
+/* 1 when the chain has an emotion style (whole-utterance processing, longer output). */
+FXDSP_API int fx_chain_is_utterance(const fx_chain *ch);
+
+/* The base voice's syllable kit (a .vfkit file) for the emotion styles; NULL or "" removes it.
+ * Without a kit (or with one of another sample rate) the styles use the line's own longest vowel.
+ * Returns 0, or -1 when the file cannot be used (fx_last_error says why; the chain has no kit). */
+FXDSP_API int fx_chain_set_kit(fx_chain *ch, const char *path);
+
+/* The line's text for the next fx_chain_utterance, in place of the FX_EV_TEXT events (NULL: use
+ * the events again). "" is a text without punctuation (one phrase). */
+FXDSP_API int fx_chain_set_text(fx_chain *ch, const char *utf8);
+
+/* Process a whole utterance (n samples). Returns the output length, or -1 (NULL chain, n < 0). */
+FXDSP_API long long fx_chain_utterance(fx_chain *ch, const int16_t *in, long long n);
+
+/* Copy up to max samples of the last utterance's output, from sample `from`; returns the count. */
+FXDSP_API long long fx_chain_utterance_read(const fx_chain *ch, long long from, int16_t *out, long long max);
+
+/* Output position of input sample `pos` of the last utterance (rounded, clipped to the output);
+ * the first occurrence, so a bookmark at an inserted laugh comes before it. */
+FXDSP_API long long fx_chain_map_pos(const fx_chain *ch, long long pos);
+
+/* Diagnostics: the last utterance's position map as segments (in_a, in_b, out_a, out_b), 4
+ * doubles each, up to max of them into out; returns the number of segments. */
+FXDSP_API int fx_chain_map_segments(const fx_chain *ch, double *out, int max);
 
 #ifdef __cplusplus
 }

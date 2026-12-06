@@ -11,9 +11,12 @@ types and errors, quantised (bitcrushed) input before every pitch effect, and th
 spurious onset and at the octave boundary.
 
 The emotion styles of Laughter, Hysterical, Crying and Deranged (voiceforge.fx.emotion) are not
-streaming effects: they need the whole line and make it longer. These streaming tests use their
-classic style (laughter has none and is left out); the C library rejects the other styles with a
-clear error until it has the whole-utterance engine.
+streaming effects: they need the whole line and make it longer. The streaming tests use their
+classic style (laughter has none and is left out); TestUtterance checks the C whole-utterance
+engine (fx_chain_utterance, fxdsp 1.2.0) against fx.apply_ex with the same tolerance: the twelve
+styles at four sample rates, chains with streaming parts around one or two styles (events moved
+through the maps), the text from the events or set, the syllable kit (file, object, damaged, other
+rate) and plain chains run as one utterance.
 
 Skipped when the DLL is missing and cannot be built (non-Windows, no MSVC) or with VOICEFORGE_FAST=1
 and no prebuilt DLL.
@@ -21,15 +24,17 @@ and no prebuilt DLL.
 import json
 import os
 import random
+import shutil
 import unittest
 
 import numpy as np
 
-from tests import streaming_chain
+from tests import make_test_work_dir, streaming_chain
 from voiceforge import fx
 from voiceforge.errors import EngineError, VoiceForgeError
 from voiceforge.fx import measure as M
 from voiceforge.fx import native
+from voiceforge.fx.events import normalize_events
 
 FAST = os.environ.get('VOICEFORGE_FAST') == '1'
 
@@ -116,7 +121,7 @@ class TestParityEffects(ParityBase):
             with self.subTest(preset=name):
                 self.check(x, sr, fx.preset_chain(name), events=ev, seed=1234, label=name)
         x8 = speechlike(8000, 3)
-        for name in ('Bell choir', 'Crying', 'Whisper', 'Underwater', 'Chipmunk chorus', 'Raspy old man'):
+        for name in ('Bell choir', 'Crying (1.0)', 'Whisper', 'Underwater', 'Chipmunk chorus', 'Raspy old man'):
             with self.subTest(preset=name, sr=8000):
                 self.check(x8, 8000, fx.preset_chain(name), seed=7, label=name + '@8000')
 
@@ -299,14 +304,186 @@ class TestStreamingContract(ParityBase):
                    '[{"effect": "echo"}, {"effect": "hysterical", "style": "wheezing", "intensity": 70}]'):
             with self.subTest(js=js):
                 self.assertTrue(fx.changes_length(json.loads(js)))
-                with self.assertRaises(VoiceForgeError) as cm:
-                    native.NativeChain(sr, js)
-                self.assertIn('whole-utterance', str(cm.exception))
+                with native.NativeChain(sr, js) as ch:       # accepted, but it does not stream
+                    self.assertTrue(ch.is_utterance)
+                    self.assertTrue(np.array_equal(ch.process(x[:500]), x[:500]))
+        with native.NativeChain(sr, '[{"effect": "crying", "sob_rate": 2}]') as ch:
+            self.assertFalse(ch.is_utterance)
 
     def test_version_and_stage_names(self):
+        self.assertGreaterEqual(tuple(int(v) for v in native.version().split('.')), (1, 2, 0))
         self.assertRegex(native.version(), r'^\d+\.\d+\.\d+$')
-        with native.NativeChain(22050, fx.preset_chain('Hysterical')) as ch:
+        with native.NativeChain(22050, fx.preset_chain('Hysterical (1.0)')) as ch:
             self.assertEqual(ch.stages(), ['psola', 'ampmod hyst', 'noise hyst'])
+
+
+def _make_kit(sr):
+    from voiceforge.fx.emotion.kit import KIT_PITCHES, KIT_SYLLABLES, Kit
+    kit = Kit(sr)
+    for i, (syl, _) in enumerate(KIT_SYLLABLES[:4]):
+        for p in KIT_PITCHES[:2]:
+            kit.add(syl, p, M.synth_vowel(sr, p * (0.85 + 0.05 * i), 0.22), p * (0.85 + 0.05 * i))
+    return kit
+
+
+class TestUtterance(ParityBase):
+    """fx_chain_utterance (the C whole-utterance engine) against fx.apply_ex."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        from tests.test_fx_emotion import TEXT, line_events, synth_line
+        cls.TEXT, cls.line_events, cls.synth_line = TEXT, staticmethod(line_events), staticmethod(synth_line)
+        cls.dir = make_test_work_dir('vf_utt_')
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.dir, True)
+        super().tearDownClass()
+
+    def line(self, sr):
+        x = self.synth_line(sr)
+        return fx.to_int16(x), self.line_events(x, sr)
+
+    def check_ex(self, x16, sr, chain, events=None, seed=1, text=None, kit=None, label=''):
+        xf = x16.astype(np.float64) / 32768.0
+        y, m = fx.apply_ex(xf, sr, chain, events, seed=seed, text=text, kit=kit)
+        a = fx.to_int16(y)
+        b, mc = native.apply_ex(x16, sr, fx.chain_to_json(chain), events, seed=seed, text=text, kit=kit)
+        self.assertEqual(len(a), len(b), label)
+        if len(a):
+            d = np.abs(a.astype(np.int64) - b.astype(np.int64))
+            self.assertLessEqual(int(d.max()), 1, '%s: max diff %d' % (label, d.max()))
+            self.assertLessEqual(float(np.mean(d > 0)), 0.001, label)
+        self.assertEqual((mc.n_in, mc.n_out), (m.n_in, m.n_out), label)
+        self.assertEqual(len(m.segs), len(mc.segs), label)
+        np.testing.assert_allclose(np.array(mc.segs, dtype=float).reshape(-1, 4),
+                                   np.array(m.segs, dtype=float).reshape(-1, 4), rtol=0, atol=1e-6, err_msg=label)
+        for p in list(range(0, len(x16) + 1, max(1, len(x16) // 150))) + [len(x16)]:
+            self.assertEqual(mc.map_pos(p), m.map_pos(p), (label, p))
+        return a, m
+
+    def test_every_style(self):
+        from voiceforge.fx import emotion
+        for sr in (11025, 22050, 8000, 16000):
+            x16, ev = self.line(sr)
+            for effect, styles in emotion.STYLES.items():
+                for k, style in enumerate(styles):
+                    if style == emotion.CLASSIC or (sr in (8000, 16000) and k != (sr // 8000) % 3):
+                        continue
+                    with self.subTest(sr=sr, effect=effect, style=style):
+                        y, m = self.check_ex(x16, sr, [{'effect': effect, 'style': style}], ev, seed=3,
+                                             label='%s/%s@%d' % (effect, style, sr))
+                        self.assertGreater(len(y), len(x16))
+
+    def test_intensity_seed_and_text(self):
+        sr = 11025
+        x16, ev = self.line(sr)
+        no_text = [e for e in ev if e['type'] != 'text']
+        for chain, events, text in (([{'effect': 'crying', 'style': 'bawling', 'intensity': 40}], ev, None),
+                                    ([{'effect': 'hysterical', 'style': 'losing it', 'intensity': 150}], ev, None),
+                                    ([{'effect': 'deranged', 'style': 'creepy'}], no_text, None),
+                                    ([{'effect': 'deranged', 'style': 'creepy'}], no_text, self.TEXT),
+                                    ([{'effect': 'laughter', 'style': 'belly laugh'}], ev, ''),
+                                    ([{'effect': 'crying', 'style': 'tearful'}], None, None)):
+            with self.subTest(chain=chain, text=text, events=events is not None):
+                self.check_ex(x16, sr, chain, events, seed=99, text=text, label=json.dumps(chain))
+        a = native.apply_ex(x16, sr, [{'effect': 'crying'}], ev, seed=1)[0]
+        b = native.apply_ex(x16, sr, [{'effect': 'crying'}], ev, seed=2)[0]
+        self.assertFalse(len(a) == len(b) and np.array_equal(a, b))
+
+    def test_chain_parts_and_moved_events(self):
+        sr = 11025
+        x16, ev = self.line(sr)
+        chains = [
+            [{'effect': 'pitch_shift', 'semitones': 2}, {'effect': 'laughter', 'style': 'through words'},
+             {'effect': 'echo'}, {'effect': 'deranged', 'style': 'manic', 'intensity': 60},
+             {'effect': 'whisperize', 'amount': 0.3}],
+            [{'effect': 'sing', 'unit': 'word'}, {'effect': 'crying', 'style': 'sobbing'},
+             {'effect': 'boing', 'interval': 300}],
+            [{'effect': 'hysterical', 'style': 'giggle fit', 'enabled': False}, {'effect': 'vibrato'},
+             {'effect': 'hysterical', 'style': 'classic'}, {'effect': 'crying', 'style': 'tearful'},
+             {'effect': 'deranged', 'range': 9}],
+        ]
+        for i, chain in enumerate(chains):
+            with self.subTest(chain=i):
+                self.check_ex(x16, sr, chain, ev, seed=1234, label='chain %d' % i)
+
+    def test_plain_chains_as_one_utterance(self):
+        """Without an emotion style fx_chain_utterance is fx.apply on the whole signal."""
+        sr = 22050
+        x = speechlike(sr, 4)
+        ev = word_events(len(x), sr)
+        for name in ('Chipmunk chorus', 'Ring-mod robot', 'Underwater', 'Crying (1.0)', 'Whisper'):
+            with self.subTest(preset=name):
+                chain = streaming_chain(fx.preset_chain(name))
+                a = fx.apply(x, sr, chain, events=ev, seed=5)
+                b, m = native.apply_ex(x, sr, fx.chain_to_json(chain), ev, seed=5)
+                self.assertEqual(len(a), len(b))
+                d = np.abs(a.astype(np.int64) - b.astype(np.int64))
+                self.assertLessEqual(int(d.max()), 1, name)
+                self.assertLessEqual(float(np.mean(d > 0)), 0.001, name)
+                self.assertTrue(m.is_identity(len(x)))
+
+    def test_kit(self):
+        from voiceforge.fx.emotion.kit import Kit
+        sr = 11025
+        x16, ev = self.line(sr)
+        path = os.path.join(self.dir, 'voice.vfkit')
+        _make_kit(sr).save(path)
+        other = os.path.join(self.dir, 'other_rate.vfkit')
+        _make_kit(22050).save(other)
+        bad = os.path.join(self.dir, 'damaged.vfkit')
+        with open(path, 'rb') as f:
+            data = f.read()
+        with open(bad, 'wb') as f:
+            f.write(data[:len(data) // 2])
+        chain = [{'effect': 'hysterical', 'style': 'giggle fit'}]
+        a = self.check_ex(x16, sr, chain, ev, kit=path, label='kit file')[0]
+        self.check_ex(x16, sr, chain, ev, kit=Kit.load(path), label='kit object')
+        plain = self.check_ex(x16, sr, chain, ev, label='no kit')[0]
+        self.assertFalse(len(a) == len(plain) and np.array_equal(a, plain))
+        for k, label in ((other, 'other rate'), (bad, 'damaged')):
+            with self.subTest(kit=label):
+                y = self.check_ex(x16, sr, chain, ev, kit=k, label=label)[0]
+                self.assertTrue(np.array_equal(y, plain), label)
+        with native.NativeChain(sr, chain) as ch:
+            with self.assertRaises(VoiceForgeError):
+                ch.set_kit(bad)
+            with self.assertRaises(VoiceForgeError):
+                ch.set_kit(os.path.join(self.dir, 'missing.vfkit'))
+            ch.set_kit(path)
+            ch.set_kit(None)
+
+    def test_api_contract(self):
+        sr = 11025
+        x16, ev = self.line(sr)
+        chain = fx.chain_to_json([{'effect': 'laughter'}])
+        with native.NativeChain(sr, chain, seed=4) as ch:
+            for e in normalize_events(ev):
+                ch.event(e.type, e.pos, e.text)
+            y1 = ch.utterance(x16)
+            m1 = ch.posmap()
+            self.assertGreater(len(y1), len(x16))
+            self.assertEqual(ch.map_pos(0), m1.map_pos(0))
+            self.assertEqual(ch.map_pos(len(x16)), m1.map_pos(len(x16)))
+            self.assertLessEqual(ch.map_pos(len(x16)), len(y1))
+            self.assertEqual(ch.map_pos(10 ** 9), len(y1))
+            self.assertEqual(ch.map_pos(-50), 0)
+            # the events and the text were used up: the next utterance has none
+            y2 = ch.utterance(x16)
+            ref = native.apply_ex(x16, sr, chain, None, seed=4)[0]
+            self.assertTrue(np.array_equal(y2, ref))
+            # reading past the end gives nothing; an empty utterance gives nothing
+            buf = np.zeros(10, dtype=np.int16)
+            self.assertEqual(ch._lib.fx_chain_utterance_read(ch._h, len(y2), buf.ctypes.data_as(
+                native.ctypes.POINTER(native.ctypes.c_int16)), 10), 0)
+            self.assertEqual(len(ch.utterance(np.zeros(0, dtype=np.int16))), 0)
+            # silence has no voice: unchanged, identity map
+            z = np.zeros(sr, dtype=np.int16)
+            self.assertTrue(np.array_equal(ch.utterance(z), z))
+            self.assertTrue(ch.posmap().is_identity(sr))
+            self.assertEqual(ch.faults(), 0)
 
 
 if __name__ == '__main__':

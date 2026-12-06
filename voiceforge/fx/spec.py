@@ -204,7 +204,7 @@ _SPECS = [
     EffectSpec('laughter', 'Laughter', 'voice', 'Laughing with the voice\'s own "ha-ha": between the words, through the words, or a big belly laugh. The line gets longer.', (
         _choice('style', 'Style', STYLE_CHOICES['laughter'], STYLE_CHOICES['laughter'][0], 'How it laughs: between the words, through the words (the vowels break into "ha"s) or a big belly laugh.'),
         _p('intensity', 'Intensity', 0, 150, 100.0, '%', 'Strength of the melody, breath and laughs (100 % = as designed; the timing stays the same).', 0, 200),
-    ), live=False, events=_EVENTS_TEXT, pitch=True),
+    ), events=_EVENTS_TEXT, pitch=True),
     EffectSpec('hysterical', 'Hysterical', 'voice', 'A laughing fit: losing it, a giggle fit or a wheezing silent laugh. "classic" is the 1.0.0 laugh wobble.', (
         _choice('style', 'Style', STYLE_CHOICES['hysterical'], STYLE_CHOICES['hysterical'][0], 'losing it (builds up), giggle fit, wheezing (the silent laugh), or classic (the 1.0.0 effect, same length).'),
         _p('intensity', 'Intensity', 0, 150, 100.0, '%', 'How strong: melody, breath and laughs (100 % = as designed). Classic: strength and frequency of the bursts.', 0, 200),

@@ -23,6 +23,11 @@ This module edits that file and plans the installation:
 * :func:`dll_path` (the built DLL, built with MSVC on demand), :func:`dll_info`;
 * :func:`preview` / :func:`render`: speak through FantasiaX.dll with ``sapi4render --engine-dll``,
   no registry, nothing installed;
+* syllable kits (:func:`ensure_kit`, :func:`mode_kit`): the emotion styles make their laughs,
+  giggles and sobs from the base voice's own "hah", "hee", "huh", which VoiceForge renders through
+  FantasiaX.dll the first time such a mode is previewed or installed and keeps in
+  ``<work>/fantasiax/kits`` (a recording of the engine's voice: never in the repository); the
+  install copies them into ``<install folder>\\kits``;
 * :func:`plan_install` / :func:`plan_uninstall` and :func:`write_install_script` /
   :func:`write_uninstall_script`: elevated PowerShell scripts. VoiceForge never runs them. A
   private base engine (``base.dll``) outside the Windows and Program Files folders is copied into
@@ -63,9 +68,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Optional, Union
+from typing import Any, Callable, Iterable, Optional, Union
 
 import numpy as np
 
@@ -124,6 +130,9 @@ MODE_FIELDS_HELP = {
     'speaker': 'Speaker name reported to programs (empty = the base voice\'s).',
     'style': 'Style reported to programs (empty = the base voice\'s style plus "(Fantasia X)").',
     'seed': 'Random seed of the effects (the same seed gives the same random wobbles every time).',
+    'kit': 'Syllable kit (.vfkit) for the laughing, giggling and sobbing styles: the base voice\'s own "hah", '
+           '"hee" and "huh". Empty = the kit VoiceForge renders for the base voice the first time such a mode '
+           'is previewed or installed.',
 }
 
 _GENDERS = {'neutral': 0, 'female': 1, 'male': 2}
@@ -253,6 +262,7 @@ class FantasiaXMode:
     speaker: Optional[str] = None
     style: Optional[str] = None
     seed: int = 1
+    kit: Optional[str] = None
 
     def to_dict(self) -> dict:
         d: dict = {'mode_guid': self.mode_guid, 'name': self.name, 'base': self.base.to_dict(),
@@ -263,9 +273,21 @@ class FantasiaXMode:
                 d[k] = v
         if self.seed != 1:
             d['seed'] = self.seed
+        if self.kit:
+            d['kit'] = self.kit
         if self.description:
             d['description'] = self.description
         return d
+
+    def resolved_kit(self, rel_to: Optional[str] = None) -> Optional[str]:
+        """``kit`` as FantasiaX.dll resolves it (environment variables expanded, a relative path taken
+        from ``rel_to``, the folder of the FantasiaX.json); None without ``kit``."""
+        if not self.kit:
+            return None
+        p = os.path.expandvars(str(self.kit))
+        if not os.path.isabs(p) and rel_to:
+            p = os.path.join(rel_to, p)
+        return os.path.abspath(p)
 
     @classmethod
     def from_dict(cls, d: dict) -> 'FantasiaXMode':
@@ -277,7 +299,8 @@ class FantasiaXMode:
         return cls(mode_guid=str(d.get('mode_guid', '')), name=str(d.get('name', '')),
                    base=BaseVoice.from_dict(d.get('base') or {}), chain=list(d.get('chain') or []),
                    gender=g, age=d.get('age'), description=str(d.get('description') or ''),
-                   speaker=d.get('speaker'), style=d.get('style'), seed=int(d.get('seed', 1)))
+                   speaker=d.get('speaker'), style=d.get('style'), seed=int(d.get('seed', 1)),
+                   kit=d.get('kit') or None)
 
     def chain_problems(self, extreme: bool = False) -> list[str]:
         """Problems of the effect chain: unknown effects, effects that cannot run live, parameters
@@ -305,6 +328,8 @@ class FantasiaXMode:
             p.append('%s: age must be 0..200' % where)
         if not isinstance(self.seed, int) or not 0 <= self.seed <= 0xFFFFFFFF:
             p.append('%s: seed must be 0..4294967295' % where)
+        if self.kit is not None and (not isinstance(self.kit, str) or any(ord(c) < 32 for c in self.kit)):
+            p.append('%s: kit must be the path of a .vfkit file' % where)
         p += ['%s: %s' % (where, x) for x in self.base.problems(check_files, rel_to)]
         if _is_guid(self.mode_guid) and _is_guid(self.base.mode_guid) and _braced(self.mode_guid) == _braced(self.base.mode_guid):
             p.append('%s: mode_guid equals the base mode GUID' % where)
@@ -341,10 +366,16 @@ def _builtin_problems(entry: dict) -> list[str]:
     return p
 
 
+#: Emotion styles (whole-utterance effects) one live chain may hold (MAX_UTT in fxdsp/fx_chain.c).
+MAX_LIVE_STYLES = 16
+
+
 def chain_problems(chain: Any, extreme: bool = False) -> list[str]:
     """Every problem of an effect chain for Fantasia X (empty list = fine). Built-in diagnostic
     effects (:data:`BUILTIN_EFFECTS`) may only be combined with each other (the DLL runs a chain
-    either itself or entirely in the fxdsp library)."""
+    either itself or entirely in the fxdsp library). The emotion styles run live on each whole
+    utterance (Fantasia X holds the line until the engine has finished it), at most
+    :data:`MAX_LIVE_STYLES` of them in one chain."""
     if chain is None:
         return []
     if not isinstance(chain, list):
@@ -366,6 +397,7 @@ def chain_problems(chain: Any, extreme: bool = False) -> list[str]:
     fx = _fx()
     if fx is None:
         return probs + ['voiceforge.fx is not available: effect %r cannot be checked' % others[0][1]['effect']]
+    styles = 0
     for i, e in others:
         try:
             name = fx.effect_name(e['effect'])
@@ -374,14 +406,10 @@ def chain_problems(chain: Any, extreme: bool = False) -> list[str]:
             continue
         if not getattr(fx.EFFECTS[name], 'live', True):
             probs.append('effect %d: %s works in renders only, not live in Fantasia X' % (i + 1, name))
-        elif name in fx.emotion.STYLES:
-            try:
-                style = fx.validate_effect(e, extreme=True).get('style')
-            except ValidationError:
-                style = None
-            if style and fx.emotion.is_utterance_style(name, style):
-                probs.append('effect %d: %s style %r works in renders only so far, not live in Fantasia X '
-                             '(the classic style runs live)' % (i + 1, name, style))
+        elif fx.changes_length([e]):
+            styles += 1                 # an emotion style: Fantasia X runs it on each whole utterance
+    if styles > MAX_LIVE_STYLES:
+        probs.append('the chain has %d emotion styles; Fantasia X runs at most %d in one chain' % (styles, MAX_LIVE_STYLES))
     try:
         fx.validate_chain([e for _, e in others], extreme=extreme)
     except ValidationError as err:
@@ -548,7 +576,7 @@ class FantasiaXConfig:
 
     def update_mode(self, key: str, extreme: bool = False, **changes: Any) -> FantasiaXMode:
         """Change fields of a mode (``name``, ``chain``, ``gender``, ``age``, ``description``,
-        ``speaker``, ``style``, ``seed``, ``base``, ``mode_guid``); validated before it is applied."""
+        ``speaker``, ``style``, ``seed``, ``kit``, ``base``, ``mode_guid``); validated before it is applied."""
         m = self.mode(key)
         new = copy.deepcopy(m)
         for k, v in changes.items():
@@ -821,7 +849,7 @@ def _uses_fxdsp(chain: list) -> bool:
 def render(config_or_mode: Union[FantasiaXConfig, FantasiaXMode, dict], text: str, mode: Optional[str] = None,
            out_wav: Optional[PathLike] = None, pitch: Any = None, speed: Any = None, volume: Any = None,
            events: bool = True, tags: bool = True, dll: Optional[PathLike] = None, timeout: float = 120.0,
-           allow_dry: bool = False):
+           allow_dry: bool = False, kit: Any = True, kit_progress: Optional[Callable[[int, int], None]] = None):
     """Speak ``text`` with a Fantasia X mode through ``sapi4render --engine-dll FantasiaX.dll``
     (no registry, nothing installed); returns a :class:`voiceforge.engines.sapi4.RenderResult`
     (``pcm``, ``rate``, ``events`` with Visual/WordPosition/BookMark at their exact positions).
@@ -829,9 +857,12 @@ def render(config_or_mode: Union[FantasiaXConfig, FantasiaXMode, dict], text: st
     ``pitch``/``speed``/``volume`` go to the base engine exactly as in
     :func:`voiceforge.engines.sapi4.render` (int = engine units, float or 'x1.2' = factor). A base
     voice the machine has not registered is taken from the unpacked pack when it is a Microsoft
-    voice. Raises :class:`EngineError` when the DLL, sapi4render or the base engine is missing, and
-    when the chain needs the fxdsp library but the DLL was built without it (it would speak dry;
-    ``allow_dry=True`` renders anyway)."""
+    voice. ``kit`` matters only for the emotion styles (:func:`needs_kit`): True = the mode's own
+    ``kit``, else the base voice's kit, rendered first when it does not exist yet (about ten seconds,
+    once per base voice; ``kit_progress(done, total)``, :func:`ensure_kit`); a path = that .vfkit
+    file; False = none (the styles then use the line's own vowels). Raises :class:`EngineError` when
+    the DLL, sapi4render or the base engine is missing, and when the chain needs the fxdsp library
+    but the DLL was built without it (it would speak dry; ``allow_dry=True`` renders anyway)."""
     from .engines import sapi4
     if not isinstance(text, str) or not text:
         raise ValueError('render() needs a non-empty text')
@@ -862,6 +893,15 @@ def render(config_or_mode: Union[FantasiaXConfig, FantasiaXMode, dict], text: st
             one.base.dll = off
         else:
             raise EngineError('the base engine of %r is not installed on this machine' % m.name)
+    one.kit = None                     # the temporary FantasiaX.json names the kit with an absolute path
+    if kit is not None and kit is not False and needs_kit(m.chain):
+        if kit is True:
+            try:
+                one.kit = mode_kit(m, cfg.base_dir()) or ensure_kit(m, cfg.base_dir(), progress=kit_progress, dll=fxdll)
+            except (VoiceForgeError, OSError) as e:      # a preview without the kit still works
+                log.warning('no syllable kit for %r (its styles use the line\'s own vowels): %s', m.name, e)
+        else:
+            one.kit = os.path.abspath(os.fspath(kit))
     work = tempfile.mkdtemp(prefix='fxprev', dir=os.path.join(paths.work_dir()))
     try:
         cfg_path = os.path.join(work, CONFIG_NAME)
@@ -911,6 +951,172 @@ def preview(config_or_mode: Union[FantasiaXConfig, FantasiaXMode, dict], text: s
     """``(pcm int16, sample rate)`` of ``text`` spoken by a Fantasia X mode (see :func:`render`)."""
     r = render(config_or_mode, text, mode=mode, events=False, **kw)
     return r.pcm, r.rate
+
+
+# =============================================================================================
+# syllable kits: the base voice's own "hah", "hee", "huh" for the emotion styles
+# =============================================================================================
+#: Folder of the kits, next to the FantasiaX.json: ``<work folder>/fantasiax/kits`` for the ones
+#: VoiceForge renders, ``<install folder>\kits`` for the installed copies.
+KITS_DIR = 'kits'
+#: Kit syllables rendered at the same time (each one is a short sapi4render run, about 0.75 s).
+KIT_WORKERS = 4
+_KIT_LOCK = threading.Lock()
+
+
+def needs_kit(chain: Any) -> bool:
+    """True when ``chain`` holds an emotion style (the new styles of Laughter, Hysterical, Crying and
+    Deranged), which makes its laughs, giggles and sobs from the base voice's own syllables."""
+    fx = _fx()
+    if fx is None or not isinstance(chain, list):
+        return False
+    try:
+        return any(isinstance(e, dict) and e.get('effect') not in BUILTIN_EFFECTS and fx.changes_length([e])
+                   for e in chain)
+    except (VoiceForgeError, KeyError, TypeError, ValueError):
+        return False
+
+
+def kit_dir() -> str:
+    """Where VoiceForge keeps the kits it renders: ``<work folder>/fantasiax/kits``. A kit is a
+    recording of the engine's voice, so it stays in the user's folders (never in the repository)."""
+    return os.path.join(paths.work_dir(), 'fantasiax', KITS_DIR)
+
+
+def kit_name(base: BaseVoice, rel_to: Optional[str] = None) -> str:
+    """File name of the kit of a base voice: ``<voice>-<hash>.vfkit``. The hash covers the engine
+    kind and CLSID, the mode GUID and a private ``base.dll`` (path, size and time), so another voice
+    or a changed engine copy gets a kit of its own."""
+    clsid = base.engine_clsid()
+    parts = [base.kind, _braced(base.mode_guid) if _is_guid(base.mode_guid) else str(base.mode_guid),
+             _braced(clsid) if _is_guid(clsid) else '']
+    dll = base.resolved_dll(rel_to)
+    if dll:
+        parts.append(os.path.normcase(dll))
+        try:
+            st = os.stat(dll)
+            parts += [str(st.st_size), str(int(st.st_mtime))]
+        except OSError:
+            pass
+    label = 'voice'
+    if _is_guid(base.mode_guid):
+        label = next((b['key'] for b in STOCK_BASES if _braced(b['mode_guid']) == _braced(base.mode_guid)), label)
+    return '%s-%s.vfkit' % (label, hashlib.sha256('|'.join(parts).encode('utf-8')).hexdigest()[:12].upper())
+
+
+def kit_path(base: BaseVoice, rel_to: Optional[str] = None) -> str:
+    """The rendered kit of a base voice: ``<kit_dir()>/<kit_name()>`` (it may not exist yet)."""
+    return os.path.join(kit_dir(), kit_name(base, rel_to))
+
+
+def _kit_usable(path: Optional[str]) -> bool:
+    if not path or not os.path.isfile(path):
+        return False
+    fx = _fx()
+    if fx is None:
+        return True
+    try:
+        return len(fx.Kit.load(path)) > 0
+    except (OSError, ValueError):
+        return False
+
+
+def mode_kit(mode: FantasiaXMode, rel_to: Optional[str] = None) -> Optional[str]:
+    """The kit file a mode uses when it exists: its own ``kit`` (relative paths from ``rel_to``, the
+    folder of its FantasiaX.json), else the rendered kit of its base voice (:func:`kit_path`); None
+    when there is none yet. Renders nothing."""
+    own = mode.resolved_kit(rel_to)
+    if own:
+        if _kit_usable(own):
+            return own
+        log.warning('mode %r: its kit %s is missing or damaged; using the base voice\'s kit', mode.name, own)
+    p = kit_path(mode.base, rel_to)
+    return p if _kit_usable(p) else None
+
+
+def ensure_kit(mode_or_base: Union[FantasiaXMode, BaseVoice], rel_to: Optional[str] = None,
+               progress: Optional[Callable[[int, int], None]] = None, force: bool = False,
+               dll: Optional[PathLike] = None, workers: int = KIT_WORKERS) -> str:
+    """The kit of a mode or base voice, rendered first when it is missing or damaged (or ``force``):
+    the kit syllables ("hah", "heh", "hee", "huh" ...) at four engine pitches, each spoken alone by
+    the base voice through FantasiaX.dll without effects (``dll``), so the kit is exactly the voice
+    Fantasia X runs. 40 short renders, ``workers`` at a time: about ten seconds, once per base voice;
+    ``progress(done, total)`` after each. Saved in :func:`kit_dir`; returns its path. A mode whose
+    own ``kit`` exists returns that file. Raises :class:`EngineError` when the base voice cannot
+    speak."""
+    if isinstance(mode_or_base, FantasiaXMode):
+        if not force:
+            own = mode_or_base.resolved_kit(rel_to)
+            if own and _kit_usable(own):
+                return own
+        base = mode_or_base.base
+    else:
+        base = mode_or_base
+    fx = _fx()
+    if fx is None:
+        raise EngineError('syllable kits need voiceforge.fx')
+    path = kit_path(base, rel_to)
+    with _KIT_LOCK:                     # one kit at a time; a second caller then finds it done
+        if not force and _kit_usable(path):
+            return path
+        one = copy.deepcopy(base)
+        if one.dll:
+            one.dll = one.resolved_dll(rel_to)
+        name = 'VoiceForge syllable kit'
+        m = FantasiaXMode(mode_guid=mode_guid_for(one.mode_guid, name), name=name, base=one, chain=[])
+        jobs = [(text, p) for p in fx.emotion.KIT_PITCHES for _, text in fx.emotion.KIT_SYLLABLES]
+        got: dict = {}
+
+        def say(job):
+            r = render(m, job[0], pitch=int(job[1]), events=False, dll=dll, kit=False)
+            return np.asarray(r.pcm, dtype=np.int16), int(r.rate)
+        import concurrent.futures as cf
+        log.info('rendering the syllable kit of %s (%d short renders)', kit_name(base, rel_to), len(jobs))
+        with cf.ThreadPoolExecutor(max_workers=max(1, int(workers))) as ex:
+            futs = {ex.submit(say, j): j for j in jobs}
+            try:
+                for f in cf.as_completed(futs):
+                    got[futs[f]] = f.result()
+                    if progress:
+                        progress(len(got), len(jobs))
+            except BaseException:
+                for f in futs:
+                    f.cancel()
+                raise
+        try:
+            kit = fx.Kit.render(lambda text, p: got[(text, p)])
+        except RuntimeError as e:
+            raise EngineError('the base voice gave no usable kit syllables: %s' % e) from e
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        kit.save(path)
+        return path
+
+
+def ensure_kits(config: FantasiaXConfig, progress: Optional[Callable[[int, int], None]] = None,
+                dll: Optional[PathLike] = None) -> dict:
+    """Render the missing kits of every mode with an emotion style (:func:`ensure_kit`; base voices
+    shared by several modes once). Returns ``{mode name: kit path}``; ``progress(done, total)`` counts
+    the renders of all the kits."""
+    rel = config.base_dir()
+    out: dict = {}
+    todo: list = []
+    for m in config.modes:
+        if needs_kit(m.chain):
+            p = mode_kit(m, rel)
+            if p:
+                out[m.name] = p
+            else:
+                todo.append(m)
+    names = sorted({kit_name(m.base, rel) for m in todo})
+    per = 0
+    if todo:
+        fx = _fx()
+        per = len(fx.emotion.KIT_PITCHES) * len(fx.emotion.KIT_SYLLABLES) if fx is not None else 0
+    for m in todo:
+        i = names.index(kit_name(m.base, rel))
+        cb = (lambda d, t, i=i: progress(i * per + d, len(names) * per)) if progress else None
+        out[m.name] = ensure_kit(m.base, rel, progress=cb, dll=dll)
+    return out
 
 
 # =============================================================================================
@@ -970,12 +1176,14 @@ class FantasiaXPlan(InstallPlan):
     registry entries. ``registry`` = values the install sets, ``registry_keys`` = keys the uninstall
     removes, ``config`` = the FantasiaX.json text installed next to the DLL, ``bases`` = the private
     base engines (``base.dll``) the install copies or uses in place:
-    ``[{dll, installed, copied, modes}]``."""
+    ``[{dll, installed, copied, modes}]``, ``kits`` = the syllable kits it copies:
+    ``[{kit, installed, modes}]``."""
     registry: list = field(default_factory=list)
     registry_keys: list = field(default_factory=list)
     config_text: str = ''
     dll_has_fxdsp: Optional[bool] = None
     bases: list = field(default_factory=list)
+    kits: list = field(default_factory=list)
 
     def describe(self) -> str:
         lines = ['Fantasia X %s plan (target %s)' % ('install' if self.kind == 'fantasiax-install' else 'uninstall', self.target_dir)]
@@ -1103,10 +1311,12 @@ def crash_findings(config: Union[FantasiaXConfig, FantasiaXMode]) -> list[str]:
 
 def _plan_files(plan: InstallPlan) -> list[str]:
     """The base-engine files an install plan copies or uses in place (what the crash check reads):
-    every copied or verified source except FantasiaX.dll itself."""
+    every copied or verified source except FantasiaX.dll itself and the syllable kits."""
     own = os.path.normcase(os.path.join(plan.target_dir or '', DLL_NAME))
+    kits = os.path.normcase(os.path.join(plan.target_dir or '', KITS_DIR)) + os.sep
     return [s.src for s in plan.steps if s.src and (s.action == VERIFY_STEP or
-            (s.action == 'copy' and os.path.normcase(s.dst or '') != own))]
+            (s.action == 'copy' and os.path.normcase(s.dst or '') != own
+             and not os.path.normcase(s.dst or '').startswith(kits)))]
 
 
 def _check_crash(plan: FantasiaXPlan, confirm_crash: Any) -> list[str]:
@@ -1191,6 +1401,44 @@ def _plan_bases(config: FantasiaXConfig, tdir: str, plan: FantasiaXPlan) -> tupl
     return steps, where
 
 
+def _plan_kits(config: FantasiaXConfig, tdir: str, plan: FantasiaXPlan, rows: list) -> list:
+    """Steps that copy the syllable kits of the modes with an emotion style into ``<target>\\kits\\``
+    (SHA-256 checked); ``rows`` (the modes of the FantasiaX.json to install) then name each kit
+    relative to the installed file (``kits\\<file>``). Modes without an emotion style lose ``kit``.
+    A mode whose kit has not been rendered yet gets a warning: it speaks with the line's own vowels
+    until the scripts are written again after a preview (or :func:`ensure_kits`)."""
+    rel = config.base_dir()
+    d = os.path.join(tdir, KITS_DIR)
+    steps: list = []
+    names: dict = {}                    # normcase(source) -> file name in <target>\kits
+    for m, row in zip(config.modes, rows):
+        row.pop('kit', None)
+        if not needs_kit(m.chain):
+            continue
+        src = mode_kit(m, rel)
+        if not src:
+            plan.warnings.append('mode %r: its syllable kit has not been rendered yet, so its laughs and sobs will use '
+                                 'the line\'s own vowels; preview the mode once (VoiceForge then renders the kit) and '
+                                 'write the scripts again' % m.name)
+            continue
+        src = os.path.abspath(src)
+        key = os.path.normcase(src)
+        if key in names:
+            next(k for k in plan.kits if os.path.normcase(k['kit']) == key)['modes'].append(m.name)
+        else:
+            h = _sha256(src)
+            name = os.path.basename(src)
+            if name.lower() in [n.lower() for n in names.values()]:      # two kits of the same name
+                stem, ext = os.path.splitext(name)
+                name = '%s-%s%s' % (stem, h[:8], ext)
+            names[key] = name
+            steps.append(InstallStep('copy', src=src, dst=os.path.join(d, name), sha256=h,
+                                     detail='syllable kit of %r' % m.name))
+            plan.kits.append({'kit': src, 'installed': os.path.join(d, name), 'modes': [m.name]})
+        row['kit'] = KITS_DIR + '\\' + names[key]
+    return steps
+
+
 def plan_install(config: FantasiaXConfig, target_dir: Optional[PathLike] = None, dll: Optional[PathLike] = None,
                  extreme: bool = False, confirm_crash: int = 0) -> FantasiaXPlan:
     """Plan installing FantasiaX.dll + FantasiaX.json into ``target_dir`` (default
@@ -1200,7 +1448,9 @@ def plan_install(config: FantasiaXConfig, target_dir: Optional[PathLike] = None,
     2. copy FantasiaX.dll (SHA-256 checked); copy every private base engine (``base.dll``) that is
        not in a protected folder into ``<target>\\bases\\<hash>\\`` (an msttssyn copy with the
        .vce/.cfg voices of its folder), SHA-256 checked, and check the SHA-256 of the ones used in
-       place; write FantasiaX.json, whose ``base.dll`` paths name the installed copies;
+       place; copy the syllable kits of the modes with an emotion style into ``<target>\\kits\\``
+       (:func:`mode_kit`; a mode without one gets a warning); write FantasiaX.json, whose
+       ``base.dll`` and ``kit`` paths name the installed copies;
     3. ``HKLM\\SOFTWARE\\[WOW6432Node\\]Classes\\CLSID\\{CLSID}`` with ``InprocServer32`` = the DLL,
        Apartment threading; the value ``Voice\\TextToSpeech\\Engine\\VoiceForgeFantasiaX`` = CLSID;
        a stale ``Engine\\{CLSID}`` mode-cache key is removed (speech.dll then asks the engine live);
@@ -1234,6 +1484,7 @@ def plan_install(config: FantasiaXConfig, target_dir: Optional[PathLike] = None,
         p = m.base.resolved_dll(rel)
         if p and os.path.normcase(p) in where:
             d['base']['dll'] = row['base_dll'] = where[os.path.normcase(p)]
+    base_steps += _plan_kits(config, tdir, plan, data['modes'])
     plan.config_text = json.dumps(data, indent=1, ensure_ascii=False) + '\n'
     info = dll_info(src)
     plan.dll_has_fxdsp = info['fxdsp']
@@ -1268,8 +1519,8 @@ def plan_install(config: FantasiaXConfig, target_dir: Optional[PathLike] = None,
 
 def plan_uninstall(target_dir: Optional[PathLike] = None, _from_plan: Optional[FantasiaXPlan] = None) -> FantasiaXPlan:
     """Plan removing Fantasia X, files first and the registry afterwards (a program that still has
-    FantasiaX.dll loaded stops the script before anything is changed): FantasiaX.dll, FantasiaX.json
-    and the base-engine copies (``bases``) from ``target_dir`` (default: the recorded install folder,
+    FantasiaX.dll loaded stops the script before anything is changed): FantasiaX.dll, FantasiaX.json,
+    the base-engine copies (``bases``) and the syllable kits (``kits``) from ``target_dir`` (default: the recorded install folder,
     else :func:`default_target_dir`); then the engine value, the COM class and a mode-cache key if one
     exists; the install record; and the folders the install made when they are empty. Only files
     inside the install folder are deleted. The original engines are not touched."""
@@ -1304,6 +1555,7 @@ def plan_uninstall(target_dir: Optional[PathLike] = None, _from_plan: Optional[F
             files.append(p)
     plan.steps = [InstallStep('delete', dst=f) for f in files]
     plan.steps.append(InstallStep(TREE_STEP, dst=os.path.join(tdir, BASES_DIR), detail='the base-engine copies'))
+    plan.steps.append(InstallStep(TREE_STEP, dst=os.path.join(tdir, KITS_DIR), detail='the syllable kits'))
     plan.steps.append(InstallStep(ENGINE_VALUE_STEP, dst='Voice\\TextToSpeech\\Engine', detail=ENGINE_NAME))
     plan.steps += [InstallStep(KEY_STEP, dst=k) for k in plan.registry_keys]
     rec_path = _install_record_path()
@@ -1601,14 +1853,21 @@ def live_effects() -> list[dict]:
 
 
 def write_scripts(config: FantasiaXConfig, out_dir: Optional[PathLike] = None, target_dir: Optional[PathLike] = None,
-                  dll: Optional[PathLike] = None, extreme: bool = False,
-                  confirm_crash: int = 0) -> tuple[str, str, FantasiaXPlan]:
+                  dll: Optional[PathLike] = None, extreme: bool = False, confirm_crash: int = 0, kits: bool = True,
+                  kit_progress: Optional[Callable[[int, int], None]] = None) -> tuple[str, str, FantasiaXPlan]:
     """Plan the install of ``config`` and write ``Install-FantasiaX.ps1`` + ``Uninstall-FantasiaX.ps1``
     into ``out_dir`` (default ``<work folder>/fantasiax``). Returns ``(install, uninstall, plan)``.
-    The scripts are only written, never run. Raises :class:`InstallError` when the plan has errors,
-    among them base engines with values known to crash the original engine unless
-    ``confirm_crash=2`` (asked twice, :func:`plan_install`). Rebuilding FantasiaX.dll or changing a
-    base engine afterwards changes its SHA-256: write the scripts again then."""
+    With ``kits`` the syllable kits the emotion styles need are rendered first when they do not exist
+    yet (:func:`ensure_kits`, about ten seconds per base voice; ``kit_progress(done, total)``); the
+    install copies them. The scripts are only written, never run. Raises :class:`InstallError` when
+    the plan has errors, among them base engines with values known to crash the original engine
+    unless ``confirm_crash=2`` (asked twice, :func:`plan_install`). Rebuilding FantasiaX.dll or
+    changing a base engine afterwards changes its SHA-256: write the scripts again then."""
+    if kits:
+        try:
+            ensure_kits(config, progress=kit_progress, dll=dll)
+        except (VoiceForgeError, OSError) as e:     # the plan warns about each mode without a kit
+            log.warning('syllable kits not rendered: %s', e)
     plan = plan_install(config, target_dir=target_dir, dll=dll, extreme=extreme, confirm_crash=confirm_crash)
     if not plan.ok:
         raise InstallError('cannot plan the Fantasia X install:\n  ' + '\n  '.join(plan.errors))
@@ -1678,7 +1937,8 @@ __all__ = ['CLSID', 'ENGINE_NAME', 'DLL_NAME', 'CONFIG_NAME', 'MODE_NAMESPACE', 
            'default_target_dir', 'plan_install', 'plan_uninstall', 'write_install_script', 'write_uninstall_script',
            'BASES_DIR', 'protected_roots', 'in_protected_folder', 'base_files', 'crash_findings', 'agent_problem',
            'installed', 'agent_snippet', 'live_effects', 'AGENT_CHARACTER_BASES', 'STARTER_SET', 'starter_config',
-           'bundled_config_path', 'write_starter_config', 'write_scripts', 'main']
+           'bundled_config_path', 'write_starter_config', 'write_scripts', 'KITS_DIR', 'needs_kit', 'kit_dir', 'kit_name',
+           'kit_path', 'mode_kit', 'ensure_kit', 'ensure_kits', 'MAX_LIVE_STYLES', 'main']
 
 if __name__ == '__main__':
     sys.exit(main())

@@ -366,14 +366,13 @@
    },
    "chain": [
     {
-     "effect": "hysterical",
-     "style": "classic",
-     "intensity": 100.0,
-     "laugh_rate": 5.0
+     "effect": "laughter",
+     "style": "between words",
+     "intensity": 100.0
     }
    ],
    "gender": 1,
-   "description": "Laughs all the way through: ha-ha pitch and loudness pulses with breath."
+   "description": "Ha-ha laughs before, between and after the words; the words stay clear and smiling."
   },
   {
    "mode_guid": "{253303DD-28B6-564A-A713-0F78DA252783}",
@@ -444,21 +443,16 @@
    "chain": [
     {
      "effect": "deranged",
-     "style": "classic",
+     "style": "unhinged",
      "intensity": 100.0,
-     "range": 9.0,
-     "glide": 50.0,
-     "wobble": 2.0,
-     "interval": 280.0
-    },
-    {
-     "effect": "tremolo",
-     "depth": 15.0,
-     "rate": 6.0
+     "range": 7.0,
+     "glide": 60.0,
+     "wobble": 1.5,
+     "interval": 300.0
     }
    ],
    "gender": 2,
-   "description": "Wild random pitch jumps and wobbles."
+   "description": "Unhinged: a stutter, wild swoops, rushed and dragged words, a whisper, a shout and a manic cackle."
   },
   {
    "mode_guid": "{1FF3B79E-B49D-528D-9C80-402A09131F18}",
@@ -848,13 +842,13 @@
    "chain": [
     {
      "effect": "hysterical",
-     "style": "classic",
-     "intensity": 70.0,
+     "style": "losing it",
+     "intensity": 100.0,
      "laugh_rate": 4.5
     }
    ],
    "gender": 2,
-   "description": "Talking while trying not to laugh: giggle bursts between words. Base: TruVoice Male #1, the voice MS Agent's Genie uses."
+   "description": "Losing it: tries to stay straight, but the laugh breaks through more and more until it can't stop. Base: TruVoice Male #1, the voice MS Agent's Genie uses."
   },
   {
    "mode_guid": "{3B2C617B-5F52-5333-9DE1-F8670089A20F}",

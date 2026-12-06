@@ -1145,7 +1145,7 @@ class TestUserFacingErrors(CLITestCase):
     @unittest.skipUnless(_engine() and HAVE_STOCK, 'needs the original engine')
     def test_fx_say_and_morph(self):
         out = self.ok('fx', 'say', 'mary', 'Hello there.', '--preset', 'Laughing', '-o', self.p('laugh.wav'))
-        self.assertIn('hysterical', out)
+        self.assertIn('laughter', out)
         self.ok('morph', 'mary', 'mike', '--t', '0', '-o', self.p('m0.vce'))
         self.assertTrue(os.path.isfile(self.p('m0.vce')))
         self.fails('morph', 'sam', 'mary', '-o', self.p('x.vce'), contains='cannot be morphed')

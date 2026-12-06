@@ -42,6 +42,16 @@ public:
     virtual void Reset() = 0;                                           // fresh state, no output
     virtual int Faults() const { return 0; }                            // fxdsp look-ahead faults (a bug)
     virtual const char *Backend() const = 0;                            // "builtin" | "fxdsp"
+
+    // Whole utterances (fxdsp 1.2.0, the emotion styles): such a chain does not stream. Fantasia X
+    // holds the utterance (Claim .. UnClaim), gives its events (positions from its first sample),
+    // runs it with Utterance (returns the output length, longer than n, or -1), reads the output
+    // and moves every held bookmark with MapPos. The events are used up by the run.
+    virtual bool IsUtterance() const { return false; }
+    virtual long long Utterance(const int16_t *, long long) { return -1; }
+    virtual long long Read(long long, int16_t *, long long) { return 0; }
+    virtual long long MapPos(long long pos) const { return pos; }
+    virtual bool SetKit(const std::string &, std::string &err) { err = "no whole-utterance engine"; return false; }
 };
 
 // Creates the chain for `chainJson` (the JSON array stored as a mode's "chain" in FantasiaX.json).

@@ -65,6 +65,7 @@ UTF-8, an optional BOM is skipped.
 | `base.dll` | engine DLL path (environment variables expanded; relative to the JSON file) | the registered `InprocServer32` of the engine CLSID |
 | `base.clsid` | engine CLSID given to `DllGetClassObject` / `CoCreateInstance` | msttssyn `{E0725551-286F-11D0-8E73-00A0C9083363}`, truvoice `{CA141FD0-AC7F-11D1-97A3-0060082730FF}`; required for `clsid` |
 | `chain` | the effect chain, the JSON `voiceforge.fx.chain_to_json` writes (every parameter explicit, melodies baked into notes); passed verbatim to `fx_chain_create` | `[]` |
+| `kit` | the syllable kit (`.vfkit`, `voiceforge/fx/emotion/kit.py`) of the emotion styles: the base voice's own "hah", "hee", "huh" at four engine pitches, from which the laughs, giggles and sobs are made (environment variables expanded; relative to the JSON file). Only whole-utterance chains read it; a missing or damaged kit is logged and the styles take the line's own vowel | none |
 
 * `kind: clsid` without `dll` creates the engine with `CoCreateInstance` (e.g. L&H TTS3000
   `{5FB67320-BF4B-11D1-AF19-444553540000}`); with `dll`, through that DLL's `DllGetClassObject`.
@@ -76,6 +77,12 @@ UTF-8, an optional BOM is skipped.
   whole chain goes to fxdsp; they cannot be mixed): `passthrough`; `latency_test {samples}`
   (delays by N samples and reports latency N, so after compensation the output must equal the
   input); `gain {db}` (half-away-from-zero rounding, clipped).
+* A kit is a recording of the engine's voice, so it never ships: VoiceForge renders it on the
+  user's machine through FantasiaX.dll without effects (40 short renders, about ten seconds, once
+  per base voice) when a mode with an emotion style is previewed or its install scripts are
+  written, and keeps it in `<work>\fantasiax\kits\<voice>-<hash>.vfkit`. The working file does
+  not need `kit`; previews name the kit with an absolute path and the install with
+  `kits\<file>` (section 4.3).
 * Invalid modes are skipped (and logged); a duplicate `mode_guid` keeps the first.
   `voiceforge.fantasiax.FantasiaXConfig.problems()` reports everything the DLL would skip, plus
   effect parameters outside their (extreme) range.
@@ -158,6 +165,17 @@ directly; its audio still flows through `CFxAudio`.
   forwarded, then `Flush`.
 * Odd `DataSet` byte counts are carried over; re-entrant calls from the real destination during a
   write are guarded.
+* **Whole-utterance chains** (`fx_chain_is_utterance`: a chain with an emotion style, which inserts
+  laughs, sobs and breaths and changes the line's length; FantasiaX 1.2.0): the proxy holds the
+  engine's PCM from `Claim` to `UnClaim` and holds each bookmark at its input position. At
+  `UnClaim` it gives the chain the utterance's text (section 3.5), runs it on the whole utterance
+  (`fx_chain_utterance`), queues the output and gives each held bookmark to the real destination
+  when the output reaches `fx_chain_map_pos(input position)`. So the mouth keeps moving with the
+  words that are said, and laughs and sobs play with the mouth at rest. A bookmark the engine
+  places outside `Claim`/`UnClaim` (the MS engine puts one after `UnClaim`) goes to the end of the
+  output so far. `Flush` hands the held bookmarks over first, as above. The line starts about
+  0.1-0.5 s later than with the base engine alone (the time the chain takes: 0.2-0.47 s for a 5 s
+  Sam line, 0.08-0.17 s on TruVoice at 11025 Hz). A chain holds at most 16 styles.
 
 ### 3.5 Events for the effect chain
 
@@ -166,9 +184,12 @@ directly; its audio still flows through `CFxAudio`.
 chunk; TTS3000: per event) and `text` (1) with the text of each `TextData`. Positions count input
 samples since the chain was created, flushed or reset (fxdsp.h). Word, phone and syllable labels
 exist only in the engine's notifications, which fire when the audio *plays*, after it was
-processed, so they are not given to the chain: event-driven effects (sing, boing, deranged,
-hysterical, crying) use their internal clock in Fantasia X, unlike offline renders. [C for the
-mechanism; the effect behaviour is D1's.]
+processed, so they are not given to the chain: event-driven effects (sing, boing, and the
+classic styles of deranged, hysterical, crying) use their internal clock in Fantasia X, unlike
+offline renders. Whole-utterance chains get the text of their own utterance: `TextData` queues each
+text (FIFO, at most 64; removed again when the base engine refuses the call; cleared by
+`AudioReset` and `Flush`), and `UnClaim` takes the oldest one. [C for the mechanism; the effect
+behaviour is D1's.]
 
 ### 3.6 Diagnostics
 
@@ -263,6 +284,13 @@ Loading a character's voice (0x41526e):
 plus `FantasiaX.dll` (SHA-256 checked) and `FantasiaX.json` in the target folder and the install
 record `%ProgramData%\VoiceForge\installed\fantasiax.json`. The original engines are never touched.
 
+**Syllable kits.** Each mode with an emotion style gets its kit (the mode's own `kit`, else the one
+VoiceForge rendered for its base voice) copied to `<target>\kits\` (SHA-256 checked, listed in the
+record's `files`; modes on the same voice share one file) and named `kits\<file>` in the installed
+`FantasiaX.json`. `write_scripts` renders missing kits first; a plan made while a kit is missing
+warns, and that mode then uses the line's own vowels. Kits are not engine files: the crash check
+skips them. The uninstall deletes them with the `kits` folder.
+
 **Private base engines (`base.dll`).** Every SAPI 4 client on the machine, elevated ones included,
 loads `base.dll` through Fantasia X, so the install does not leave it in a folder users can change:
 
@@ -287,9 +315,9 @@ reads the files again, so clearing `plan.errors` does not get past the check. Th
 `--confirm-crash 2`. Previews and WAV renders are not gated.
 
 **Uninstall order.** The script first opens every file it will delete (`FantasiaX.dll`,
-`FantasiaX.json`, the recorded copies and everything under `bases`) for writing with no sharing; a
+`FantasiaX.json`, the recorded copies and everything under `bases` and `kits`) for writing with no sharing; a
 DLL some process has mapped fails that test, and the script stops before changing anything. Then
-it deletes the files and `bases`, then the engine value (and reports it only when it existed),
+it deletes the files, `bases` and `kits`, then the engine value (and reports it only when it existed),
 both keys and the record, and finally removes the target folder, a parent named `VoiceForge` and
 the record folder (and its `VoiceForge` parent) when they are empty. Files the record lists outside
 the target folder are never deleted.
@@ -330,6 +358,7 @@ Text with `\Mrk \Pit \Pau \Spd \Vol` tags.
 | **phase 2: fxdsp effects live** (`build_tmp/X1-fantasiax/phase2.py`; vibrato, pitch +5, chorus, telephone, echo, bitcrush, ring_mod and the presets Robot monotone in A, Chipmunk chorus, Deranged, Funeral singer, on Sam and TruVoice Male 1) | every render has the dry length; all 45 (Sam) / 36 (TruVoice) Visual, WordPosition and BookMark events at the dry engine's exact positions with chain latencies of 1563 (Sam) and 781 (TruVoice) samples; the audio equals `voiceforge.fx.apply()` of the dry render sample for sample, except Robot monotone in A (9 of 101 069 samples differ by 1 on Sam, 2 of 54 670 by up to 128 on TruVoice: C/numpy parity of that effect, reported to D1) [C] |
 | **FantasiaX 1.1.0 / fxdsp 1.1.0** (fractional pitch marks, time-weighted nearest octave, exact tracker sums; `tools/fantasiax/test/fx_matrix.py` + a starter-set run with the bundled `FantasiaX.json` read through `FANTASIAX_CONFIG`) | fx_matrix: 200/200 renders ok, 180 of 184 effect renders sample-exact, the other 4 are Robot monotone in A near-ties of the 32-bit CRT (3 to 9 samples of 1 LSB; TruVoice 2 samples of 128), all events at their dry positions. Starter set: 20 voices x 5 sentences (4 start with Ch/Sh/S), 100 live renders within the live tolerance (`voiceforge.fantasiax.live_parity_problem`: at most 0.1 % of samples, by 1 LSB or one bitcrush step; worst 0.031 %), events identical; 'Sam (Fantasia X: Robot monotone in A)' says 'Check the settings first.' on A2 (110 Hz; 1.0.0: 428 Hz) [C] |
 | phase 2, one central, three utterances, vibrato | each utterance equals `fx.apply()` of the dry utterance from a fresh chain (the chain is flushed at every `UnClaim`); all events identical to the dry engine [C] |
+| **FantasiaX 1.2.0: whole-utterance mode** (2026-12-06; the 12 emotion styles, `tests/test_fantasiax.py` `test_emotion_styles_live_on_*` and `test_utterances_on_one_central`, plus scratch runs through `fxprobe`) | Sam (22050 Hz) and TruVoice Male 1 (11025 Hz), each style with the voice's own kit: the PCM equals `fx.apply_ex()` of the dry line with the same kit within the live tolerance, and every Visual, WordPosition and BookMark lands at `map_pos` of its dry position. One central, three utterances with different texts: each utterance gets its own text; an `AudioReset` in the middle of the first leaves the next two exact. MS Agent's path (`fxprobe agentsim`): custom sink identical to `apply_ex` of the base on the same path; through the sound card (MMAudioDest) no stall, all events delivered, first sound about 0.16 s after `TextData` for a short line [C] |
 | build without the library | `build.cmd` falls back to a build without fxdsp (with a warning) if the library does not compile; checked with a broken and a stub library in a scratch copy [C] |
 
 Not verified here: the real MS Agent server with Fantasia X installed (that needs the

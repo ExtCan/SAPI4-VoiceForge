@@ -61,8 +61,8 @@ DEFAULT_TEXT = 'Hello! This is my voice with a few effects. Listen closely.'
 #: presets whose effects follow engine events (word / syllable timings: laughs, sobs, bounces, sung notes). The
 #: fast route places them on the words of the render; live in MS Agent they run on their own clock
 #: (tests/test_gui_effects.py checks this list against voiceforge.fx.PRESETS)
-EVENT_PRESETS: Tuple[str, ...] = ('Laughing', 'Hysterical', 'Crying', 'Spring', 'Deranged', 'Bell choir', 'Organ chant',
-                                  'Funeral singer', 'Victory singer', 'Cello song')
+EVENT_PRESETS: Tuple[str, ...] = ('Laughing (1.0)', 'Hysterical (1.0)', 'Crying (1.0)', 'Spring', 'Deranged (1.0)',
+                                  'Bell choir', 'Organ chant', 'Funeral singer', 'Victory singer', 'Cello song')
 
 #: where the effects of a preview run: (key, label, tooltip)
 ROUTES: Tuple[Tuple[str, str, str], ...] = (
@@ -1992,13 +1992,20 @@ class EffectsPage(Page):
         def work(job):
             job.progress(None, 'checking FantasiaX.dll (built on first use)')
             FX.dll_path(build=True)
+            # the laughing / crying styles need their voice's syllable kit: rendered once per voice
+            # (about ten seconds), then copied by the install
+            try:
+                FX.ensure_kits(cfg, progress=lambda d, t: job.progress(
+                    d / float(t or 1), 'rendering the syllable kits of the voices (once): %d of %d' % (d, t)))
+            except (VoiceForgeError, OSError) as e:      # the plan then warns about each voice without a kit
+                job.progress(None, 'no syllable kits: %s' % e)
             job.progress(None, 'planning the install')
             plan = FX.plan_install(cfg, extreme=ext, confirm_crash=confirm_crash)
             if not plan.ok:
                 crash = [m for m in plan.errors if is_crash_error(m)]
                 return {'plan': plan, 'crash': crash, 'findings': FX.crash_findings(cfg) if crash else []}
             job.progress(None, 'writing the scripts')
-            inst, uninst, plan = FX.write_scripts(cfg, out_dir=out, extreme=ext, confirm_crash=confirm_crash)
+            inst, uninst, plan = FX.write_scripts(cfg, out_dir=out, extreme=ext, confirm_crash=confirm_crash, kits=False)
             return {'plan': plan, 'inst': inst, 'uninst': uninst}
 
         def done(res) -> None:

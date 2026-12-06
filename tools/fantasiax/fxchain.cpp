@@ -114,6 +114,16 @@ public:
     void Reset() override { fx_chain_reset(ch); }
     int Faults() const override { return fx_chain_faults(ch); }
     const char *Backend() const override { return "fxdsp"; }
+    bool IsUtterance() const override { return fx_chain_is_utterance(ch) != 0; }
+    long long Utterance(const int16_t *in, long long n) override { return fx_chain_utterance(ch, in, n); }
+    long long Read(long long from, int16_t *out, long long max) override { return fx_chain_utterance_read(ch, from, out, max); }
+    long long MapPos(long long pos) const override { return fx_chain_map_pos(ch, pos); }
+    bool SetKit(const std::string &utf8Path, std::string &err) override {
+        if (fx_chain_set_kit(ch, utf8Path.c_str()) == 0) return true;
+        const char *e = fx_last_error();
+        err = e && *e ? e : "the kit could not be read";
+        return false;
+    }
 };
 #endif
 

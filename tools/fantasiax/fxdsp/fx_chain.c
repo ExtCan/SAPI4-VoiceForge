@@ -1,9 +1,13 @@
 /* fx_chain.c - effect chain: JSON -> stages (voiceforge/fx/compiler.py: _expand, compile_chain),
- * streaming process / flush / events (fxdsp.h). */
+ * streaming process / flush / events, whole-utterance runs (voiceforge.fx.apply_ex) (fxdsp.h). */
 #include <ctype.h>
-#include "fx_internal.h"
+#include "fx_emo.h"
 
 #define MAX_STAGES 64
+#define MAX_UTT 16
+
+/* an emotion style in the chain (a whole-utterance stage) */
+typedef struct { int eff, effect, style; double intensity; } fx_utt;
 
 struct fx_chain {
     int sr;
@@ -18,6 +22,16 @@ struct fx_chain {
     double *fifo;
     int fcap, fhead, fcount;
     int faults;
+    /* whole-utterance mode */
+    fx_utt utt[MAX_UTT];
+    int nutt;
+    char *evtext;              /* the FX_EV_TEXT events, joined with ' ' (NULL: none) */
+    char *text;                /* fx_chain_set_text */
+    int text_set;
+    emo_kit *kit;
+    int16_t *uout;             /* the last utterance's output */
+    i64 un;
+    emo_posmap umap;           /* ... and its position map */
 };
 
 /* ============================================================================ parameters */
@@ -153,6 +167,7 @@ static const fx_effect_spec *find_effect(const char *name) {
 /* ============================================================================ compile */
 typedef struct {
     int is_psola;
+    int utt;                   /* an emotion style: no stage here, nothing merges across it */
     fx_psolaspec ps;
     fx_stage *stage;
     double *notes;             /* owned sing notes for this item */
@@ -163,7 +178,16 @@ typedef struct {
     int n;
     const fx_ctx *cx;
     int full;
+    fx_utt utt[MAX_UTT];
+    int nutt;
 } fx_items;
+
+/* the index of the entry's "style" choice (0 without one) */
+static int style_index(const fx_entry *en) {
+    for (int i = 0; i < en->spec->nparams; i++)
+        if (!strcmp(en->spec->params[i].key, "style")) return (int)en->v[i];
+    return 0;
+}
 
 static fx_item *new_item(fx_items *L) {
     if (L->n >= MAX_STAGES * 2) { L->full = 1; return &L->it[MAX_STAGES * 2 - 1]; }
@@ -272,10 +296,18 @@ static int expand(fx_items *L, const fx_entry *e, int eff, const fx_json *obj) {
     } else if (!strcmp(name, "boing")) {
         fx_modspec *m = add_mod(new_psola(L, "boing"), MOD_BOING, eff);
         m->p[0] = P(e, "depth"); m->p[1] = P(e, "freq"); m->p[2] = P(e, "decay"); m->p[3] = P(e, "interval");
-    } else if ((!strcmp(name, "laughter") || !strcmp(name, "hysterical") || !strcmp(name, "crying") ||
-                !strcmp(name, "deranged")) && !style_is_classic(e)) {
-        fx_set_error("effect %s: this style needs the whole-utterance engine, which this build does not have", name);
-        return 0;
+    } else if (emo_effect_id(name) >= 0 && !style_is_classic(e)) {
+        /* emotion.EmotionStage: runs on the whole utterance (fx_chain_utterance) */
+        if (L->nutt >= MAX_UTT) {
+            fx_set_error("the effect chain has more than %d emotion styles", MAX_UTT);
+            return 0;
+        }
+        fx_utt *u = &L->utt[L->nutt++];
+        u->eff = eff;
+        u->effect = emo_effect_id(name);
+        u->style = style_index(e);
+        u->intensity = P(e, "intensity");
+        new_item(L)->utt = 1;
     } else if (!strcmp(name, "deranged")) {
         fx_modspec *m = add_mod(new_psola(L, "deranged"), MOD_DERANGED, eff);
         m->p[0] = P(e, "range"); m->p[1] = P(e, "glide"); m->p[2] = P(e, "wobble"); m->p[3] = P(e, "interval");
@@ -448,11 +480,17 @@ static void free_stages(fx_chain *ch) {
     ch->nst = 0;
 }
 
-/* compile_chain; 1 = ok */
-static int compile_chain(fx_chain *ch) {
+/* compile_chain over the chain entries lo .. hi-1 (hi < 0: to the end), keeping their indices
+ * (compile_chain's eff_base): the stages go to st[] (*nst) and keep cx; the emotion styles are
+ * listed in ut[] (*nut, if ut is given) and nothing merges across them. 1 = ok; on failure no
+ * stage is left. */
+static int compile_part(const char *json, const fx_ctx *cx, int lo, int hi, fx_stage **st, int *nst, fx_utt *ut,
+                        int *nut) {
     char err[256];
     fx_json root;
-    if (!fx_json_parse(ch->json, &root, err, sizeof err)) {
+    *nst = 0;
+    if (nut) *nut = 0;
+    if (!fx_json_parse(json, &root, err, sizeof err)) {
         fx_set_error("%s", err);
         fx_json_free(&root);
         return 0;
@@ -466,9 +504,11 @@ static int compile_chain(fx_chain *ch) {
         return 0;
     }
     fx_items *L = (fx_items *)fx_calloc(1, sizeof(fx_items));
-    L->cx = &ch->cx;
+    L->cx = cx;
     int ok = 1;
-    for (int eff = 0; arr && eff < arr->n && ok; eff++) {
+    int end = arr ? arr->n : 0;
+    if (hi >= 0 && hi < end) end = hi;
+    for (int eff = lo > 0 ? lo : 0; arr && eff < end && ok; eff++) {
         const fx_json *o = &arr->items[eff];
         if (o->type != FJ_OBJ) { fx_set_error("effect %d is not a JSON object", eff + 1); ok = 0; break; }
         const fx_json *nm = fx_json_get(o, "effect");
@@ -504,26 +544,41 @@ static int compile_chain(fx_chain *ch) {
         }
         out++;
     }
-    ch->nst = 0;
     for (int i = 0; ok && i < out; i++) {
         fx_item *it = &L->it[i];
+        if (it->utt) continue;
         fx_stage *s = it->stage;
         if (it->is_psola) {
             fx_psolaspec *ps = &it->ps;
             if (ps->nmods == 0 && ps->phi == 1.0 && !ps->harmony && !ps->rasp.on) continue;
-            s = fx_stage_psola(ps, &ch->cx);
+            s = fx_stage_psola(ps, cx);
         }
         it->stage = NULL;
-        if (ch->nst >= MAX_STAGES) { s->destroy(s); fx_set_error("the effect chain is too long"); ok = 0; break; }
-        ch->st[ch->nst++] = s;
+        if (*nst >= MAX_STAGES) { s->destroy(s); fx_set_error("the effect chain is too long"); ok = 0; break; }
+        st[(*nst)++] = s;
     }
     for (int i = 0; i < L->n; i++) {
         if (L->it[i].stage) L->it[i].stage->destroy(L->it[i].stage);
         free(L->it[i].notes);
     }
+    if (ok && ut && nut) {
+        memcpy(ut, L->utt, (size_t)L->nutt * sizeof(fx_utt));
+        *nut = L->nutt;
+    }
     free(L);
     fx_json_free(&root);
-    if (!ok) { free_stages(ch); return 0; }
+    if (!ok) {
+        for (int i = 0; i < *nst; i++) st[i]->destroy(st[i]);
+        *nst = 0;
+        if (nut) *nut = 0;
+        return 0;
+    }
+    return 1;
+}
+
+/* compile_chain: the whole chain (the streaming stages; the emotion styles listed); 1 = ok */
+static int compile_chain(fx_chain *ch) {
+    if (!compile_part(ch->json, &ch->cx, 0, -1, ch->st, &ch->nst, ch->utt, &ch->nutt)) return 0;
     ch->latency = 0;
     for (int i = 0; i < ch->nst; i++) ch->latency += ch->st[i]->latency;
     return 1;
@@ -613,6 +668,10 @@ static void run_stages(fx_chain *ch, fx_buf **pa, fx_buf **pb, int k0) {
 int fx_chain_process(fx_chain *ch, const int16_t *in, int n, int16_t *out) {
     if (!ch) return -1;
     if (n <= 0) return 0;
+    if (ch->nutt > 0) {                         /* an emotion style does not stream */
+        if (out != in) memmove(out, in, (size_t)n * sizeof(int16_t));
+        return -1;
+    }
     fx_buf *a = &ch->a, *b = &ch->b;
     fx_buf_reserve(a, n);
     a->n = 0;
@@ -623,8 +682,37 @@ int fx_chain_process(fx_chain *ch, const int16_t *in, int n, int16_t *out) {
     return n;
 }
 
+static char *str_dup(const char *s) {
+    size_t n = strlen(s);
+    char *d = (char *)fx_calloc(n + 1, 1);
+    memcpy(d, s, n);
+    return d;
+}
+
+/* fx.text_of_events: the non-empty FX_EV_TEXT texts joined with ' ' */
+static void add_text(fx_chain *ch, const char *utf8) {
+    if (!utf8 || !*utf8) return;
+    size_t a = ch->evtext ? strlen(ch->evtext) : 0, b = strlen(utf8);
+    char *t = (char *)fx_calloc(a + b + 2, 1);
+    if (a) {
+        memcpy(t, ch->evtext, a);
+        t[a++] = ' ';
+    }
+    memcpy(t + a, utf8, b);
+    free(ch->evtext);
+    ch->evtext = t;
+}
+
+static void clear_text(fx_chain *ch) {
+    free(ch->evtext);
+    free(ch->text);
+    ch->evtext = ch->text = NULL;
+    ch->text_set = 0;
+}
+
 int fx_chain_event(fx_chain *ch, int type, long long sample_pos, const char *utf8) {
     if (!ch) return -1;
+    if (type == FX_EV_TEXT) add_text(ch, utf8);
     fx_events_add(&ch->ev, type, sample_pos, utf8);
     return 0;
 }
@@ -633,6 +721,7 @@ static int rebuild(fx_chain *ch) {
     int faults = fx_chain_faults(ch);
     free_stages(ch);
     fx_events_clear(&ch->ev);
+    clear_text(ch);
     int ok = compile_chain(ch);
     ch->faults = faults;
     prime(ch);
@@ -681,5 +770,139 @@ void fx_chain_destroy(fx_chain *ch) {
     fx_buf_free(&ch->b);
     free(ch->fifo);
     free(ch->json);
+    clear_text(ch);
+    emo_kit_free(ch->kit);
+    free(ch->uout);
+    emo_map_free(&ch->umap);
     free(ch);
+}
+
+/* ============================================================================ whole utterances */
+int fx_chain_is_utterance(const fx_chain *ch) { return ch && ch->nutt > 0; }
+
+int fx_chain_set_kit(fx_chain *ch, const char *path) {
+    if (!ch) return -1;
+    emo_kit_free(ch->kit);
+    ch->kit = NULL;
+    if (!path || !*path) return 0;
+    char err[256];
+    err[0] = 0;
+    ch->kit = emo_kit_load(path, err, sizeof err);
+    if (!ch->kit) {
+        fx_set_error("%s", err[0] ? err : "the kit could not be read");
+        return -1;
+    }
+    return 0;
+}
+
+int fx_chain_set_text(fx_chain *ch, const char *utf8) {
+    if (!ch) return -1;
+    free(ch->text);
+    ch->text = utf8 ? str_dup(utf8) : NULL;
+    ch->text_set = utf8 != NULL;
+    return 0;
+}
+
+/* stage.run of each stage over the whole signal: y[0..n) and `latency` zeros in, n samples out */
+static int run_offline(fx_stage **st, int nst, double *y, i64 n) {
+    enum { BLK = 8192 };
+    double *zeros = (double *)fx_calloc(BLK, sizeof(double));
+    fx_buf out;
+    memset(&out, 0, sizeof out);
+    int fault = 0;
+    for (int k = 0; k < nst; k++) {
+        fx_stage *s = st[k];
+        out.n = 0;
+        for (i64 i = 0; i < n; i += BLK) s->push(s, y + i, (int)(n - i < BLK ? n - i : BLK), &out);
+        for (int z = 0; z < s->latency; z += BLK) s->push(s, zeros, s->latency - z < BLK ? s->latency - z : BLK, &out);
+        if ((i64)out.n != n || s->fault) fault = 1;
+        i64 m = (i64)out.n < n ? (i64)out.n : n;
+        memcpy(y, out.v, (size_t)m * sizeof(double));
+        for (i64 i = m; i < n; i++) y[i] = 0.0;
+    }
+    fx_buf_free(&out);
+    free(zeros);
+    return fault;
+}
+
+/* voiceforge.fx.apply_ex: the streaming parts of the chain run offline, each emotion style on the
+ * whole signal so far; the events move through each style's position map. */
+long long fx_chain_utterance(fx_chain *ch, const int16_t *in, long long n) {
+    if (!ch || n < 0 || (n > 0 && !in)) return -1;
+    fx_set_error("%s", "");
+    i64 ny = n;
+    double *y = (double *)fx_calloc((size_t)(ny > 0 ? ny : 1), sizeof(double));
+    for (i64 i = 0; i < ny; i++) y[i] = in[i] / 32768.0;
+    emo_posmap pmap;
+    emo_map_identity(&pmap, ny);
+    fx_events ev;
+    memset(&ev, 0, sizeof ev);
+    if (ch->ev.n > 0) {
+        ev.v = (fx_event *)fx_calloc((size_t)ch->ev.n, sizeof(fx_event));
+        memcpy(ev.v, ch->ev.v, (size_t)ch->ev.n * sizeof(fx_event));
+        ev.n = ev.cap = ch->ev.n;
+    }
+    const char *text = ch->text_set ? ch->text : ch->evtext;
+    fx_ctx cx = { ch->sr, (u64)ch->seed, &ev };
+    int start = 0, fault = 0;
+    for (int u = 0; u <= ch->nutt; u++) {
+        int end = u < ch->nutt ? ch->utt[u].eff : -1;
+        if (end < 0 || end > start) {
+            fx_stage *st[MAX_STAGES];
+            int nst = 0;
+            if (!compile_part(ch->json, &cx, start, end, st, &nst, NULL, NULL)) fault = 1;
+            fault |= run_offline(st, nst, y, ny);
+            for (int i = 0; i < nst; i++) st[i]->destroy(st[i]);
+        }
+        if (u == ch->nutt) break;
+        const fx_utt *e = &ch->utt[u];
+        double *z = NULL;
+        emo_posmap m;
+        i64 nz = emo_perform(y, ny, ch->sr, e->effect, e->style, e->intensity, text, ch->kit, (u64)ch->seed, e->eff, &z,
+                             &m);
+        free(y);
+        y = z;
+        ny = nz;
+        emo_map_then(&pmap, &m);
+        for (int i = 0; i < ev.n; i++) ev.v[i].pos = emo_map_pos(&m, ev.v[i].pos);
+        emo_map_free(&m);
+        start = e->eff + 1;
+    }
+    free(ch->uout);
+    ch->uout = (int16_t *)fx_calloc((size_t)(ny > 0 ? ny : 1), sizeof(int16_t));
+    for (i64 i = 0; i < ny; i++) ch->uout[i] = to_i16(y[i]);
+    ch->un = ny;
+    emo_map_free(&ch->umap);
+    ch->umap = pmap;
+    free(y);
+    fx_events_clear(&ev);
+    if (fault) ch->faults |= 4;
+    fx_events_clear(&ch->ev);                   /* the utterance used them up; the next starts at 0 */
+    clear_text(ch);
+    return ny;
+}
+
+long long fx_chain_utterance_read(const fx_chain *ch, long long from, int16_t *out, long long max) {
+    if (!ch || !out || max <= 0 || from < 0 || from >= ch->un) return 0;
+    i64 m = ch->un - from < max ? ch->un - from : max;
+    memcpy(out, ch->uout + from, (size_t)m * sizeof(int16_t));
+    return m;
+}
+
+long long fx_chain_map_pos(const fx_chain *ch, long long pos) {
+    if (!ch) return pos;
+    if (!ch->umap.n) return pos < 0 ? 0 : pos;
+    return emo_map_pos(&ch->umap, pos);
+}
+
+int fx_chain_map_segments(const fx_chain *ch, double *out, int max) {
+    if (!ch) return 0;
+    if (out)
+        for (int i = 0; i < ch->umap.n && i < max; i++) {
+            out[4 * i] = ch->umap.s[i].a;
+            out[4 * i + 1] = ch->umap.s[i].b;
+            out[4 * i + 2] = ch->umap.s[i].oa;
+            out[4 * i + 3] = ch->umap.s[i].ob;
+        }
+    return ch->umap.n;
 }

@@ -806,11 +806,15 @@ class TestFantasiaXVoices(PageBase):
         p._load_config()
         out = os.path.join(self.tmp, 'scripts')
         self.app.auto_answers['directory'] = out
+        # the syllable kits of the starter voices with a laughing / crying style are rendered first (short
+        # previews through sapi4render, not part of this test); nothing else may run
         with mock.patch('subprocess.run', side_effect=AssertionError('nothing may be run')), \
-                mock.patch('subprocess.Popen', side_effect=AssertionError('nothing may be run')):
+                mock.patch('subprocess.Popen', side_effect=AssertionError('nothing may be run')), \
+                mock.patch.object(FX, 'ensure_kits', return_value={}) as kits:
             p.write_scripts()
             self.pump()
         self.assertNoErrors()
+        self.assertEqual(kits.call_count, 1)
         inst = os.path.join(out, 'Install-FantasiaX.ps1')
         self.assertTrue(os.path.isfile(inst))
         self.assertTrue(os.path.isfile(os.path.join(out, 'Uninstall-FantasiaX.ps1')))

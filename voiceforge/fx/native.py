@@ -87,6 +87,22 @@ def _load(path: Optional[str] = None) -> ctypes.CDLL:
     lib.fx_chain_stage_name.argtypes = [ctypes.c_void_p, ctypes.c_int]
     lib.fx_chain_faults.restype = ctypes.c_int
     lib.fx_chain_faults.argtypes = [ctypes.c_void_p]
+    if hasattr(lib, 'fx_chain_utterance'):          # 1.2.0: whole utterances (emotion styles)
+        lib.fx_chain_is_utterance.restype = ctypes.c_int
+        lib.fx_chain_is_utterance.argtypes = [ctypes.c_void_p]
+        lib.fx_chain_set_kit.restype = ctypes.c_int
+        lib.fx_chain_set_kit.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        lib.fx_chain_set_text.restype = ctypes.c_int
+        lib.fx_chain_set_text.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        lib.fx_chain_utterance.restype = ctypes.c_longlong
+        lib.fx_chain_utterance.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_longlong]
+        lib.fx_chain_utterance_read.restype = ctypes.c_longlong
+        lib.fx_chain_utterance_read.argtypes = [ctypes.c_void_p, ctypes.c_longlong, ctypes.POINTER(ctypes.c_int16),
+                                                ctypes.c_longlong]
+        lib.fx_chain_map_pos.restype = ctypes.c_longlong
+        lib.fx_chain_map_pos.argtypes = [ctypes.c_void_p, ctypes.c_longlong]
+        lib.fx_chain_map_segments.restype = ctypes.c_int
+        lib.fx_chain_map_segments.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_double), ctypes.c_int]
     _lib, _lib_path = lib, path
     return lib
 
@@ -148,6 +164,56 @@ class NativeChain:
     def faults(self) -> int:
         return int(self._lib.fx_chain_faults(self._h))
 
+    # ---- whole utterances (fxdsp 1.2.0) ----------------------------------------------------------
+    def _need_utterance_api(self) -> None:
+        if not hasattr(self._lib, 'fx_chain_utterance'):
+            raise EngineError('this fxdsp DLL is older than 1.2.0 (no whole-utterance engine); rebuild it')
+
+    @property
+    def is_utterance(self) -> bool:
+        """True when the chain has an emotion style (it does not stream; use :meth:`utterance`)."""
+        return hasattr(self._lib, 'fx_chain_is_utterance') and bool(self._lib.fx_chain_is_utterance(self._h))
+
+    def set_kit(self, path: Optional[str]) -> None:
+        """Use the .vfkit file at ``path`` for the emotion styles (None: the line's own vowel)."""
+        self._need_utterance_api()
+        if self._lib.fx_chain_set_kit(self._h, os.fsencode(path) if path else None) != 0:
+            raise VoiceForgeError('fxdsp cannot use the kit: %s' % (self._lib.fx_last_error() or b'').decode('utf-8', 'replace'))
+
+    def set_text(self, text: Optional[str]) -> None:
+        """The next utterance's text, in place of the EV_TEXT events (None: the events)."""
+        self._need_utterance_api()
+        self._lib.fx_chain_set_text(self._h, None if text is None else text.encode('utf-8'))
+
+    def utterance(self, pcm: np.ndarray) -> np.ndarray:
+        """Process a whole utterance (events first): returns the output, longer with an emotion
+        style; :meth:`map_pos` / :meth:`posmap` move positions. Clears the events and the text."""
+        self._need_utterance_api()
+        x = np.ascontiguousarray(pcm, dtype=np.int16)
+        m = int(self._lib.fx_chain_utterance(self._h, x.ctypes.data_as(ctypes.POINTER(ctypes.c_int16)), len(x)))
+        if m < 0:
+            raise EngineError('fxdsp could not process the utterance')
+        y = np.zeros(m, dtype=np.int16)
+        if m:
+            self._lib.fx_chain_utterance_read(self._h, 0, y.ctypes.data_as(ctypes.POINTER(ctypes.c_int16)), m)
+        self._n_in, self._n_out = len(x), m
+        return y
+
+    def map_pos(self, pos: int) -> int:
+        """Output position of input sample ``pos`` of the last utterance."""
+        self._need_utterance_api()
+        return int(self._lib.fx_chain_map_pos(self._h, int(pos)))
+
+    def posmap(self) -> Any:
+        """The last utterance's position map as a :class:`voiceforge.fx.emotion.PosMap`."""
+        self._need_utterance_api()
+        from .emotion import PosMap
+        k = int(self._lib.fx_chain_map_segments(self._h, None, 0))
+        buf = (ctypes.c_double * max(1, 4 * k))()
+        self._lib.fx_chain_map_segments(self._h, buf, k)
+        segs = [tuple(buf[4 * i:4 * i + 4]) for i in range(k)]
+        return PosMap(segs, getattr(self, '_n_in', 0), getattr(self, '_n_out', 0))
+
     def close(self) -> None:
         if getattr(self, '_h', None):
             self._lib.fx_chain_destroy(self._h)
@@ -164,6 +230,44 @@ class NativeChain:
             self.close()
         except Exception:
             pass
+
+
+def apply_ex(pcm: np.ndarray, sr: int, chain: Any, events: Optional[Iterable[Any]] = None, seed: int = 1,
+             text: Optional[str] = None, kit: Any = None, check_faults: bool = True) -> tuple[np.ndarray, Any]:
+    """Run ``chain`` over a whole utterance in the C library like :func:`voiceforge.fx.apply_ex`
+    (``fx_chain_utterance``): returns ``(int16 output, PosMap)``. ``kit``: a .vfkit path or a
+    :class:`voiceforge.fx.emotion.Kit` (saved to a temporary file for the DLL)."""
+    import tempfile
+    x = np.asarray(pcm)
+    if x.dtype != np.int16:
+        x = np.clip(np.floor(np.asarray(x, dtype=np.float64) * 32768.0 + 0.5), -32768, 32767).astype(np.int16)
+    tmp = None
+    try:
+        with NativeChain(sr, chain, seed) as ch:
+            if kit is not None and not isinstance(kit, (str, bytes, os.PathLike)):
+                fd, tmp = tempfile.mkstemp(suffix='.vfkit')
+                os.close(fd)
+                kit.save(tmp)
+                kit = tmp
+            if kit is not None:
+                try:
+                    ch.set_kit(os.fspath(kit))
+                except VoiceForgeError:
+                    pass                    # like emotion.resolve_kit: an unusable kit -> the line's own vowel
+            if text is not None:
+                ch.set_text(text)
+            for e in normalize_events(events):
+                ch.event(e.type, e.pos, e.text)
+            y = ch.utterance(x)
+            if check_faults and ch.faults():
+                raise EngineError('fxdsp stage fault in the utterance run: %s' % ch.stages())
+            return y, ch.posmap()
+    finally:
+        if tmp:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
 
 def apply(pcm: np.ndarray, sr: int, chain: Any, events: Optional[Iterable[Any]] = None, seed: int = 1,

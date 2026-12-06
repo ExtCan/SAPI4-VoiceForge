@@ -11,9 +11,9 @@ from typing import Any
 
 PRESETS: dict[str, dict[str, Any]] = {
     'Laughing': {
-        'description': 'Laughs all the way through: ha-ha pitch and loudness pulses with breath.',
-        'events': 'word timings place the laughs on words',
-        'chain': [{'effect': 'hysterical', 'intensity': 100, 'laugh_rate': 5.0}],
+        'description': 'Ha-ha laughs before, between and after the words; the words stay clear and smiling.',
+        'events': '',
+        'chain': [{'effect': 'laughter', 'style': 'between words'}],
     },
     'Sheep': {
         'description': 'Bleating: a fast, wide vibrato locked to a tremolo, nasal and a little higher.',
@@ -35,10 +35,9 @@ PRESETS: dict[str, dict[str, Any]] = {
                   {'effect': 'echo', 'delay': 110, 'feedback': 20, 'mix': 18}],
     },
     'Deranged': {
-        'description': 'Wild random pitch jumps and wobbles.',
-        'events': 'word timings move the jumps to word starts',
-        'chain': [{'effect': 'deranged', 'range': 9, 'glide': 50, 'wobble': 2, 'interval': 280},
-                  {'effect': 'tremolo', 'depth': 15, 'rate': 6}],
+        'description': 'Unhinged: a stutter, wild swoops, rushed and dragged words, a whisper, a shout and a manic cackle.',
+        'events': '',
+        'chain': [{'effect': 'deranged', 'style': 'unhinged'}],
     },
     'Alien trio': {
         'description': 'Three detuned, half-flattened voices with a metallic edge.',
@@ -109,22 +108,18 @@ PRESETS: dict[str, dict[str, Any]] = {
         'chain': [{'effect': 'shout'}],
     },
     'Crying': {
-        'description': 'Sobbing: shaky falling pitch, catches in the voice and gasps.',
-        'events': 'word timings put the sobs on word starts',
-        'chain': [{'effect': 'crying', 'intensity': 80}],
+        'description': 'Sobbing: jerky sob intakes, a shaking voice that cracks and catches, sobs between the phrases.',
+        'events': '',
+        'chain': [{'effect': 'crying', 'style': 'sobbing'}],
     },
     'Hysterical': {
-        'description': 'Talking while trying not to laugh: giggle bursts between words.',
-        'events': 'word timings put the giggles on word starts',
-        'chain': [{'effect': 'hysterical', 'intensity': 70}],
+        'description': "Losing it: tries to stay straight, but the laugh breaks through more and more until it can't stop.",
+        'events': '',
+        'chain': [{'effect': 'hysterical', 'style': 'losing it'}],
     },
     # the round-4 emotion styles (voiceforge.fx.emotion): real laughs, sobs and breaths from the voice's
-    # own syllables, new rhythm and melody; they make the line longer and need no engine events
-    'Laughing between words': {
-        'description': 'Ha-ha laughs before, between and after the words; the words stay clear and smiling.',
-        'events': '',
-        'chain': [{'effect': 'laughter', 'style': 'between words'}],
-    },
+    # own syllables, new rhythm and melody; they make the line longer and need no engine events.
+    # 'Laughing', 'Hysterical', 'Crying' and 'Deranged' (above) play the main style of each effect.
     'Laughing through words': {
         'description': 'Talking while laughing: the vowels break into "ha" pulses, giggles in the pauses.',
         'events': '',
@@ -134,11 +129,6 @@ PRESETS: dict[str, dict[str, Any]] = {
         'description': 'Long, hearty laughs that build up and die down, and a laughing shake in the words.',
         'events': '',
         'chain': [{'effect': 'laughter', 'style': 'belly laugh'}],
-    },
-    'Losing it': {
-        'description': "Tries to stay straight, but the laugh breaks through more and more until it can't stop.",
-        'events': '',
-        'chain': [{'effect': 'hysterical', 'style': 'losing it'}],
     },
     'Giggle fit': {
         'description': 'Quick, high giggles burst in between the words; fast, high and bouncy.',
@@ -150,11 +140,6 @@ PRESETS: dict[str, dict[str, Any]] = {
         'events': '',
         'chain': [{'effect': 'hysterical', 'style': 'wheezing'}],
     },
-    'Sobbing': {
-        'description': 'Jerky sob intakes, a shaking voice that cracks and catches, sobs between the phrases.',
-        'events': '',
-        'chain': [{'effect': 'crying', 'style': 'sobbing'}],
-    },
     'Tearful': {
         'description': 'Quiet weeping: wobbly, breathy and stuffed up, with sniffles and a shaky sigh.',
         'events': '',
@@ -165,11 +150,6 @@ PRESETS: dict[str, dict[str, Any]] = {
         'events': '',
         'chain': [{'effect': 'crying', 'style': 'bawling'}],
     },
-    'Unhinged': {
-        'description': 'A stutter, wild swoops, rushed and dragged words, a whisper, a shout and a manic cackle.',
-        'events': '',
-        'chain': [{'effect': 'deranged', 'style': 'unhinged'}],
-    },
     'Creepy': {
         'description': 'Slow, low and gravelly, half whispered and sing-song, then a sudden shout and a chuckle.',
         'events': '',
@@ -179,6 +159,28 @@ PRESETS: dict[str, dict[str, Any]] = {
         'description': 'Fast, high and jumpy: giggles jammed in, words said twice, panting.',
         'events': '',
         'chain': [{'effect': 'deranged', 'style': 'manic'}],
+    },
+    # the 1.0.0 chains of those four names (the classic styles: same length, live in Fantasia X)
+    'Laughing (1.0)': {
+        'description': 'The 1.0.0 Laughing: ha-ha pitch and loudness pulses with breath, all the way through.',
+        'events': 'word timings place the laughs on words',
+        'chain': [{'effect': 'hysterical', 'style': 'classic', 'intensity': 100, 'laugh_rate': 5.0}],
+    },
+    'Hysterical (1.0)': {
+        'description': 'The 1.0.0 Hysterical: talking while trying not to laugh, giggle bursts between words.',
+        'events': 'word timings put the giggles on word starts',
+        'chain': [{'effect': 'hysterical', 'style': 'classic', 'intensity': 70}],
+    },
+    'Crying (1.0)': {
+        'description': 'The 1.0.0 Crying: shaky falling pitch, catches in the voice and gasps.',
+        'events': 'word timings put the sobs on word starts',
+        'chain': [{'effect': 'crying', 'style': 'classic', 'intensity': 80}],
+    },
+    'Deranged (1.0)': {
+        'description': 'The 1.0.0 Deranged: wild random pitch jumps and wobbles.',
+        'events': 'word timings move the jumps to word starts',
+        'chain': [{'effect': 'deranged', 'style': 'classic', 'range': 9, 'glide': 50, 'wobble': 2, 'interval': 280},
+                  {'effect': 'tremolo', 'depth': 15, 'rate': 6}],
     },
     'Autotune pop': {
         'description': 'Hard-snapped to C major, doubled and shiny.',

@@ -5,8 +5,8 @@ and phone events.
 * pitch shifting lands on target, autotune snaps to the scale, monotone holds the note;
 * sing puts each word on the next melody note (word events from the engine);
 * every preset produces sane audio (not silent, no NaN, little clipping);
-* the C library matches numpy on these renders, also with bitcrush before a pitch effect (when
-  the test DLL is available);
+* the C library matches numpy on these renders, also with bitcrush before a pitch effect and for
+  the emotion styles (the whole-utterance engine) (when the test DLL is available);
 * the fitted octave (monotone, sing) stays in the voice's register on fricative-initial sentences.
 
 Pitch is measured with voiceforge.fx.measure.f0_acf, cross-checked with the effects' tracker
@@ -198,14 +198,17 @@ class TestOnEngineRenders(unittest.TestCase):
         for v in VOICES[:1] + VOICES[-1:]:
             x, sr, ev = render(v)
             for name in fx.PRESETS:
-                if fx.changes_length(fx.preset_chain(name)):     # whole-line styles: not in C yet
-                    continue
                 js = fx.chain_to_json(fx.preset_chain(name))
                 import json
-                a = fx.apply(x, sr, json.loads(js), events=ev)
-                b = native.apply(x, sr, js, events=ev, block=[441, 37, 2048])
-                d = np.abs(a.astype(np.int64) - b.astype(np.int64))
+                if fx.changes_length(fx.preset_chain(name)):     # an emotion style: the whole-utterance engine
+                    a = fx.to_int16(fx.apply_ex(x.astype(np.float64) / 32768.0, sr, json.loads(js), ev, seed=1)[0])
+                    b = native.apply_ex(x, sr, js, ev, seed=1)[0]
+                else:
+                    a = fx.apply(x, sr, json.loads(js), events=ev)
+                    b = native.apply(x, sr, js, events=ev, block=[441, 37, 2048])
                 with self.subTest(voice=v, preset=name):
+                    self.assertEqual(len(a), len(b))
+                    d = np.abs(a.astype(np.int64) - b.astype(np.int64))
                     self.assertLessEqual(int(d.max()), 1)
 
 

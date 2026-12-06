@@ -7,6 +7,7 @@
 
 #if defined(_MSC_VER)
 #include <locale.h>
+#include <intrin.h>
 #define FX_TLS __declspec(thread)
 #else
 #define FX_TLS _Thread_local
@@ -280,6 +281,42 @@ const fx_json *fx_json_get(const fx_json *obj, const char *key) {
 }
 
 /* ============================================================================ FFT */
+/* Twiddle factors: cos, sin of (-+2 pi / TW_MAX) * k for k < TW_MAX / 2, one table per direction,
+ * made once per process. A stage of length len reads entry k * (TW_MAX / len): (2 pi / len) * k and
+ * (2 pi / TW_MAX) * (k * TW_MAX / len) are the same double (dividing by a power of two is exact), so
+ * every value equals the stage's own cos(ang * k), sin(ang * k). While another thread is making a
+ * table this call computes its twiddles itself; a longer transform makes its own table. */
+#define TW_LOG2 13
+#define TW_MAX (1 << TW_LOG2)
+static double g_tw[2][TW_MAX];              /* cos, sin interleaved: TW_MAX / 2 pairs */
+static volatile long g_tw_state[2];         /* 0 none, 1 being made, 2 ready */
+
+static void tw_fill(double *t, int n, int inverse) {
+    double ang = (inverse ? FX_TWO_PI : -FX_TWO_PI) / n;
+    for (int k = 0; k < n / 2; k++) {
+        t[2 * k] = cos(ang * k);
+        t[2 * k + 1] = sin(ang * k);
+    }
+}
+
+static const double *tw_table(int inverse) {
+#if defined(_MSC_VER)
+    long s = g_tw_state[inverse];               /* a volatile read: acquire */
+    if (s == 2) return g_tw[inverse];
+    if (s != 0 || _InterlockedCompareExchange(&g_tw_state[inverse], 1, 0) != 0) return NULL;
+    tw_fill(g_tw[inverse], TW_MAX, inverse);
+    _InterlockedExchange(&g_tw_state[inverse], 2);
+#else
+    long s = __atomic_load_n(&g_tw_state[inverse], __ATOMIC_ACQUIRE), z = 0;
+    if (s == 2) return g_tw[inverse];
+    if (s != 0 || !__atomic_compare_exchange_n(&g_tw_state[inverse], &z, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return NULL;
+    tw_fill(g_tw[inverse], TW_MAX, inverse);
+    __atomic_store_n(&g_tw_state[inverse], 2, __ATOMIC_RELEASE);
+#endif
+    return g_tw[inverse];
+}
+
 void fx_fft(double *re, double *im, int n, int inverse) {
     for (int i = 1, j = 0; i < n; i++) {
         int bit = n >> 1;
@@ -290,11 +327,28 @@ void fx_fft(double *re, double *im, int n, int inverse) {
             t = im[i]; im[i] = im[j]; im[j] = t;
         }
     }
+    inverse = inverse != 0;
+    const double *tw = NULL;
+    double *own = NULL;
+    int tn = 0;                                 /* tw: the twiddles of a size-tn transform */
+    if (n >= 2 && (n & (n - 1)) == 0) {
+        if (n <= TW_MAX) {
+            tw = tw_table(inverse);
+            tn = TW_MAX;
+        } else {
+            own = (double *)fx_calloc((size_t)n, sizeof(double));
+            tw_fill(own, n, inverse);
+            tw = own;
+            tn = n;
+        }
+    }
     for (int len = 2; len <= n; len <<= 1) {
         double ang = (inverse ? FX_TWO_PI : -FX_TWO_PI) / len;
-        int half = len >> 1;
+        int half = len >> 1, step = tw ? tn / len : 0;
         for (int k = 0; k < half; k++) {
-            double wr = cos(ang * k), wi = sin(ang * k);
+            double wr, wi;
+            if (tw) { wr = tw[2 * k * step]; wi = tw[2 * k * step + 1]; }
+            else { wr = cos(ang * k); wi = sin(ang * k); }
             for (int i = k; i < n; i += len) {
                 int j = i + half;
                 double xr = re[j] * wr - im[j] * wi;
@@ -306,6 +360,7 @@ void fx_fft(double *re, double *im, int n, int inverse) {
             }
         }
     }
+    free(own);
 }
 
 /* ============================================================================ biquads */

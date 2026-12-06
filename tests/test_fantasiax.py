@@ -439,7 +439,13 @@ class TestInstallPlans(unittest.TestCase):
     def test_write_scripts_for_the_starter_set(self):
         target = os.path.join(self.tmp, 'Program Files', 'VoiceForge', 'FantasiaX')
         out = os.path.join(self.tmp, 'scripts')
-        inst, uninst, plan = fxx.write_scripts(fxx.starter_config(), out_dir=out, target_dir=target, dll=self.dll)
+        with mock.patch.object(fxx, 'kit_dir', return_value=os.path.join(self.tmp, 'no kits')):
+            inst, uninst, plan = fxx.write_scripts(fxx.starter_config(), out_dir=out, target_dir=target, dll=self.dll,
+                                                   kits=False)
+        styled = [m.name for m in fxx.starter_config() if fxx.needs_kit(m.chain)]
+        self.assertEqual(len(styled), 3)                                 # Laughing, Deranged, Hysterical
+        for name in styled:                                              # no kit rendered: each one is named
+            self.assertTrue(any(repr(name) in w and 'syllable kit' in w for w in plan.warnings), name)
         self.assertEqual((os.path.basename(inst), os.path.basename(uninst)), ('Install-FantasiaX.ps1', 'Uninstall-FantasiaX.ps1'))
         with open(inst, encoding='utf-8-sig') as f:
             text = f.read()
@@ -461,8 +467,8 @@ class TestInstallPlans(unittest.TestCase):
         self.assertEqual(plan.target_dir, os.path.join(self.tmp, 'Recorded'))
         self.assertEqual(plan.modes, [{'name': 'A', 'guid': '{X}'}])
         self.assertEqual([s.action for s in plan.steps],
-                         ['delete', 'delete', fxx.TREE_STEP, fxx.ENGINE_VALUE_STEP, fxx.KEY_STEP, fxx.KEY_STEP,
-                          'delete-manifest', fxx.EMPTY_DIR_STEP, fxx.EMPTY_DIR_STEP])
+                         ['delete', 'delete', fxx.TREE_STEP, fxx.TREE_STEP, fxx.ENGINE_VALUE_STEP, fxx.KEY_STEP,
+                          fxx.KEY_STEP, 'delete-manifest', fxx.EMPTY_DIR_STEP, fxx.EMPTY_DIR_STEP])
         p = fxx.write_uninstall_script(None, os.path.join(self.tmp, 'u.ps1'))
         self.assertTrue(os.path.isfile(p))
 
@@ -497,6 +503,7 @@ class TestInstallPlans(unittest.TestCase):
             self.assertIn("Remove-EmptyDir '%s'" % d, text)
         self.assertGreater(first("Remove-EmptyDir '%s'" % os.path.dirname(target)), first("Remove-EmptyDir '%s'" % target))
         self.assertIn("Remove-Item -LiteralPath '%s' -Recurse -Force" % os.path.join(target, fxx.BASES_DIR), text)
+        self.assertIn("Remove-Item -LiteralPath '%s' -Recurse -Force" % os.path.join(target, fxx.KITS_DIR), text)
         _assert_ps_parses(self, u)
 
     def test_uninstall_record_cannot_delete_outside_the_target(self):
@@ -818,6 +825,227 @@ class TestCrashGateWithTruVoice(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _fake_syllable(m, text, pitch=None, **kw):
+    """A stand-in for one kit render (render() of a mode without effects): a short synthetic vowel
+    at 0.9 x the engine pitch, at the base engine's rate (TruVoice 11025 Hz, else 22050 Hz)."""
+    from types import SimpleNamespace
+    from voiceforge.fx import measure as M
+    sr = 11025 if m.base.kind == 'truvoice' else 22050
+    v = np.asarray(M.synth_vowel(sr, float(pitch) * 0.9, 0.25), dtype=np.float64)
+    pcm = np.round(v / np.max(np.abs(v)) * 16000.0).astype(np.int16)
+    gap = np.zeros(sr // 40, np.int16)
+    return SimpleNamespace(pcm=np.concatenate([gap, pcm, gap]), rate=sr)
+
+
+@unittest.skipUnless(_fx_available(), 'voiceforge.fx not available')
+class TestKits(unittest.TestCase):
+    """The syllable kits of the emotion styles: rendered once per base voice into the work folder,
+    named per mode in a preview's and the installed FantasiaX.json, copied by the install. No engine
+    is needed: the kit renders are faked."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='vf_fxkit_')
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for p in (mock.patch.object(fxx, 'kit_dir', return_value=os.path.join(self.tmp, 'kits')),
+                  mock.patch.object(paths, 'install_state_dir', return_value=os.path.join(self.tmp, 'state'))):
+            p.start()
+            self.addCleanup(p.stop)
+        self.renders = []
+        from voiceforge.fx.emotion.kit import KIT_PITCHES, KIT_SYLLABLES
+        self.n = len(KIT_PITCHES) * len(KIT_SYLLABLES)
+        self.pitches = list(KIT_PITCHES)
+
+    def fake_render(self, m, text, pitch=None, **kw):
+        self.renders.append((m.base.mode_guid, text, pitch, kw.get('kit'), list(m.chain)))
+        return _fake_syllable(m, text, pitch)
+
+    def fake_dll(self, fxdsp=True):
+        p = os.path.join(self.tmp, 'build', 'FantasiaX.dll')
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'wb') as f:
+            f.write(b'MZ fake FantasiaX-backends: builtin' + (b'+fxdsp' if fxdsp else b'\0'))
+        return p
+
+    def test_mode_field(self):
+        d = {'mode_guid': '{11111111-2222-3333-4444-555555555555}', 'name': 'X', 'chain': [{'effect': 'laughter'}],
+             'base': {'kind': 'msttssyn', 'mode_guid': SAM}, 'kit': 'kits\\x.vfkit'}
+        m = fxx.FantasiaXMode.from_dict(d)
+        self.assertEqual(m.to_dict()['kit'], 'kits\\x.vfkit')
+        self.assertEqual(m.resolved_kit(self.tmp), os.path.join(self.tmp, 'kits', 'x.vfkit'))
+        self.assertNotIn('kit', fxx.FantasiaXMode.from_dict(dict(d, kit='')).to_dict())
+        self.assertIsNone(fxx.FantasiaXMode.from_dict(dict(d, kit=None)).resolved_kit(self.tmp))
+        self.assertEqual(m.problems(), [])
+        m.kit = 'a\nb.vfkit'
+        self.assertTrue(any('kit must be' in p for p in m.problems()))
+        cfg = fxx.FantasiaXConfig([fxx.FantasiaXMode.from_dict(d)])
+        self.assertEqual(cfg.update_mode('X', kit='other.vfkit').kit, 'other.vfkit')
+
+    def test_kit_names(self):
+        sam = fxx.BaseVoice('msttssyn', SAM)
+        self.assertEqual(fxx.kit_name(sam), fxx.kit_name(fxx.BaseVoice('msttssyn', SAM.lower().strip('{}'))))
+        self.assertRegex(fxx.kit_name(sam), r'^sam-[0-9A-F]{12}\.vfkit$')
+        tv = fxx.BaseVoice('truvoice', TV_M1)
+        self.assertTrue(fxx.kit_name(tv).startswith('truvoice_m1-'))
+        self.assertNotEqual(fxx.kit_name(sam), fxx.kit_name(tv))
+        self.assertTrue(fxx.kit_name(fxx.BaseVoice('msttssyn', '{11111111-2222-3333-4444-555555555555}')).startswith('voice-'))
+        dll = os.path.join(self.tmp, 'tv_copy.dll')
+        with open(dll, 'wb') as f:
+            f.write(b'x')
+        priv = fxx.BaseVoice('truvoice', TV_M1, dll=dll, clsid='{11111111-2222-3333-4444-555555555555}')
+        first = fxx.kit_name(priv)
+        self.assertNotEqual(first, fxx.kit_name(tv))                     # another engine copy: a kit of its own
+        with open(dll, 'wb') as f:
+            f.write(b'xy')
+        self.assertNotEqual(fxx.kit_name(priv), first)                   # the copy changed
+        rel = fxx.BaseVoice('truvoice', TV_M1, dll='tv_copy.dll', clsid=priv.clsid)
+        self.assertEqual(fxx.kit_name(rel, self.tmp), fxx.kit_name(priv))  # relative to the FantasiaX.json
+        self.assertEqual(os.path.dirname(fxx.kit_path(sam)), os.path.join(self.tmp, 'kits'))
+
+    def test_ensure_kit_renders_once(self):
+        from voiceforge import fx
+        cfg = fxx.FantasiaXConfig()
+        m = cfg.add_mode('sam', chain=[{'effect': 'laughter'}], name='Sam (Fantasia X: test laugh)')
+        self.assertIsNone(fxx.mode_kit(m))
+        seen = []
+        with mock.patch.object(fxx, 'render', side_effect=self.fake_render):
+            p = fxx.ensure_kit(m, progress=lambda d, t: seen.append((d, t)))
+            self.assertEqual(p, fxx.kit_path(m.base))
+            self.assertEqual(len(self.renders), self.n)
+            self.assertEqual((len(seen), seen[-1]), (self.n, (self.n, self.n)))
+            self.assertTrue(all(r[3] is False and r[4] == [] for r in self.renders))   # dry, without a kit
+            self.assertEqual(sorted({r[2] for r in self.renders}), self.pitches)
+            self.assertEqual({r[0] for r in self.renders}, {SAM})
+            kit = fx.Kit.load(p)
+            self.assertEqual((kit.sr, len(kit)), (22050, self.n))
+            self.assertEqual(fxx.mode_kit(m), p)
+            self.assertEqual(fxx.ensure_kit(m), p)                       # cached: nothing rendered
+            self.assertEqual(len(self.renders), self.n)
+            with open(p, 'wb') as f:
+                f.write(b'VFKT\x01\x00')                                 # damaged: rendered again
+            self.assertIsNone(fxx.mode_kit(m))
+            fxx.ensure_kit(m)
+            self.assertEqual(len(self.renders), 2 * self.n)
+            fxx.ensure_kit(m.base, force=True)
+            self.assertEqual(len(self.renders), 3 * self.n)
+        own = os.path.join(self.tmp, 'own.vfkit')
+        shutil.copy(p, own)
+        m.kit = own
+        self.assertEqual((fxx.mode_kit(m), fxx.ensure_kit(m)), (own, own))   # the mode's own kit wins
+        m.kit = os.path.join(self.tmp, 'missing.vfkit')
+        self.assertEqual(fxx.mode_kit(m), p)                              # missing: the base voice's kit
+
+    def test_ensure_kits_once_per_base(self):
+        from voiceforge import fx
+        cfg = fxx.FantasiaXConfig()
+        cfg.add_mode('sam', chain=[{'effect': 'laughter'}], name='A')
+        cfg.add_mode('sam', chain=[{'effect': 'crying', 'style': 'tearful'}, {'effect': 'echo'}], name='B')
+        cfg.add_mode('truvoice_m1', chain=[{'effect': 'deranged', 'style': 'manic'}], name='C')
+        cfg.add_mode('mary', chain=[{'effect': 'echo'}], name='D')
+        cfg.add_mode('mike', chain=[{'effect': 'crying', 'intensity': 80}], name='E')     # 1.0.0: classic
+        seen = []
+        with mock.patch.object(fxx, 'render', side_effect=self.fake_render):
+            got = fxx.ensure_kits(cfg, progress=lambda d, t: seen.append((d, t)))
+        self.assertEqual(sorted(got), ['A', 'B', 'C'])
+        self.assertEqual(len(self.renders), 2 * self.n)
+        self.assertEqual(got['A'], got['B'])
+        self.assertNotEqual(got['A'], got['C'])
+        self.assertEqual(seen[-1], (2 * self.n, 2 * self.n))
+        self.assertEqual(fx.Kit.load(got['C']).sr, 11025)
+
+    def test_preview_names_the_kit(self):
+        """render() names the kit with an absolute path in the preview's FantasiaX.json; kit=False or a
+        chain without an emotion style leaves it out."""
+        from voiceforge import fx
+        from voiceforge.engines import sapi4
+        from voiceforge.errors import EngineError
+        dll = self.fake_dll()
+        cfg = fxx.FantasiaXConfig()
+        cfg.path = os.path.join(self.tmp, 'cfg', 'FantasiaX.json')
+        m = cfg.add_mode('sam', chain=[{'effect': 'laughter', 'style': 'belly laugh'}], name='Sam (Fantasia X: test kit)')
+        plain = cfg.add_mode('sam', chain=[{'effect': 'echo'}], name='Sam (Fantasia X: test echo)', )
+        plain.kit = 'kits\\ignored.vfkit'
+        with mock.patch.object(fxx, 'render', side_effect=self.fake_render):
+            kit = fxx.ensure_kit(m)
+        seen = []
+
+        def fake_run(args, **kw):
+            with open(kw['env']['FANTASIAX_CONFIG'], encoding='utf-8') as f:
+                seen.append(json.load(f)['modes'][0])
+            raise subprocess.TimeoutExpired(args, 1)
+
+        with mock.patch.object(sapi4, 'exe_path', return_value=os.path.join(self.tmp, 'sapi4render.exe')), \
+                mock.patch.object(fxx, '_registered', return_value='msttssyn.dll'), \
+                mock.patch.object(fxx.subprocess, 'run', side_effect=fake_run):
+            other = os.path.join(self.tmp, 'other.vfkit')
+            for mode, k in ((m, True), (m, False), (m, other), (plain, True)):
+                with self.assertRaises(EngineError):
+                    fxx.render(cfg, 'Hello.', mode=mode.name, dll=dll, events=False, kit=k)
+        self.assertEqual([s.get('kit') for s in seen], [kit, None, other, None])
+        self.assertTrue(os.path.isabs(seen[0]['kit']))
+        self.assertEqual(len(fx.Kit.load(seen[0]['kit'])), self.n)
+
+    def test_install_copies_the_kits(self):
+        from voiceforge import fx
+        dll = self.fake_dll()
+        cfg = fxx.FantasiaXConfig()
+        cfg.add_mode('sam', chain=[{'effect': 'laughter'}], name='A')
+        cfg.add_mode('sam', chain=[{'effect': 'crying', 'style': 'tearful'}], name='B')
+        cfg.add_mode('mary', chain=[{'effect': 'hysterical', 'style': 'giggle fit'}], name='C')
+        d = cfg.add_mode('mike', chain=[{'effect': 'echo'}], name='D')
+        d.kit = 'kits\\not-needed.vfkit'
+        e = cfg.add_mode('truvoice_m1', chain=[{'effect': 'laughter', 'style': 'belly laugh'}], name='E')
+        with mock.patch.object(fxx, 'render', side_effect=self.fake_render):
+            sam_kit = fxx.ensure_kit(cfg.mode('A'))
+            # E brings its own kit whose file name is the same as Sam's
+            own = os.path.join(self.tmp, 'own', os.path.basename(sam_kit))
+            os.makedirs(os.path.dirname(own))
+            k = fx.Kit(11025)
+            k.add('ha', 120, _fake_syllable(e, 'hah', 120).pcm[300:2500], 108.0)
+            k.save(own)
+            e.kit = own
+            target = os.path.join(self.tmp, 'Program Files', 'VoiceForge', 'FantasiaX')
+            plan = fxx.plan_install(cfg, target_dir=target, dll=dll)
+            self.assertEqual(plan.errors, [])
+            kd = os.path.join(target, fxx.KITS_DIR)
+            copies = [s for s in plan.steps if s.action == 'copy' and os.path.dirname(s.dst) == kd]
+            self.assertEqual([s.src for s in copies], [sam_kit, own])          # A and B share Sam's kit
+            self.assertEqual(copies[0].sha256, fxx._sha256(sam_kit))
+            rows = {r['name']: r for r in json.loads(plan.config_text)['modes']}
+            self.assertEqual(rows['A']['kit'], 'kits\\' + os.path.basename(sam_kit))
+            self.assertEqual(rows['B']['kit'], rows['A']['kit'])
+            self.assertNotIn('kit', rows['C'])                                  # not rendered yet: a warning
+            self.assertNotIn('kit', rows['D'])                                  # no style: no kit
+            stem = os.path.splitext(os.path.basename(sam_kit))[0]
+            self.assertRegex(rows['E']['kit'], r'^kits\\%s-[0-9A-F]{8}\.vfkit$' % re.escape(stem))
+            self.assertEqual(os.path.basename(copies[1].dst), rows['E']['kit'][5:])
+            self.assertTrue(any("'C'" in w and 'syllable kit' in w for w in plan.warnings), plan.warnings)
+            self.assertEqual([(x['modes'], x['installed']) for x in plan.kits],
+                             [(['A', 'B'], copies[0].dst), (['E'], copies[1].dst)])
+            self.assertEqual(sorted(f['path'] for f in plan.manifest['files'] if os.path.dirname(f['path']) == kd),
+                             sorted(s.dst for s in copies))
+            self.assertEqual(fxx._plan_files(plan), [])                         # kits are not engine files
+            s = plan.write_script(os.path.join(self.tmp, 'i.ps1'))
+            with open(s, encoding='utf-8-sig') as f:
+                text = f.read()
+            self.assertIn("Copy-Item -LiteralPath '%s' -Destination '%s' -Force" % (sam_kit, copies[0].dst), text)
+            u = fxx.write_uninstall_script(plan, os.path.join(self.tmp, 'u.ps1'))
+            with open(u, encoding='utf-8-sig') as f:
+                ut = f.read()
+            self.assertIn("Remove-Item -LiteralPath '%s' -Force" % copies[0].dst, ut)
+            self.assertIn("Remove-Item -LiteralPath '%s' -Recurse -Force" % kd, ut)
+            _assert_ps_parses(self, s, u)
+            # writing the scripts renders the missing kit (Mary's) first
+            n0 = len(self.renders)
+            inst, uninst, plan2 = fxx.write_scripts(cfg, out_dir=os.path.join(self.tmp, 's'), target_dir=target, dll=dll)
+            self.assertEqual(len(self.renders) - n0, self.n)
+            self.assertEqual({r[0] for r in self.renders[n0:]}, {fxx.stock_base('mary')['mode_guid']})
+            self.assertEqual(len(plan2.kits), 3)
+            self.assertFalse(any('syllable kit' in w for w in plan2.warnings), plan2.warnings)
+            self.assertFalse(os.path.exists(target), 'writing scripts must not install anything')
+            fxx.write_scripts(cfg, out_dir=os.path.join(self.tmp, 's'), target_dir=target, dll=dll)
+            self.assertEqual(len(self.renders) - n0, self.n)                    # nothing left to render
+
+
 # =============================================================================================
 # with the real engines
 # =============================================================================================
@@ -982,6 +1210,114 @@ class TestEngine(unittest.TestCase):
         items = [it for it in items if it[1]]
         items += [('preset ' + n, fx.preset_chain(n)) for n in fx.PRESETS if not fx.changes_length(fx.preset_chain(n))]
         self.assertEqual(self._live_matrix('sam', items, TEXT), [])
+
+    def _style_matrix(self, base_key):
+        """Every emotion style preset through Fantasia X on a base voice (4 at a time), each with the kit
+        VoiceForge rendered for that voice, against fx.apply_ex(dry render, the same kit): the PCM within
+        the live tolerance and every positioned event at its mapped position. Returns the failures."""
+        import concurrent.futures as cf
+        from voiceforge import fx
+        b = fxx.stock_base(base_key)
+        kw = {'engine_dll': fxx._registered(fxx.TRUVOICE_ENGINE_CLSID)} if b['kind'] == 'truvoice' else {}
+        dry = self.sapi4.render(TEXT, voice=b['mode_guid'] if self.sapi4.runtime_installed() else b['label'], events=True, **kw)
+        probe = fxx.FantasiaXConfig().add_mode(base_key, chain=[{'effect': 'laughter'}], name='kit')
+        kit = fxx.ensure_kit(probe)                    # rendered once here; every render below finds it
+        self.assertEqual(fxx.mode_kit(probe), kit)
+        dpos = self._stream_positions(dry.events)
+        items = [(n, fx.preset_chain(n)) for n in fx.PRESETS if fx.changes_length(fx.preset_chain(n))]
+        self.assertEqual(len(items), 12)
+        x = dry.pcm.astype(np.float64) / 32768.0                 # the kit is used: it changes the laughs
+        laugh = fxx.normalize_chain(fx.preset_chain('Laughing'))
+        self.assertFalse(np.array_equal(fx.apply_ex(x, dry.rate, laugh, text=TEXT, kit=kit)[0],
+                                        fx.apply_ex(x, dry.rate, laugh, text=TEXT)[0]))
+
+        def one(item):
+            label, chain = item
+            cfg = fxx.FantasiaXConfig()
+            m = cfg.add_mode(base_key, chain=chain, name='%s (Fantasia X: test %s)' % (base_key, label))
+            r = fxx.render(cfg, TEXT, mode=m.name)
+            y, pm = fx.apply_ex(dry.pcm.astype(np.float64) / 32768.0, dry.rate, fxx.normalize_chain(chain), seed=m.seed,
+                                text=TEXT, kit=kit)
+            p = _parity_problem(r.pcm, fx.to_int16(y), chain, dry.rate)
+            want = [(s, t, None if sp is None else 2 * pm.map_pos(sp // 2)) + tuple(rest) for (s, t, sp, *rest) in dpos]
+            if self._stream_positions(r.events) != want:
+                p += ' events not at their mapped positions'
+            if len(r.pcm) == len(dry.pcm):
+                p += ' same length as the dry line'
+            return '%s: %s' % (label, p) if p else ''
+        with cf.ThreadPoolExecutor(4) as ex:
+            return [x for x in ex.map(one, items) if x]
+
+    @unittest.skipIf(FAST, 'slow (VOICEFORGE_FAST=1)')
+    def test_emotion_styles_live_on_sam(self):
+        """Whole-utterance mode: the 12 emotion styles run live through FantasiaX.dll on Sam with Sam's
+        kit, equal to fx.apply_ex of the dry line, events moved through the position map."""
+        if not fxx.dll_info(fxx.dll_path(build=False))['fxdsp'] or not _fx_available():
+            self.skipTest('this FantasiaX.dll was built without fxdsp (or voiceforge.fx is missing)')
+        self.assertEqual(self._style_matrix('sam'), [])
+
+    @unittest.skipIf(FAST, 'slow (VOICEFORGE_FAST=1)')
+    def test_emotion_styles_live_on_truvoice(self):
+        if not fxx._registered(fxx.TRUVOICE_ENGINE_CLSID):
+            self.skipTest('L&H TruVoice not installed')
+        if not fxx.dll_info(fxx.dll_path(build=False))['fxdsp'] or not _fx_available():
+            self.skipTest('this FantasiaX.dll was built without fxdsp (or voiceforge.fx is missing)')
+        self.assertEqual(self._style_matrix('truvoice_m1'), [])
+
+    @unittest.skipIf(FAST, 'slow (VOICEFORGE_FAST=1)')
+    def test_utterances_on_one_central(self):
+        """MS Agent keeps one central per character: three utterances with an emotion style, each with
+        its own text and length, then an AudioReset in the middle of the first; the rest stay exact."""
+        probe = os.path.join(paths.TOOLS_DIR, 'fantasiax', 'test', 'fxprobe.exe')
+        dll = fxx._registered(fxx.MS_ENGINE_CLSID)
+        if not os.path.isfile(probe) or not dll:
+            self.skipTest('fxprobe.exe or the registered MS engine missing')
+        if not fxx.dll_info(fxx.dll_path(build=False))['fxdsp'] or not _fx_available():
+            self.skipTest('this FantasiaX.dll was built without fxdsp (or voiceforge.fx is missing)')
+        from voiceforge import fx
+        d = tempfile.mkdtemp()
+        try:
+            cfg = fxx.FantasiaXConfig()
+            m = cfg.add_mode('sam', preset='Crying', name='Sam (Fantasia X: test utterances)')
+            p = fxx.save_config(cfg, os.path.join(d, 'FantasiaX.json'))
+            texts = ['Hello there, how are you?', r'I am fine. \Mrk=3\ Thank you, really.', 'Goodbye!']
+            files = []
+            for i, t in enumerate(texts):
+                files.append(os.path.join(d, 't%d.txt' % i))
+                with open(files[-1], 'w', encoding='utf-8') as f:
+                    f.write(t)
+
+            def run(dllp, clsid, voice, tag, reset=0):
+                args = [probe, 'speak', '--engine-dll', dllp, '--engine-clsid', clsid, '--voice', voice, '--out', os.path.join(d, tag)]
+                for t in files:
+                    args += ['--text-file', t]
+                if reset:
+                    args += ['--reset-after', str(reset)]
+                r = subprocess.run(args, capture_output=True, env=dict(os.environ, FANTASIAX_CONFIG=p), timeout=300)
+                self.assertEqual(r.returncode, 0, r.stderr.decode(errors='replace'))
+                out = json.loads(r.stdout.decode('utf-8'))
+                out['pcm'] = [np.fromfile(os.path.join(d, '%s%d.pcm' % (tag, i)), '<i2') for i in range(len(files))]
+                return out
+            b = run(dll, fxx.MS_ENGINE_CLSID, SAM, 'b')
+            f = run(fxx.dll_path(build=False), fxx.CLSID, m.mode_guid, 'f')
+            self.assertEqual(f['status'], ['done'] * 3)
+            posk = ('Visual', 'WordPosition', 'BookMark')
+            for i, t in enumerate(texts):
+                y, pm = fx.apply_ex(b['pcm'][i].astype(np.float64) / 32768.0, 22050, fxx.normalize_chain(m.chain),
+                                    seed=m.seed, text=t)
+                self.assertEqual(_parity_problem(f['pcm'][i], fx.to_int16(y), m.chain, 22050), '', 'utterance %d' % i)
+                db, wb = 2 * sum(len(q) for q in b['pcm'][:i]), 2 * sum(len(q) for q in f['pcm'][:i])
+                want = [(e[1], e[2], wb + 2 * pm.map_pos((e[3] - db) // 2) if e[3] >= 0 else e[3], e[5])
+                        for e in b['events'] if e[0] == i and e[2] in posk and e[1] != 'app']
+                got = [(e[1], e[2], e[3], e[5]) for e in f['events'] if e[0] == i and e[2] in posk and e[1] != 'app']
+                self.assertEqual(got, want, 'utterance %d' % i)
+            r = run(fxx.dll_path(build=False), fxx.CLSID, m.mode_guid, 'r', reset=5)
+            for i in (1, 2):
+                y, _ = fx.apply_ex(b['pcm'][i].astype(np.float64) / 32768.0, 22050, fxx.normalize_chain(m.chain),
+                                   seed=m.seed, text=texts[i])
+                self.assertEqual(_parity_problem(r['pcm'][i], fx.to_int16(y), m.chain, 22050), '', 'after the reset, %d' % i)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
 
     @unittest.skipIf(FAST, 'slow (VOICEFORGE_FAST=1)')
     def test_every_preset_live_on_truvoice(self):

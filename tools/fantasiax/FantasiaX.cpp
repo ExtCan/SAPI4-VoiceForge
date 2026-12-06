@@ -22,6 +22,13 @@
 //     when P output samples have been written. Lip-sync (Visual), WordPosition and \Mrk\ events
 //     therefore fire at the same stream positions as with the base engine alone. An empty chain
 //     forwards every audio call verbatim (byte-identical PCM, identical call pattern).
+//   * Whole-utterance chains (the emotion styles: laughs, sobs and breaths inserted, the line gets
+//     longer) hold the PCM from Claim to UnClaim. At UnClaim the chain runs on the whole utterance,
+//     with its text (TextData, one per utterance, FIFO) and the mode's syllable kit ("kit" in
+//     FantasiaX.json, a .vfkit file; relative paths from the FantasiaX.json folder); its output is
+//     queued and each held bookmark goes to the output position the chain maps its input position
+//     to, so the mouth still moves with the words. A bookmark between utterances goes to the end of
+//     the output so far. The client hears the line about 0.1-0.5 s later than the base engine alone.
 //
 // Nothing here writes the registry. It only reads HKCR\CLSID\{base}\InprocServer32 to find a base
 // engine DLL when FantasiaX.json does not name one.
@@ -45,7 +52,7 @@
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "uuid.lib")
 
-#define FANTASIAX_VERSION "1.1.0"
+#define FANTASIAX_VERSION "1.2.0"
 
 static HMODULE g_hInst = NULL;
 static CRITICAL_SECTION g_cs;              // module cache, log file
@@ -175,6 +182,7 @@ struct ModeCfg {
     BaseSpec base;
     std::string chainJson = "[]";
     unsigned seed = 1;
+    std::wstring kit;            // the base voice's syllable kit (.vfkit) for the emotion styles (optional)
 };
 
 struct Config {
@@ -222,6 +230,7 @@ static bool ParseMode(const fxjson::Value &m, const std::string &text, const std
     out.gender = ParseGender(m.get("gender"));
     if ((v = m.get("age")) && v->isNum()) out.age = (int)v->n;
     if ((v = m.get("seed")) && v->isNum()) out.seed = (unsigned)v->n;
+    if ((v = m.get("kit")) && v->isStr() && !v->s.empty()) out.kit = ExpandPath(U2W(v->s), cfgDir);
     const fxjson::Value *b = m.get("base");
     if (!b || !b->isObj()) { why = "missing base"; return false; }
     v = b->get("kind");
@@ -412,11 +421,20 @@ class CFxAudio : public IAudio, public IAudioDest {
     long long m_dataCalls = 0, m_failedWrites = 0;
     bool m_inPump = false;
     std::string m_chainError;
+    // whole-utterance mode (a chain with an emotion style): the input is held from Claim to UnClaim
+    bool m_utt = false;
+    std::wstring m_kit;
+    std::vector<int16_t> m_ubuf;                        // the utterance so far
+    std::deque<std::pair<long long, DWORD>> m_umarks;   // its bookmarks (utterance input position, id)
+    std::deque<std::string> m_texts;                    // TextData texts not used yet, oldest first
+    long long m_uttBase = 0;                            // m_in where the utterance starts
+    bool m_claimed = false;                             // between Claim and UnClaim
 public:
     bool ok = false;
 
-    CFxAudio(IUnknown *client, const std::string &chainJson, unsigned seed, const std::string &modeName)
-        : m_chainJson(chainJson), m_seed(seed), m_modeName(modeName) {
+    CFxAudio(IUnknown *client, const std::string &chainJson, unsigned seed, const std::string &modeName,
+             const std::wstring &kit)
+        : m_chainJson(chainJson), m_seed(seed), m_modeName(modeName), m_kit(kit) {
         InitializeCriticalSection(&m_cs);
         InterlockedIncrement(&g_objects);
         m_wantChain = !FxChainIsEmpty(chainJson);
@@ -438,28 +456,61 @@ public:
     }
     bool Active() const { return m_chain != NULL; }
 
-    void TextEvent(const std::string &utf8) {
+    // ITTSCentral::TextData (before the base engine gets it). A whole-utterance chain takes one text
+    // per utterance, in order (the engine speaks each TextData as one Claim .. UnClaim); the chain may
+    // not exist yet. Returns true when the text was queued for an utterance.
+    bool TextEvent(const std::string &utf8) {
         EnterCriticalSection(&m_cs);
-        if (m_chain) m_chain->Event(FXEV_TEXT, m_in - m_chainBase, utf8.c_str());
+        bool queued = false;
+        if (m_wantChain && (!m_chain || m_utt) && m_texts.size() < 64) { m_texts.push_back(utf8); queued = true; }
+        if (m_chain && !m_utt) m_chain->Event(FXEV_TEXT, m_in - m_chainBase, utf8.c_str());
+        LeaveCriticalSection(&m_cs);
+        return queued;
+    }
+    // the base engine refused that text (it speaks nothing for it)
+    void TextRefused() {
+        EnterCriticalSection(&m_cs);
+        if (!m_texts.empty()) m_texts.pop_back();
+        LeaveCriticalSection(&m_cs);
+    }
+    // AudioReset: the engine drops every queued text
+    void ClearTexts() {
+        EnterCriticalSection(&m_cs);
+        m_texts.clear();
         LeaveCriticalSection(&m_cs);
     }
 
     // positions restart at 0 and nothing is queued; the chain starts fresh
     void ResetStream() {
         m_in = 0; m_chainBase = 0; m_skip = m_chain ? m_lat : 0; m_written = 0; m_q.clear(); m_qHead = 0; m_carry = -1;
+        m_ubuf.clear(); m_umarks.clear(); m_uttBase = 0;
         if (m_chain) m_chain->Reset();
     }
 
     // (re)creates the chain for the current format (WaveFormatSet)
     void CreateChain() {
-        delete m_chain; m_chain = NULL; m_lat = 0;
+        delete m_chain; m_chain = NULL; m_lat = 0; m_utt = false;
         ResetStream();
-        if (!m_wantChain || !m_pcm16mono) return;
+        if (!m_wantChain || !m_pcm16mono) { m_texts.clear(); return; }
         std::string err; bool empty = false;
         m_chain = FxChainCreate(m_sr, m_chainJson, m_seed, err, &empty);
         if (!m_chain) {
             if (m_chainError != err) FxLog("mode '%s': effects off, passing the audio through: %s", m_modeName.c_str(), err.c_str());
             m_chainError = err;
+            m_texts.clear();
+            return;
+        }
+        m_utt = m_chain->IsUtterance();
+        if (!m_utt) m_texts.clear();                   // only whole utterances use the queued texts
+        if (m_utt) {
+            // whole utterances: no streaming latency, the output is placed after each run
+            m_lat = 0;
+            m_skip = 0;
+            std::string kerr;
+            if (!m_kit.empty() && !m_chain->SetKit(W2U(m_kit), kerr))
+                FxLog("mode '%s': kit not used (the styles take the line's own vowel): %s", m_modeName.c_str(), kerr.c_str());
+            FxLog("mode '%s': chain (%s) ready, %d Hz, whole utterances%s", m_modeName.c_str(), m_chain->Backend(), m_sr,
+                  m_kit.empty() ? "" : ", with a kit");
             return;
         }
         m_lat = m_chain->Latency();
@@ -541,6 +592,44 @@ public:
         for (auto &mk : m_marks) if (mk.first > end) mk.first = end;   // a mark past the end goes at the end
     }
 
+    // End of an utterance in whole-utterance mode: run it, queue the (longer) output after what is
+    // queued already and place every held bookmark at its mapped output position.
+    void RunUtterance() {
+        m_carry = -1;
+        long long n = (long long)m_ubuf.size();
+        long long base = m_written + (long long)Queued();     // output position of the utterance's first sample
+        bool haveText = !m_texts.empty();                     // this utterance's TextData
+        std::string text;
+        if (haveText) { text = m_texts.front(); m_texts.pop_front(); }
+        if (n > 0 || !m_umarks.empty()) {
+            if (haveText) m_chain->Event(FXEV_TEXT, 0, text.c_str());
+            DWORD t0 = GetTickCount();
+            long long m = m_chain->Utterance(m_ubuf.data(), n);
+            bool ok = m >= 0;
+            if (ok) {
+                size_t at = m_q.size();
+                m_q.resize(at + (size_t)m);
+                long long got = m_chain->Read(0, m_q.data() + at, m);
+                if (got != m) { m_q.resize(at + (size_t)(got > 0 ? got : 0)); m = got > 0 ? got : 0; }
+            } else {
+                m_q.insert(m_q.end(), m_ubuf.begin(), m_ubuf.end());     // cannot happen; pass it through
+                m = n;
+                FxLog("mode '%s': the utterance run failed; passing it through", m_modeName.c_str());
+            }
+            for (auto &mk : m_umarks) {
+                long long p = ok ? m_chain->MapPos(mk.first) : mk.first;
+                if (p > m) p = m;
+                m_marks.push_back(std::make_pair(base + p, mk.second));
+            }
+            FxTrace("utterance: %lld samples in, %lld out, %u bookmark(s), %lu ms", n, m, (unsigned)m_umarks.size(),
+                    GetTickCount() - t0);
+            if (m_chain->Faults()) FxLog("mode '%s': fxdsp reported fault(s) %d", m_modeName.c_str(), m_chain->Faults());
+        }
+        m_ubuf.clear();
+        m_umarks.clear();
+        m_uttBase = m_in;
+    }
+
     // ---- IUnknown
     STDMETHODIMP QueryInterface(REFIID riid, void **ppv) {
         if (!ppv) return E_POINTER;
@@ -564,7 +653,10 @@ public:
         if (m_chain || Queued() || !m_marks.empty()) {
             // held bookmarks go to the real destination, whose Flush reports them as flushed
             for (auto &mk : m_marks) m_rd->BookMark(mk.second);
+            for (auto &mk : m_umarks) m_rd->BookMark(mk.second);
             m_marks.clear();
+            m_umarks.clear();
+            m_texts.clear();
             unclaim = m_unclaimPending; m_unclaimPending = false;
             ResetStream();
         }
@@ -593,15 +685,18 @@ public:
         EnterCriticalSection(&m_cs);
         bool pending = m_unclaimPending;
         m_unclaimPending = false;            // the real destination stays claimed
+        m_claimed = true;
         LeaveCriticalSection(&m_cs);
         FxTrace("Claim%s", pending ? " (cancels a deferred UnClaim)" : "");
         return pending ? S_OK : m_ra->Claim();
     }
     STDMETHODIMP UnClaim() {
         EnterCriticalSection(&m_cs);
+        m_claimed = false;
         bool defer = false;
         if (m_chain || Queued() || !m_marks.empty()) {
-            Drain();
+            if (m_chain && m_utt) RunUtterance();
+            else Drain();
             Pump();
             if (Queued() || !m_marks.empty()) { m_unclaimPending = true; defer = true; }
         }
@@ -657,6 +752,13 @@ public:
         if (m_carry >= 0 && dw) { in.push_back((int16_t)(m_carry | (p[0] << 8))); m_carry = -1; i = 1; }
         for (; i + 1 < dw; i += 2) in.push_back((int16_t)(p[i] | (p[i + 1] << 8)));
         if (i < dw) m_carry = p[i];
+        if (m_utt) {
+            m_ubuf.insert(m_ubuf.end(), in.begin(), in.end());
+            m_in += (long long)in.size();
+            Pump();                                    // the previous utterance may still be going out
+            LeaveCriticalSection(&m_cs);
+            return S_OK;
+        }
         std::vector<int16_t> out(in.size());
         const int block = 4096;
         for (size_t k = 0; k < in.size(); k += block) {
@@ -672,6 +774,24 @@ public:
     STDMETHODIMP BookMark(DWORD id) {
         EnterCriticalSection(&m_cs);
         if (!m_chain) { LeaveCriticalSection(&m_cs); return m_rd->BookMark(id); }
+        if (m_utt && !m_claimed && m_ubuf.empty() && m_umarks.empty()) {
+            // between utterances (the engines put one after UnClaim): at the end of the output so far
+            long long at = m_written + (long long)Queued();
+            m_marks.push_back(std::make_pair(at, id));
+            FxTrace("BookMark(%lu) between utterances, at output %lld", id, at);
+            Pump();
+            LeaveCriticalSection(&m_cs);
+            return S_OK;
+        }
+        if (m_utt) {
+            // its output position is known once the utterance has run (RunUtterance)
+            m_umarks.push_back(std::make_pair(m_in - m_uttBase, id));
+            m_chain->Event(FXEV_MARK, m_in - m_uttBase, NULL);
+            FxTrace("BookMark(%lu) at utterance input %lld (held)", id, m_in - m_uttBase);
+            Pump();
+            LeaveCriticalSection(&m_cs);
+            return S_OK;
+        }
         // input sample m_in is output sample m_in (latency compensated): place it there
         m_marks.push_back(std::make_pair(m_in, id));
         m_chain->Event(FXEV_MARK, m_in - m_chainBase, NULL);
@@ -749,17 +869,20 @@ public:
     STDMETHODIMP Phoneme(VOICECHARSET cs, DWORD fl, SDATA t, PSDATA out) { return m_base->Phoneme(cs, fl, t, out); }
     STDMETHODIMP PosnGet(PQWORD p) { return m_base->PosnGet(p); }
     STDMETHODIMP TextData(VOICECHARSET cs, DWORD fl, SDATA t, PVOID sink, IID iid) {
-        if (m_audio && m_audio->Active() && t.pData && t.dwSize >= 2) {
+        bool queued = false;
+        if (m_audio && t.pData && t.dwSize >= 2) {
             const WCHAR *w = (const WCHAR *)t.pData; size_t n = t.dwSize / 2;
             while (n && !w[n - 1]) n--;
-            m_audio->TextEvent(W2U(w, n));
+            queued = m_audio->TextEvent(W2U(w, n));
         }
-        return m_base->TextData(cs, fl, t, sink, iid);
+        HRESULT hr = m_base->TextData(cs, fl, t, sink, iid);
+        if (FAILED(hr) && queued) m_audio->TextRefused();
+        return hr;
     }
     STDMETHODIMP ToFileTime(PQWORD pq, FILETIME *pft) { return m_base->ToFileTime(pq, pft); }
     STDMETHODIMP AudioPause() { return m_base->AudioPause(); }
     STDMETHODIMP AudioResume() { return m_base->AudioResume(); }
-    STDMETHODIMP AudioReset() { return m_base->AudioReset(); }
+    STDMETHODIMP AudioReset() { if (m_audio) m_audio->ClearTexts(); return m_base->AudioReset(); }
     STDMETHODIMP Register(PVOID sink, IID iid, DWORD *key) { return m_base->Register(sink, iid, key); }
     STDMETHODIMP UnRegister(DWORD key) { return m_base->UnRegister(key); }
 };
@@ -855,7 +978,7 @@ static HRESULT SelectMode(ModeSet *set, const GUID &g, ITTSCentralW **pp, IUnkno
     *pp = NULL;
     const FxMode *m = set->Find(g);
     if (!m) { FxLog("Select %s: not a Fantasia X mode", GuidStr(g).c_str()); return E_INVALIDARG; }
-    CFxAudio *proxy = new CFxAudio(audio, m->cfg.chainJson, m->cfg.seed, W2U(m->cfg.name));
+    CFxAudio *proxy = new CFxAudio(audio, m->cfg.chainJson, m->cfg.seed, W2U(m->cfg.name), m->cfg.kit);
     IUnknown *give = audio;
     if (proxy->ok) give = static_cast<IAudio *>(proxy);
     else {
