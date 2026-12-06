@@ -119,7 +119,8 @@ def plan_replace(dll: PathLike, target: Optional[PathLike] = None, confirm_crash
             plan.warnings.append('every program and MS Agent character that uses TruVoice mode slot(s) %s will speak '
                                  'with the new settings (Genie, Merlin, Peedy and Robby use TruVoice modes)'
                                  % ', '.join(slots))
-        if tv.modes[0].params['aspiration'] != stock_params(0)['aspiration']:
+        # a whispering slot 0 holds its whisper level there and adds no breath to the other voices (measured)
+        if not tv.modes[0].whisper and tv.modes[0].params['aspiration'] != stock_params(0)['aspiration']:
             plan.warnings.append('slot 0 (Adult Male #1) has a new breathiness (aspiration %d, stock %d): the engine '
                                  'also applies it to the first 0.1-0.2 s of every utterance of the other TruVoice '
                                  'voices, so all of them get a slightly different breath at the start'

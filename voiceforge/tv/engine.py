@@ -18,10 +18,14 @@ and writes a patched copy::
     >>> tv.new_identity()                            # fresh engine CLSID -> fresh mode GUIDs
     >>> tv.save('build/tv_gruff.dll')
 
-Only data, string pointers and a handful of immediates are changed; the synthesis code is never
-modified. Every location is verified on load (the code that reads each table must still point
-at it), so an unknown build is refused instead of being patched blindly. Never patch the
-installed file: :meth:`TruVoiceDLL.save` writes a new file and refuses to overwrite the source.
+Only data, string pointers and a handful of immediates are changed, plus one optional code patch:
+:meth:`TruVoiceDLL.set_whisper` rewrites a 41-byte block of the frame builder so that a whispering
+mode's breath noise follows its voicing track (the stock engine has almost no breath noise in vowels,
+so a whisper made of voicing level 0 and aspiration alone loses its vowels). Every location is
+verified on load (the code that reads each table must still point at it, the whisper block must be
+the stock code or that patch), so an unknown build is refused instead of being patched blindly.
+Never patch the installed file: :meth:`TruVoiceDLL.save` writes a new file and refuses to overwrite
+the source.
 """
 from __future__ import annotations
 
@@ -106,6 +110,37 @@ _NAME_REFS = (
 SUFFIX_REF = 0x1007d769              # imm32 of "mov edi, 0x1010596c" (' (TruVoice)', appended to mode names)
 ENGINE_KEY_REFS = (0x1007cf26, 0x1007d22b)   # DllRegisterServer / DllUnregisterServer push of 'TruVoiceAmEnglish'
 ENGINE_KEY_SLOT = 0x10105718         # 'TruVoiceAmEnglish' + 3 NULs = 20 bytes in place
+# Whisper patch (round 4, docs/formats/truvoice.md section 6). The frame builder (0x100370a0) adds the
+# speaker's aspiration (row[12]) to the frame's aspiration track, caps the sum at 107 and looks it up in the
+# level table that the voicing track also uses, 35 steps further down. Steady vowels carry almost no
+# aspiration, so with the voicing level at 0 they stay about 22 dB under the consonants at any aspiration (the
+# whisper effect of rounds 2-3 lost its vowels). The patched block gives a speaker whose row[12] is negative,
+# in every voiced frame, aspiration = max(track, voicing track - row[12]), without the offset: the breath
+# noise follows the voicing contour. Other speakers take the stock path. The block makes room by reading the
+# pulse shape and the open quotient from the speaker row (edi) at their four uses (WHISPER_READS) instead of
+# from two stack copies; edi holds the row from 0x10037198 to past the last use, and no branch enters the
+# block or jumps back into that range.
+WHISPER_BLOCK = 0x100372b1
+_WHISPER_STOCK = bytes.fromhex(
+    '8b5734' '8b4738' '89542474' '8b5730' '89442478'  # pulse shape, open quotient -> stack; edx = row[12]
+    '8b442434' '03c2'                                  # eax = aspiration track + row[12]
+    '83f86b' '89442434' '7e09' 'b86b000000' '89442434')  # capped at 107
+_WHISPER_CODE = bytes.fromhex(
+    '8b5730'                  # mov edx, [edi+0x30]      row[12]
+    '8b442434'                # mov eax, [esp+0x34]      aspiration track
+    '85d2' '7910'             # test edx, edx; jns add   row[12] >= 0: stock path
+    '8b4c242c' 'e308'         # mov ecx, [esp+0x2c]; jecxz none   voicing track (0: unvoiced frame)
+    '2bca' '3bc1' '7d02' '8bc1'  # ecx = voicing - row[12]; eax = max(eax, ecx)
+    '33d2'                    # none: xor edx, edx      no offset
+    '03c2'                    # add: add eax, edx
+    '83f86b' '7e03' '6a6b' '58'  # cap at 107
+    '89442434')               # mov [esp+0x34], eax
+WHISPER_READS = (            # (VA, stock: the stack copy, patched: the speaker row field + nop)
+    (0x100373e3, bytes.fromhex('8b5c2474'), bytes.fromhex('8b5f3490')),   # mov ebx, pulse shape
+    (0x10037425, bytes.fromhex('8b542478'), bytes.fromhex('8b573890')),   # mov edx, open quotient
+    (0x10037472, bytes.fromhex('8b4c2474'), bytes.fromhex('8b4f3490')),   # mov ecx, pulse shape
+    (0x1003749f, bytes.fromhex('8b4c2478'), bytes.fromhex('8b4f3890')),   # mov ecx, open quotient
+)
 
 #: Old (rounds 2-3) limit of (1 + fric_scale/32768) * (1 + f3_scale/100); kept for imports only. The crash it
 #: approximated is the F3-F2 gap of the frication amplitude table, now the voiceforge.limits rule 'truvoice.f3_gap'
@@ -225,7 +260,8 @@ PARAMS: tuple[ParamSpec, ...] = (
     _row('aspiration', 'Breathiness (aspiration)', 12, 0, 70, 'dB', 'voice source',
          'Offset added to the aspiration-noise track (dB-like units, steep level table). Up to about 40 it adds '
          'breath to /h/, onsets and transitions (steady vowels barely change); about 45-50 makes vowels noisy; '
-         'from 50 the noise drowns the voice and the output clips. Female #1 15. Whisper: voicing level 0 + about 35.'),
+         'from 50 the noise drowns the voice and the output clips. Female #1 15. With the whisper effect it is the '
+         'whisper level instead: the breath noise follows the voicing track this many steps above it.'),
     _row('jitter', 'Jitter (pitch wobble)', 10, 0, 15, 'step', 'voice source',
          'Random period-to-period pitch perturbation: 0 = perfectly steady, 4-8 = natural/rough, 15 = '
          'very hoarse (measured local jitter 3.7 % -> 55 %).'),
@@ -328,13 +364,16 @@ def new_engine_clsid() -> str:
 @dataclass
 class TruVoiceMode:
     """One of the ten mode slots. ``name`` is the mode-name base (the engine appends
-    :attr:`TruVoiceDLL.suffix`); ``params`` holds every key of :data:`PARAMS`."""
+    :attr:`TruVoiceDLL.suffix`); ``params`` holds every key of :data:`PARAMS`. ``whisper``: the mode
+    whispers (:meth:`TruVoiceDLL.set_whisper`); its ``aspiration`` is then the whisper level, how many
+    level steps the breath noise lies above the voicing track."""
     index: int
     name: str
     speaker: str
     gender: str
     guid: str
     params: dict = field(default_factory=dict)
+    whisper: bool = False
 
     @property
     def label(self) -> str:
@@ -347,7 +386,8 @@ class TruVoiceMode:
 
     def to_dict(self, suffix: str = STOCK_SUFFIX) -> dict:
         return {'index': self.index, 'name': self.name, 'mode_name': self.full_name(suffix), 'label': self.label,
-                'speaker': self.speaker, 'gender': self.gender, 'guid': self.guid, 'params': dict(self.params)}
+                'speaker': self.speaker, 'gender': self.gender, 'guid': self.guid, 'params': dict(self.params),
+                'whisper': self.whisper}
 
 
 class TruVoiceDLL:
@@ -459,6 +499,8 @@ class TruVoiceDLL:
                 problems.append('mode-name instructions not found at 0x%08x/0x%08x' % (sp, nm))
         if self._read_va(SUFFIX_REF - 1, 1) != b'\xbf':
             problems.append('mode-name suffix instruction not found at 0x%08x' % SUFFIX_REF)
+        if self._whisper_code() is None:
+            problems.append('the frame builder at 0x%08x is neither the stock code nor the whisper patch' % WHISPER_BLOCK)
         for r in ENGINE_KEY_REFS:
             if self._u32(r) != ENGINE_KEY_SLOT:
                 problems.append('engine key reference at 0x%08x moved' % r)
@@ -477,6 +519,7 @@ class TruVoiceDLL:
         self.suffix = self._cstr(self._u32(SUFFIX_REF))
         self.engine_key = self._cstr(self._u32(ENGINE_KEY_REFS[0]))
         self.modes: list[TruVoiceMode] = []
+        patched = bool(self._whisper_code())
         for i, (sp, nm) in enumerate(_NAME_REFS):
             params = {}
             for p in PARAMS:
@@ -484,14 +527,28 @@ class TruVoiceDLL:
                     params[p.key] = self._i32(ROW_TABLE + ROW_STRIDE * i + 4 * p.index)
                 else:
                     params[p.key] = self._i32(p.va + 4 * i)
+            whisper = patched and params['aspiration'] < 0      # the patch marks a whispering mode this way
+            if whisper:
+                params['aspiration'] = -params['aspiration']
             self.modes.append(TruVoiceMode(index=i, name=self._cstr(self._u32(nm)), speaker=self._wstr(self._u32(sp)),
                                            gender='female' if i >= self.female_from else 'male',
-                                           guid=mode_guid(self.engine_clsid, i), params=params))
+                                           guid=mode_guid(self.engine_clsid, i), params=params, whisper=whisper))
+
+    def _whisper_code(self) -> Optional[bool]:
+        """False = the stock frame builder, True = the whisper patch, None = neither (unknown build)."""
+        block = self._read_va(WHISPER_BLOCK, len(_WHISPER_STOCK))
+        reads = [self._read_va(va, len(old)) for va, old, _ in WHISPER_READS]
+        if block == _WHISPER_STOCK and reads == [old for _, old, _ in WHISPER_READS]:
+            return False
+        if block == _WHISPER_CODE and reads == [new for _, _, new in WHISPER_READS]:
+            return True
+        return None
 
     def _snapshot(self) -> dict:
         return {'engine_clsid': self.engine_clsid, 'engine_key': self.engine_key, 'suffix': self.suffix,
                 'mode_count': self.mode_count, 'female_from': self.female_from,
-                'modes': [(m.name, m.speaker, dict(m.params)) for m in self.modes]}
+                'modes': [(m.name, m.speaker, dict(m.params)) for m in self.modes],
+                'whisper': [m.whisper for m in self.modes]}
 
     # -- queries --------------------------------------------------------------------------------
     @property
@@ -565,6 +622,8 @@ class TruVoiceDLL:
             for k in PARAM_KEYS:
                 if m.params[k] != params[k]:
                     out.append('slot %d %s: %d -> %d' % (m.index, k, params[k], m.params[k]))
+            if m.whisper != o['whisper'][m.index]:
+                out.append('slot %d whisper: %s -> %s' % (m.index, o['whisper'][m.index], m.whisper))
         return out
 
     @property
@@ -594,6 +653,8 @@ class TruVoiceDLL:
             for k in PARAM_KEYS:
                 if m.params[k] != st[k]:
                     out.append('slot %d %s=%d (stock %d)' % (m.index, k, m.params[k], st[k]))
+            if m.whisper:
+                out.append('slot %d whispers (frame builder patched)' % m.index)
         return out
 
     def describe(self) -> dict:
@@ -602,6 +663,7 @@ class TruVoiceDLL:
                 'engine_clsid': self.engine_clsid, 'engine_key': self.engine_key, 'suffix': self.suffix,
                 'mode_count': self.mode_count, 'phone_modes': self.phone_modes, 'female_from': self.female_from,
                 'sample_rate': SAMPLE_RATE, 'modes': [m.to_dict(self.suffix) for m in self.modes],
+                'whisper_patch': any(m.whisper for m in self.modes),
                 'listed_modes': self.listed_modes(),
                 'params': [p.to_dict() for p in PARAMS], 'changes': self.changes()}
 
@@ -642,9 +704,11 @@ class TruVoiceDLL:
         if to == 'stock':
             m.params = stock_params(m.index)
             m.name, m.speaker = STOCK_MODES[m.index]
+            m.whisper = False
         elif to == 'loaded':
             m.name, m.speaker, params = self._orig['modes'][m.index]
             m.params = dict(params)
+            m.whisper = self._orig['whisper'][m.index]
         else:
             raise ValueError("to must be 'stock' or 'loaded'")
 
@@ -661,9 +725,26 @@ class TruVoiceDLL:
         aspiration changes the onsets of the other nine voices too."""
         s, d = self.mode(src), self.mode(dst)
         d.params = dict(s.params)
+        d.whisper = s.whisper
         if names:
             d.name, d.speaker = s.name, s.speaker
         return d
+
+    def set_whisper(self, mode: Union[int, str, TruVoiceMode], on: bool = True) -> TruVoiceMode:
+        """Make a mode whisper (or stop): its breath noise then follows its voicing track, so the vowels keep
+        their level and formants; with the voicing level at 0 that is a whisper, with some voicing a breathy
+        stage whisper. The mode's ``aspiration`` becomes the whisper level: how many level steps (about
+        1 dB each) the noise lies above the voicing track, 1..70 (the stock voices keep 3 dB of headroom at
+        ``voiceforge.tv.backend.WHISPER_ASPIRATION``). The aspiration offset of the /h/ and the other breath
+        noise of the mode is then 0.
+
+        Saving writes the mode's aspiration negated, which marks it for the patched frame builder (see
+        :data:`WHISPER_BLOCK`); the code patch is written whenever a mode whispers, and the other modes
+        sound exactly as before. A whispering slot 0 leaves the other slots bit-identical (measured: unlike a
+        raised slot-0 aspiration, see :meth:`copy_mode`, it adds no breath to their silent leading frames)."""
+        m = self.mode(mode)
+        m.whisper = bool(on)
+        return m
 
     def rename_mode(self, mode: Union[int, str, TruVoiceMode], name: Optional[str] = None,
                     speaker: Optional[str] = None) -> TruVoiceMode:
@@ -769,6 +850,8 @@ class TruVoiceDLL:
                 if not isinstance(v, int) or not lo <= v <= hi:
                     probs.append('slot %d: %s = %r outside %d..%d' % (m.index, k, v, lo, hi))
             p = m.params
+            if m.whisper and isinstance(p.get('aspiration'), int) and p['aspiration'] < 1:
+                probs.append('slot %d: a whispering mode needs a whisper level (aspiration) of at least 1' % m.index)
             if not ext and all(isinstance(p.get(k), int) for k in ('f2_scale', 'f3_scale', 'fric_scale')):
                 # combinations inside the normal ranges that crash the engine (rule truvoice.f3_gap: F3 far above
                 # F2 overruns the frication amplitude table); slot 0 ignores the consonant-noise scale
@@ -811,7 +894,12 @@ class TruVoiceDLL:
         for m in self.modes:
             for p in PARAMS:
                 va = ROW_TABLE + ROW_STRIDE * m.index + 4 * p.index if p.where == 'row' else p.va + 4 * m.index
-                put(va, struct.pack('<i', m.params[p.key]))
+                v = m.params[p.key]
+                put(va, struct.pack('<i', -v if m.whisper and p.key == 'aspiration' else v))
+        whisper = any(m.whisper for m in self.modes)
+        put(WHISPER_BLOCK, _WHISPER_CODE if whisper else _WHISPER_STOCK)
+        for va, old, new in WHISPER_READS:
+            put(va, new if whisper else old)
         put(GUID_TEMPLATE, _guid_bytes(self.engine_clsid))
         put(MODE_COUNT_IMM, struct.pack('<I', self.mode_count))
         put(FEMALE_CMP_IMM, struct.pack('b', self.female_from - 1))
@@ -867,7 +955,7 @@ class TruVoiceDLL:
         try:
             back = TruVoiceDLL(data, dst)
             for a, b in zip(back.modes, self.modes):
-                if (a.params, a.name, a.speaker) != (b.params, b.name, b.speaker):
+                if (a.params, a.name, a.speaker, a.whisper) != (b.params, b.name, b.speaker, b.whisper):
                     raise VoiceForgeError('verification of the written DLL failed for slot %d' % a.index)
             if (back.engine_clsid != self.engine_clsid or back.mode_count != self.mode_count
                     or back.female_from != self.female_from):

@@ -109,6 +109,29 @@ class MappingTest(unittest.TestCase):
         self.assertTrue(self.b.settings(C.CharacterVoice('E', 'truvoice', 'Adult Male #3', effect='telephone'))['phone'])
         self.assertTrue(self.b.validate(C.CharacterVoice('E', 'truvoice', 'Adult Male #3', effect='reverb')))
 
+    def test_whisper_settings(self):
+        # round 4: the whisper effect asks for the engine's whisper patch; aspiration is then the whisper level
+        for i, lab in enumerate(v['id'] for v in self.b.voices()):
+            s = self.b.settings(C.CharacterVoice('W', 'truvoice', lab, effect='whisper'))
+            self.assertTrue(s['whisper'], lab)
+            self.assertEqual((s['params']['aspiration'], s['params']['voice_gain']), (B.WHISPER_ASPIRATION[i], 0))
+            self.assertEqual((s['notes'], s['problems']), ([], []), lab)
+            self.assertFalse(self.b.settings(C.CharacterVoice('N', 'truvoice', lab))['whisper'])
+        # a head size far above 1 lowers the level, never below 1 (a whisper needs a level)
+        s = self.b.settings(C.CharacterVoice('W', 'truvoice', 'Adult Male #3', effect='whisper', formant_shift=1.4),
+                            extreme=True)
+        self.assertEqual(s['params']['aspiration'], 1)
+        s = self.b.settings(C.CharacterVoice('W', 'truvoice', 'Adult Male #3', effect='whisper',
+                                             params={'aspiration': 0}))
+        self.assertTrue(any('whisper level' in p for p in s['problems']), s['problems'])
+        s = self.b.settings(C.CharacterVoice('W', 'truvoice', 'Adult Male #3', effect='whisper',
+                                             params={'aspiration': 30, 'voice_gain': 3000}))
+        self.assertTrue(any('whisper level (aspiration) 30' in n for n in s['notes']), s['notes'])
+        self.assertTrue(any('stage whisper' in n for n in s['notes']), s['notes'])
+        # voicing 0 without the effect is the old, vowel-less "whisper": say so
+        s = self.b.settings(C.CharacterVoice('V', 'truvoice', 'Adult Male #3', params={'voice_gain': 0}))
+        self.assertTrue(any('use the whisper effect' in n for n in s['notes']), s['notes'])
+
     def test_validation(self):
         bad = [
             C.CharacterVoice('X', 'truvoice', 'Adult Male #2', pitch_semitones=-3),             # 50 Hz base: below 50
@@ -251,6 +274,11 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(names[3], 'Captain Gruff spare 3 - Adult Male #4 (VoiceForge)')
         self.assertEqual(len(set(names)), 10)
         self.assertEqual(d2.modes[3].speaker, 'Douglas')
+        # the whisper effect: only the character's mode whispers
+        d3, s3 = b.make_dll(C.CharacterVoice('Hush', 'truvoice', 'Adult Female #2', effect='whisper'))
+        self.assertEqual([m.whisper for m in d3.modes], [True] + [False] * 9)
+        self.assertEqual(d3.modes[0].params['aspiration'], B.WHISPER_ASPIRATION[9])
+        self.assertFalse(any(m.whisper for m in d.modes))
 
     def test_build_and_install_plans(self):
         cv = C.CharacterVoice('Robo Bob', 'truvoice', 'Adult Male #1', effect='robot', pitch_semitones=-1)
@@ -430,6 +458,30 @@ class BuildTest(unittest.TestCase):
                 rep = b.level_report(cv)
                 if not rep['ok']:
                     bad.append('%s %s/%g: %d clipped, peak %.1f dB' % (lab, eff, br, rep['clipped'], rep['peak_db']))
+        self.assertEqual(bad, [])
+
+    @unittest.skipUnless(_can_render(), 'needs sapi4render + TruVoice (and not VOICEFORGE_FAST)')
+    def test_whisper_preview_keeps_the_vowels(self):
+        # regression (round 4): the whisper effect lost the vowels (about 34 dB under the plain voice, only the
+        # consonants left); now the vowels keep their level as noise, louder than or level with the consonants
+        from tests.test_tv_render import frame_stats, vowel_frames
+        text = 'Hello, my name is Peter. I am a text to speech voice.'
+        bad = []
+        for lab in ('Adult Male #1', 'Adult Male #3', 'Adult Female #2'):
+            plain, r = C.preview(C.CharacterVoice('Plain', 'truvoice', lab), text)
+            wh, _ = C.preview(C.CharacterVoice('Hush', 'truvoice', lab, effect='whisper'), text)
+            plain, wh = plain.astype(np.float64), wh.astype(np.float64)
+            vowel = vowel_frames(plain, r)
+            _, e0, _ = frame_stats(plain, r)
+            _, e1, p1 = frame_stats(wh, r)
+            n = min(len(e0), len(e1))
+            v = vowel[:n]
+            cons = ~v & (e0[:n] > e0[:n].max() - 35) & (e0[:n] > e0[:n].max() - 50)
+            level = np.median(e1[:n][v] - e0[:n][v])
+            balance = np.median(e1[:n][v]) - np.median(e1[:n][cons])
+            if level < -10 or balance < -3 or np.median(p1[:n][v]) > 0.45 or np.abs(wh).max() >= 32767:
+                bad.append('%s: vowels %.1f dB vs plain, %.1f dB vs consonants, periodicity %.2f, peak %d'
+                           % (lab, level, balance, np.median(p1[:n][v]), np.abs(wh).max()))
         self.assertEqual(bad, [])
 
     @unittest.skipUnless(_can_render(), 'needs sapi4render + TruVoice (and not VOICEFORGE_FAST)')

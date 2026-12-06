@@ -22,7 +22,7 @@ Previews need no installation and touch neither the registry nor the installed e
 - **Speed**: a factor of the voice's rate (150 words per minute for most voices, 120 for Adult Male #6). TruVoice accepts 50 to 250 words per minute.
 - **Head size (formants)**: scales the formants F1 to F4 together. 1.2 sounds smaller, younger or more female; 0.85 bigger and deeper. The slider stops at 1.25 (lower for the female voices and Adult Male #3), because larger heads made the engine clip.
 - **Breathiness**: above 0 adds breath noise and a softer, more open voice; 1 is very breathy. The noise stops at a limit measured for each voice (aspiration 22 to 31), where louder breath would clip; the tooltip names it. Below 0 makes the voice tenser and more pressed.
-- **Effect**: **whisper** (breath noise only, almost no voicing), **robot** (flat pitch and a steady buzzy pulse), **hoarse** (strong pitch and loudness wobble plus extra breath), **monotone** (no intonation), **telephone** (the engine's own 8 kHz *Phone Optimized* version of the voice).
+- **Effect**: **whisper** (a real whisper: no voicing, and breath noise that follows the voice, so the vowels stay; for this VoiceForge changes a few bytes of the engine copy's code), **robot** (flat pitch and a steady buzzy pulse), **hoarse** (strong pitch and loudness wobble plus extra breath), **monotone** (no intonation), **telephone** (the engine's own 8 kHz *Phone Optimized* version of the voice).
 
 ## The engine values
 
@@ -35,7 +35,7 @@ Some useful values:
 - **Intonation range**: 32766 is normal; 0 is nearly monotone, 65535 very lively.
 - **Pulse shape** (0 to 31): low values give a soft, dark voice; high values a pressed, bright, buzzy one.
 - **Open quotient** (1 to 16): low is tense and creaky, high is lax and breathy.
-- **Aspiration** (0 to 70): breath noise. Low values mostly colour consonants and onsets; higher ones turn the vowels into noise, and above the voice's limit (22 to 31) loud passages clip. Breathiness and the whisper effect stay within that limit; a value you type yourself may go beyond it, and a hint below the sliders then warns.
+- **Aspiration** (0 to 70): breath noise. Low values mostly colour consonants and onsets; higher ones turn the vowels into noise, and above the voice's limit (22 to 31) loud passages clip. Breathiness stays within that limit; a value you type yourself may go beyond it, and a hint below the sliders then warns. With the whisper effect, Aspiration is the **whisper level** instead: how loud the whispered breath is compared with the voice (12 to 27 depending on the voice, measured so that it does not clip). Raising the **voicing level** of a whisper gives a breathy stage whisper.
 - **Jitter** and **Shimmer** (0 to 15): random wobble of pitch and loudness; 4 to 8 sounds rough or old.
 - **Output tilt** (-100 to +100): + brighter and thinner, - darker and warmer.
 - **Consonant noise brightness** and **Consonant noise ceiling** have (almost) no effect in slot 0: the engine skips them for the voice there. Slot 0 holds Adult Male #1 and the character of every one-mode engine (see [Engine modes](#engine-modes)).

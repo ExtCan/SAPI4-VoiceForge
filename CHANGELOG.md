@@ -16,6 +16,13 @@ All notable changes to VoiceForge are listed here. The format follows
   rates, 11025 / 16000 / 22050 Hz); measured through Agent, the images dropped from -12 dB to -78 dB.
   `lwv.build_lwv(..., out_rate=None)` keeps the input rate; `lwv.agent_rate` names the rule.
   `build_lwv` also no longer scales stereo integer input by 32768.
+* **The TruVoice whisper effect lost its vowels.** The engine has almost no breath noise in vowels, so
+  "voicing 0 + aspiration" left the vowels about 34 dB under the plain voice and only the consonants
+  audible. The whisper effect now patches the character's engine copy so that a whispering mode's
+  breath noise follows its voicing track (`TruVoiceDLL.set_whisper`, 41 bytes of the frame builder;
+  other modes render bit-identically). The vowels keep their level as noise, and the per-voice
+  whisper levels were measured again for 3 dB of headroom (`WHISPER_ASPIRATION`). With the whisper
+  effect, Aspiration is now the whisper level; voicing level 0 without the effect gets a hint.
 
 ## [1.0.0] - 2026-12-06
 

@@ -8,7 +8,9 @@ A TruVoice character is one of the engine's ten speaker definitions with new num
 * ``formant_shift`` -> the F1..F4 scale fields (vocal-tract size), ``breathiness`` -> aspiration
   noise and open quotient (negative = tenser, pressed voice);
 * ``effect`` -> ``'whisper'``, ``'robot'``, ``'hoarse'``, ``'monotone'`` or ``'telephone'`` (the
-  engine's own 8 kHz "Phone Optimized" twin of the mode);
+  engine's own 8 kHz "Phone Optimized" twin of the mode). Whisper switches the voicing off and patches the
+  engine copy so that the breath noise follows the voicing track (:meth:`TruVoiceDLL.set_whisper`): the
+  stock engine has almost no breath noise in vowels, so voicing 0 plus aspiration alone lost the vowels;
 * ``params`` -> any raw speaker field of :data:`voiceforge.tv.engine.PARAMS` as an absolute value
   (overrides what the common sliders computed), plus ``slot``, ``install_as``, ``engine_modes``,
   ``mode_name``, ``speaker``, ``engine_clsid``.
@@ -24,7 +26,8 @@ for every program.
 
 Level management: the engine's noise and jitter can drive the output into clipping. Breathiness,
 whisper and hoarse therefore use per-voice aspiration limits measured with the original engine
-(:data:`WHISPER_ASPIRATION`, :data:`BREATH_ASPIRATION_MAX`, :data:`BREATH_MAX_OPEN_QUOTIENT`); hoarse
+(:data:`WHISPER_ASPIRATION` is the whisper level, :data:`BREATH_ASPIRATION_MAX`,
+:data:`BREATH_MAX_OPEN_QUOTIENT`); hoarse
 keeps the open quotient at or below :data:`HOARSE_MAX_OPEN_QUOTIENT` (jitter with a lax glottis
 produces clicks), and hoarse and robot lower the voicing level of the voices that need it
 (:data:`HOARSE_VOICE_TRIM_DB`, :data:`ROBOT_VOICE_TRIM_DB`). Raw values beyond these limits still
@@ -65,7 +68,7 @@ _NS = uuid.UUID('5d0e3c8a-6f1b-4c55-9a43-7f2f3b7d1c00')     # VoiceForge TruVoic
 _F2_GAIN = 1500.0 / (1500.0 - 504.0)
 
 EFFECTS: dict[str, dict] = {
-    # whisper: + aspiration WHISPER_ASPIRATION[voice]
+    # whisper: + the whisper patch (settings()['whisper']), aspiration = whisper level WHISPER_ASPIRATION[voice]
     'whisper': {'voice_gain': 0, 'jitter': 0, 'shimmer': 0},
     'robot': {'intonation': 0, 'jitter': 0, 'shimmer': 0, 'pulse_shape': 28, 'open_quotient': 4},
     # hoarse: + HOARSE_EXTRA_ASPIRATION (up to the voice's breath limit), open quotient <= 10
@@ -75,7 +78,7 @@ EFFECTS: dict[str, dict] = {
 }
 EFFECT_HELP = {
     None: 'no effect',
-    'whisper': 'aspiration noise only, almost no voicing',
+    'whisper': 'whispered: breath noise that follows the voice instead of voicing',
     'robot': 'flat pitch, steady buzzy pulse',
     'hoarse': 'strong jitter, shimmer and extra breath',
     'monotone': 'no intonation (pitch stays on the baseline)',
@@ -83,12 +86,13 @@ EFFECT_HELP = {
 }
 # Per stock voice (slot 0..9), measured with the original engine on five calibration sentences
 # (research/build_scripts/truvoice_measurements/t_scan.py): the noise rises about 1 dB per aspiration step near the top, and
-# a few steps more clip. WHISPER_ASPIRATION is the whisper level (voicing off) with at least 3 dB of
-# headroom and two more steps without clipping; BREATH_ASPIRATION_MAX the highest aspiration that
-# breathiness (with its +4 open quotient) may reach on that voice by the same rule.
+# a few steps more clip. WHISPER_ASPIRATION is the whisper level (round 4: the patched engine's breath noise
+# lies this many level steps above the voicing track, voicing off) with at least 3 dB of headroom and two more
+# steps without clipping (research/build_scripts/truvoice_measurements/t_whisper.py); BREATH_ASPIRATION_MAX the
+# highest aspiration that breathiness (with its +4 open quotient) may reach on that voice by the same rule.
 # Male #8 is the exception: its voicing alone peaks at -0.4 dBFS, an open quotient of 14 or more clicks
 # and aspiration 32 clips, so breathiness stops at open quotient 13 and aspiration 26 there.
-WHISPER_ASPIRATION = (28, 32, 23, 32, 34, 29, 32, 30, 29, 28)
+WHISPER_ASPIRATION = (22, 24, 12, 27, 27, 25, 27, 23, 21, 20)
 BREATH_ASPIRATION_MAX = (22, 31, 23, 27, 27, 28, 22, 26, 27, 27)
 BREATH_MAX_OPEN_QUOTIENT = (16, 16, 16, 16, 16, 16, 16, 13, 16, 16)
 HOARSE_EXTRA_ASPIRATION = 12
@@ -298,7 +302,9 @@ class TruVoiceBackend:
                 d['help'] += (' A one-mode new engine (Engine modes = single) puts the character in slot 0, where '
                               'the engine ignores it; use Engine modes = all or Install as = replace for it.')
             if p.key == 'aspiration':
-                d['help'] += (' Above %d (%s) loud passages may clip; whisper uses %d.'
+                d['help'] += (' Above %d (%s) loud passages may clip. With the whisper effect it is the whisper '
+                              'level instead: how many steps (about 1 dB each) the breath noise lies above the '
+                              'voice, %d by default for this voice.'
                               % (BREATH_ASPIRATION_MAX[slot], _stock_label(slot), WHISPER_ASPIRATION[slot]))
             if p.key in ('jitter', 'open_quotient'):
                 d['help'] += (' Jitter %d or more together with an open quotient of %d or more produces clicks.'
@@ -398,7 +404,7 @@ class TruVoiceBackend:
         elif eff:
             p.update(EFFECTS[eff])
             if eff == 'whisper':
-                p['aspiration'] = WHISPER_ASPIRATION[base_slot] - noise_comp
+                p['aspiration'] = max(1, WHISPER_ASPIRATION[base_slot] - noise_comp)
             elif eff == 'hoarse':
                 hoarse_cap = max(st['aspiration'], breath_cap - HOARSE_ASPIRATION_MARGIN)
                 p['aspiration'] = min(hoarse_cap, p['aspiration'] + HOARSE_EXTRA_ASPIRATION)
@@ -452,7 +458,10 @@ class TruVoiceBackend:
         else:
             mode_count = E.MAX_MODE_COUNT if phone else E.NUM_SLOTS
             female_from = 8
-        notes += self._param_notes(p, engine_slot, base_slot)
+        whisper = eff == 'whisper'
+        if whisper and p['aspiration'] < 1:
+            probs.append('the whisper effect needs a whisper level (aspiration) of at least 1')
+        notes += self._param_notes(p, engine_slot, base_slot, whisper)
         vals = dict(p)
         if engine_slot == 0:                       # the engine skips the frication scale for slot 0
             vals.pop('fric_scale', None)
@@ -474,11 +483,13 @@ class TruVoiceBackend:
                 'install_as': install_as, 'engine_modes': engine_modes if install_as == 'new-engine' else None,
                 'mode_count': mode_count, 'female_from': female_from, 'mode_name': name, 'speaker': speaker,
                 'engine_clsid': clsid if install_as == 'new-engine' else E.ENGINE_CLSID, 'phone': phone,
-                'mode_index': engine_slot + (E.NUM_SLOTS if phone else 0), 'notes': notes, 'problems': probs}
+                'mode_index': engine_slot + (E.NUM_SLOTS if phone else 0), 'whisper': whisper, 'notes': notes,
+                'problems': probs}
 
     @staticmethod
-    def _param_notes(p: dict, engine_slot: int, base_slot: int) -> list[str]:
-        """Hints about raw values that build fine but do not do what one may expect."""
+    def _param_notes(p: dict, engine_slot: int, base_slot: int, whisper: bool = False) -> list[str]:
+        """Hints about raw values that build fine but do not do what one may expect (``whisper``: the whisper
+        effect is on, so ``aspiration`` is the whisper level)."""
         out = []
         if engine_slot == 0:
             ignored = [k for k in E.SLOT0_IGNORED if p[k] != stock_params(0)[k]]
@@ -486,12 +497,19 @@ class TruVoiceBackend:
                 out.append('%s has (almost) no effect in slot 0, which holds this character; set Engine modes to '
                            'all (and another slot) or install as replace to use it' % ' and '.join(ignored))
         cap = BREATH_ASPIRATION_MAX[base_slot]
-        if p['voice_gain'] > 0 and p['aspiration'] > max(cap, stock_params(base_slot)['aspiration']):
+        if whisper:
+            if p['aspiration'] > WHISPER_ASPIRATION[base_slot]:
+                out.append('whisper level (aspiration) %d is above %d, where loud passages of %s may clip'
+                           % (p['aspiration'], WHISPER_ASPIRATION[base_slot], _stock_label(base_slot)))
+            if p['voice_gain'] > 0:
+                out.append('whisper with voicing level %d: a breathy stage whisper; the voicing adds to the '
+                           'level, so loud passages may clip' % p['voice_gain'])
+        elif p['voice_gain'] > 0 and p['aspiration'] > max(cap, stock_params(base_slot)['aspiration']):
             out.append('aspiration %d is above %d, the level where loud passages of %s start to clip'
                        % (p['aspiration'], cap, _stock_label(base_slot)))
-        if p['voice_gain'] == 0 and p['aspiration'] > WHISPER_ASPIRATION[base_slot]:
-            out.append('whisper-like voice (voicing level 0) with aspiration %d: above %d loud passages of %s may '
-                       'clip' % (p['aspiration'], WHISPER_ASPIRATION[base_slot], _stock_label(base_slot)))
+        elif p['voice_gain'] == 0:
+            out.append('voicing level 0 without the whisper effect: the engine has almost no breath noise in '
+                       'vowels, so the vowels nearly vanish; use the whisper effect instead')
         if F5_SAFE_MAX_HZ < p['f5_hz'] <= E.F5_BYPASS_HZ and p['b5_hz'] < 400:
             out.append('F5 %d Hz with B5 %d Hz sits just below the Nyquist frequency (5512 Hz): the output gets much '
                        'louder and clips from about %d Hz; use %d or less, above 5512 (bypassed), or a wider B5'
@@ -541,6 +559,7 @@ class TruVoiceBackend:
         tv.extreme = True if s.get('extreme') else None
         es = s['engine_slot']
         tv.set_params(es, s['params'])
+        tv.set_whisper(es, s['whisper'])
         if s['install_as'] == 'new-engine':
             key = 'VFTV_' + s['engine_clsid'][1:9]
             tv.new_identity(s['engine_clsid'], key)
@@ -610,7 +629,8 @@ class TruVoiceBackend:
         else:
             notes.append('Replaces the installed tv_enua.dll (a backup of the original is kept): every program and '
                          'character that uses "%s" hears this voice.' % (_stock_label(s['engine_slot'])))
-            if s['engine_slot'] == 0 and s['params']['aspiration'] != E.stock_params(0)['aspiration']:
+            if (s['engine_slot'] == 0 and not s['whisper']
+                    and s['params']['aspiration'] != E.stock_params(0)['aspiration']):
                 notes.append('Slot 0 breathiness (aspiration) is also applied to the first 0.1-0.2 s of every '
                              'utterance of the other TruVoice voices.')
         notes += s.get('notes', [])

@@ -81,10 +81,10 @@ it with the original engine (`tests/test_tv_render.py` repeats the measurements)
 | `b5_hz` | row[9] | 40..1400 Hz | fixed F5 bandwidth [D, change C] |
 | `jitter` | row[10] | 0..15 | random period-to-period F0 perturbation: local jitter 3.7 / 4.9 / 9.8 / 55 % at 0 / 4 / 8 / 15 [C] |
 | `shimmer` | row[11] | 0..15 | random amplitude perturbation: local shimmer 5 / 11 / 21 / 26 % at 0 / 4 / 8 / 15 [C] |
-| `aspiration` | row[12] | 0..70 | added to the aspiration-noise track (steep level table). Up to about 40 it adds breath to /h/, onsets and transitions (+5 dB on a sentence at 40); steady vowels change little until 45. At 50 the vowel is 17 dB louder, all noise, and clips [C] |
+| `aspiration` | row[12] | 0..70 | added to the aspiration-noise track (steep level table; the sum is capped at 107, 0x100372c2) [D]. Up to about 40 it adds breath to /h/, onsets and transitions (+5 dB on a sentence at 40); steady vowels change little until 45. At 50 the vowel is 17 dB louder, all noise, and clips [C]. With the whisper patch (§6) a negative value marks a whispering mode and holds its whisper level [D, C] |
 | `pulse_shape` | row[13] | 0..31 | glottal pulse shape (table 0x100a2c08): level / spectral tilt 56 dB / -24.6 dB at 1, 65 / -19.0 at 17 (Male #1), 72 / -19.2 at 22, 67 / -6.1 at 31 (buzzy). Low = soft and dark, high = pressed and bright [C] |
 | `open_quotient` | row[14] | 1..16 | glottal open phase (gain table 0x100ccd98): H1-H2 = -6.6 / -0.5 / 1.1 / 4.0 / 7.1 dB at 2 / 6 / 8 / 10 / 16 (lax, breathy). 0 and 17+ silence the voicing [C] |
-| `voice_gain` | table 0x100cc6b8 | 0..32767 | level of the voiced source: 0 removes voicing (vowels 29 dB quieter, so a whisper is voicing 0 + aspiration 35); 30000 is +4 dB [C] |
+| `voice_gain` | table 0x100cc6b8 | 0..32767 | level of the voiced source: 0 removes voicing (vowels 29 dB quieter); 30000 is +4 dB [C]. Voicing 0 plus aspiration is **not** a whisper: the vowels stay about 22 dB under the consonants at any aspiration (§6, whisper patch) [C] |
 | `tilt` | table 0x100cc5c0 | -100..100 % | output filter `y = (x - tilt/100 * x[n-1]) * gain` [D]: -100 / +100 differ by more than 10 dB above 3 kHz [C] |
 | `fric_scale` | table 0x101287c8 | -12000..12000 | scales the frication (consonant noise) resonance targets by (1 + v/32768). **Skipped by the engine for slot 0** [D, C]. ±6000 gave +3.7 / -6.3 dB above 3 kHz on Male #2 [C] |
 | `fric_fmax` | table 0x100cc690 | 1000..5000 Hz | ceiling of the highest frication resonance (4090 for all stock voices); 2500 made consonants duller: 3-5.5 kHz band -3.8 dB on Male #2 [C]. **Largely ignored in slot 0**: -0.4 dB there [D, C] |
@@ -154,9 +154,10 @@ needs a double confirmation.
 clipping (measured on five calibration sentences, `voiceforge.tv.backend.CALIBRATION_TEXTS`):
 
 * aspiration: near the top the noise rises about 1 dB per step, and a few steps more clip. Where that
-  happens depends on the voice: with voicing off (whisper), Male #1 clips from 31, Male #3 from 27,
-  Male #2 and #4 only at 36. VoiceForge's whisper, breathiness and hoarse use per-voice limits
-  (`WHISPER_ASPIRATION`, `BREATH_ASPIRATION_MAX` in `voiceforge/tv/backend.py`) with about 3 dB headroom;
+  happens depends on the voice: with voicing off, Male #1 clips from 31, Male #3 from 27,
+  Male #2 and #4 only at 36. VoiceForge's breathiness and hoarse use per-voice limits
+  (`BREATH_ASPIRATION_MAX` in `voiceforge/tv/backend.py`), and its whisper per-voice whisper levels for the
+  patched engine (`WHISPER_ASPIRATION`, §6), with about 3 dB headroom;
 * jitter together with a lax glottis produces clicks (single full-scale samples). The boundary is
   irregular: on Male #3 jitter 8 clicks at open quotient 12, jitter 7 at 13 and jitter 6 at 14; on
   Female #2 jitter 8 at 13 and 7 at 14; Female #1 needs jitter 10 below open quotient 16. Open quotient
@@ -235,7 +236,46 @@ An unmodified copy renders **bit-identically** to the installed engine and to th
 * the identity: engine CLSID (16 bytes in `.rdata`, used by DllGetClassObject, the mode list and Select),
   hence ten new mode GUIDs; the registry value name `TruVoiceAmEnglish` (in place, at most 19 characters);
 * the mode count (1..20: one mode only, the ten stock slots, or with the phone twins; §2) and the
-  gender split.
+  gender split;
+* the **whisper patch** (round 4, `TruVoiceDLL.set_whisper`), the only change to the synthesis code; below.
+
+**Whisper patch.** The frame builder (0x100370a0) copies the frame's 22 track bytes to the stack
+(`[esp+0x2c]` = voicing amplitude AV, `[esp+0x30]` = frication, `[esp+0x34]` = aspiration AH, ...), adds
+the speaker's `aspiration` (row[12]) to AH, caps the sum at 107 and later looks it up in the level table
+at 0x100cf134 (0x100375cd); AV uses the same table 35 entries further on (0x100cf1c0, 0x1003747d) [D].
+The aspiration track is high in /h/, onsets and transitions and nearly empty in steady vowels, so with
+the voicing level at 0 the vowels stay about 22 dB under the consonants at every aspiration from 28 to 70
+(Female #2, two sentences; at 70 the consonants are 22 dB above the plain voice and clip) [C]: the whisper
+of rounds 2-3 (voicing 0 + aspiration 23-34) was hissing consonants with the vowels 34 dB under the plain
+voice [C]. The patch rewrites the 41 bytes at 0x100372b1:
+
+```
+mov edx, [edi+0x30]      ; row[12]
+mov eax, [esp+0x34]      ; AH
+test edx, edx / jns add  ; row[12] >= 0: the stock path
+mov ecx, [esp+0x2c]      ; AV
+jecxz none               ; unvoiced frame: AH as it is
+sub ecx, edx             ; AV + whisper level
+cmp eax, ecx / jge none / mov eax, ecx   ; AH = max(AH, AV + level)
+none: xor edx, edx       ; no offset
+add: add eax, edx
+cmp eax, 0x6b / jle +3 / push 0x6b / pop eax
+mov [esp+0x34], eax
+```
+
+So a speaker whose row[12] is negative (minus the whisper level) gets breath noise that follows its voicing
+contour; the other speakers compute exactly what the stock code computes. The stock block also copied the
+pulse shape and the open quotient (row[13], row[14]) to `[esp+0x74]` / `[esp+0x78]`; the patch drops those
+copies and changes their four readers (0x100373e3, 0x10037425, 0x10037472, 0x1003749f) to read
+`[edi+0x34]` / `[edi+0x38]` directly (edi holds the speaker row from 0x10037198 until 0x100376bd, and no
+branch enters the block or jumps back over it) [D]. Measured [C]: Female #2 with voicing 0 and level 20 has
+its vowels 1.4 dB under the plain voice and 3.4 dB above the consonants, vowel periodicity 0.28 (plain 0.73),
+silence -59 dB, peak -3.6 dBFS; the level rises about 1 dB per step. `WHISPER_ASPIRATION` in
+`voiceforge/tv/backend.py` holds the level per stock voice with 3 dB of headroom on the five calibration
+sentences (Male #3 12, Female #2 20, up to 27). A copy whose slot 0 whispers renders slots 1 and 8
+bit-identically to the stock engine (the slot-0 leak above concerns the aspiration offset, which the
+whisper path sets to 0 in unvoiced frames). The code uses only registers and stack slots, so it needs no
+relocation. A loaded DLL is accepted only with the stock block or exactly this patch.
 
 **New modes.** A copy with a new identity installs **next to** the stock engine as an additional SAPI 4
 engine with fresh GUIDs. This is the way to add voices; several such copies can coexist. A VoiceForge

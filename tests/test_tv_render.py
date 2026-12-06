@@ -150,6 +150,29 @@ def h1_h2(x, rate, f0):
     return float(pk(f0) - pk(2 * f0))
 
 
+def vowel_frames(plain, rate, ms=20):
+    """(frames, levels in dB, periodicity) of ``plain`` after a 150 Hz high-pass, and the mask of its vowel
+    frames: periodic (normalised autocorrelation peak above 0.6 at 60-400 Hz) and within 25 dB of the loudest."""
+    fr, e, per = frame_stats(plain, rate, ms)
+    return (per > 0.6) & (e > e.max() - 25)
+
+
+def frame_stats(x, rate, ms=20):
+    X = np.fft.rfft(x)
+    X[np.fft.rfftfreq(len(x), 1.0 / rate) < 150] = 0
+    y = np.fft.irfft(X, len(x))
+    h = int(rate * ms / 1000)
+    fr = y[:len(y) // h * h].reshape(-1, h)
+    e = 10 * np.log10((fr ** 2).mean(axis=1) + 1e-9)
+    lo, hi = int(rate / 400), int(rate / 60)
+    per = []
+    for f in fr:
+        f = f - f.mean()
+        ac = np.correlate(f, f, 'full')[len(f) - 1:]
+        per.append(ac[lo:hi].max() / ac[0] if ac[0] > 1e-9 else 0.0)
+    return fr, e, np.array(per)
+
+
 def rms_db(x):
     return 20 * np.log10(np.sqrt(np.mean(np.asarray(x, float) ** 2)) + 1e-9)
 
@@ -351,9 +374,34 @@ class TruVoiceRenderTest(unittest.TestCase):
         v2, _ = self._vowel({'voice_gain': 4000})
         self.assertGreater(rms_db(v0) - rms_db(v1), 20.0)                       # voicing source switched off
         self.assertTrue(rms_db(v1) < rms_db(v2) < rms_db(v0))
-        x, _ = self.render(SENT, 9, {'voice_gain': 0, 'aspiration': 35})        # the backend's whisper effect
+        x, _ = self.render(SENT, 9, {'voice_gain': 0, 'aspiration': 35})        # aspiration adds noise...
         self.assertGreater(rms_db(x), rms_db(self.render(SENT, 9, {'voice_gain': 0})[0]) + 3.0)
         self.assertLess(np.mean(np.abs(x) >= 32767), 0.001)                    # and it does not clip
+
+    def test_whisper_keeps_the_vowels(self):
+        # regression (round 4): the whisper of rounds 2-3 (voicing 0 + aspiration 28) left the vowels about 34 dB
+        # under the plain voice, because the engine has almost no breath noise in vowels; the whisper patch makes
+        # the noise follow the voicing track, so the vowels keep their level, without any periodicity left
+        plain, r = self.render(SENT, 9)
+        vowel = vowel_frames(plain, r)
+        _, e0, _ = frame_stats(plain, r)
+        old, _ = self.render(SENT, 9, {'voice_gain': 0, 'jitter': 0, 'shimmer': 0, 'aspiration': 28})
+        d = self.base.copy()
+        d.set_params(9, {'voice_gain': 0, 'jitter': 0, 'shimmer': 0, 'aspiration': 20})
+        d.set_whisper(9)
+        pcm, _ = _render(SENT, 9, d)
+        new = pcm.astype(np.float64)
+        n = min(len(plain), len(old), len(new)) // int(r * 0.02)
+        _, eo, _ = frame_stats(old, r)
+        _, en, pn = frame_stats(new, r)
+        m = vowel[:n]
+        self.assertLess(np.median(eo[:n][m] - e0[:n][m]), -20.0)                # the cause: vowels nearly gone
+        self.assertGreater(np.median(en[:n][m] - e0[:n][m]), -6.0)              # the fix: vowels keep their level
+        self.assertLess(np.median(pn[:n][m]), 0.45)                             # ... as noise (plain: about 0.7)
+        self.assertGreater(np.median(frame_stats(plain, r)[2][:n][m]), 0.6)
+        self.assertEqual(int(np.count_nonzero(np.abs(new) >= 32767)), 0)
+        # the other modes of the same patched copy sound exactly as before
+        self.assertTrue(np.array_equal(_render(SENT, 8, d)[0], self.render(SENT, 8)[0].astype(np.int16)))
 
     def test_tilt(self):
         xd, r = self.render(SENT, 0, {'tilt': -100})

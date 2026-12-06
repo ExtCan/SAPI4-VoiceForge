@@ -204,6 +204,57 @@ class TruVoiceDLLTest(unittest.TestCase):
         self.assertEqual(d.modes[0].speaker, 'Peter')
         self.assertFalse(d.modified)
 
+    def test_whisper_patch(self):
+        # round 4: a whispering mode is written with its aspiration negated and the frame builder patched
+        d = self.load()
+        self.assertEqual([m.whisper for m in d.modes], [False] * 10)
+        d.set_params(9, {'voice_gain': 0, 'jitter': 0, 'shimmer': 0, 'aspiration': 20})
+        d.set_whisper(9)
+        self.assertIn('slot 9 whisper: False -> True', d.changes())
+        self.assertIn('slot 9 whispers (frame builder patched)', d.differs_from_stock())
+        self.assertTrue(d.describe()['whisper_patch'])
+        data = d.to_bytes()
+        off = d._off                                          # file offset of a VA
+        row12 = E.ROW_TABLE + E.ROW_STRIDE * 9 + 4 * 12
+        self.assertEqual(struct.unpack_from('<i', data, off(row12))[0], -20)
+        self.assertEqual(data[off(E.WHISPER_BLOCK):off(E.WHISPER_BLOCK) + 41], E._WHISPER_CODE)
+        for va, old, new in E.WHISPER_READS:
+            self.assertEqual(data[off(va):off(va) + 4], new)
+        # only the block, the four reads, slot 9's numbers and the PE checksum differ from the stock file
+        allowed = set(range(off(E.WHISPER_BLOCK), off(E.WHISPER_BLOCK) + 41))
+        for va, _, _ in E.WHISPER_READS:
+            allowed |= set(range(off(va), off(va) + 4))
+        for p in E.PARAMS:
+            va = E.ROW_TABLE + E.ROW_STRIDE * 9 + 4 * p.index if p.where == 'row' else p.va + 4 * 9
+            allowed |= set(range(off(va), off(va) + 4))
+        pe_off = struct.unpack_from('<I', self.data, 0x3c)[0]
+        allowed |= set(range(pe_off + 88, pe_off + 92))
+        diff = [i for i in range(len(data)) if data[i] != self.data[i]]
+        self.assertTrue(diff and set(diff) <= allowed, [hex(i) for i in diff if i not in allowed][:5])
+        back = E.TruVoiceDLL(data, os.path.join(self.tmp, 'w.dll'))
+        self.assertEqual([m.whisper for m in back.modes], [False] * 9 + [True])
+        self.assertEqual(back.modes[9].params['aspiration'], 20)
+        self.assertEqual([m.params for m in back.modes[:9]], [E.stock_params(i) for i in range(9)])
+        # switched off again: the stock code and the plain aspiration come back
+        back.set_whisper(9, False)
+        plain = back.to_bytes()
+        self.assertEqual(plain[off(E.WHISPER_BLOCK):off(E.WHISPER_BLOCK) + 41], E._WHISPER_STOCK)
+        self.assertEqual(struct.unpack_from('<i', plain, off(row12))[0], 20)
+        self.assertFalse(any(m.whisper for m in E.TruVoiceDLL(plain).modes))
+        # copy / reset carry the flag; a whisper needs a level of at least 1
+        d.copy_mode(9, 3)
+        self.assertTrue(d.modes[3].whisper)
+        d.reset_mode(3)
+        self.assertFalse(d.modes[3].whisper)
+        d.set_param(9, 'aspiration', 0)
+        self.assertTrue(any('whisper level' in p for p in d.validate()))
+        self.assertRaises(ValidationError, d.to_bytes)
+        # a frame builder that is neither stock nor the patch is refused
+        bad = bytearray(data)
+        bad[off(E.WHISPER_BLOCK) + 10] ^= 0x01
+        with self.assertRaises(FormatError):
+            E.TruVoiceDLL(bytes(bad))
+
     def test_unknown_build_is_refused(self):
         b = bytearray(self.data)
         off = 0x400 + (0x10037194 - 0x10001000)           # displacement of the speaker-row table reference
