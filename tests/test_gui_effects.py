@@ -21,6 +21,7 @@ from unittest import mock
 
 import numpy as np
 
+from tests import stand_in_stock_voices
 from voiceforge import fx, limits
 from voiceforge.errors import EngineError
 from voiceforge.gui.pages import effects as E
@@ -495,6 +496,10 @@ class TestChainEditor(PageBase):
 
 
 class TestPreview(PageBase):
+    def setUp(self):
+        super().setUp()
+        stand_in_stock_voices(self, self.app.session)     # the renders are mocked: no Sam needed (CI)
+
     def test_voice_list(self):
         p = self.page
         keys = [k for _, k in p._voice_items]
@@ -650,6 +655,10 @@ class TestPreview(PageBase):
 
 
 class TestStaleB(PageBase):
+    def setUp(self):
+        super().setUp()
+        stand_in_stock_voices(self, self.app.session)     # the renders are mocked: no Sam needed (CI)
+
     def test_b_is_marked_out_of_date_and_a_then_b_renders_again(self):
         """Regression (round-3 review): after a preset change, A then B, B Play and B Save still used the
         previous chain's render and the info box still named the old preset."""

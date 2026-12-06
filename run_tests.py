@@ -15,7 +15,8 @@ interpreter or hangs (--timeout) is reported as an error in the table instead of
 The tests use a temporary work folder (tests/__init__.py), shared by the module processes and
 removed at the end; your real VoiceForge work folder is never touched.
 
-Exit code 0 when every selected test passed (skips are fine), 1 otherwise.
+Exit code 0 when every selected test passed (skips are fine), 1 otherwise. On GitHub Actions every
+failure is also written as an error annotation, which the run's summary page shows without a sign-in.
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ import glob
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -94,6 +96,34 @@ def _tail(path: str, n: int = TAIL_LINES) -> list:
     except OSError:
         return []
     return [ln for ln in lines if ln.strip()][-n:]
+
+
+def _gh_escape(text: str, prop: bool = False) -> str:
+    text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+    return text.replace(':', '%3A').replace(',', '%2C') if prop else text
+
+
+def _annotate(test_id: str, tb: str) -> None:
+    """On GitHub Actions (``GITHUB_ACTIONS=true``), also report a failed test as an ``::error`` annotation:
+    the end of its traceback, at the deepest line of this repository it names. The job log needs a sign-in
+    to read; the annotations on the run's summary page do not."""
+    if os.environ.get('GITHUB_ACTIONS') != 'true':
+        return
+    lines = [ln.rstrip() for ln in tb.strip().splitlines() if ln.strip()]
+    where = ''
+    for ln in reversed(lines):
+        m = re.match(r'\s*File "(.+?)", line (\d+)', ln)
+        if not m:
+            continue
+        try:
+            rel = os.path.relpath(os.path.abspath(m.group(1)), HERE)
+        except ValueError:                               # another drive
+            continue
+        if not rel.startswith('..'):
+            where = 'file=%s,line=%s,' % (_gh_escape(rel.replace(os.sep, '/'), True), m.group(2))
+            break
+    print('::error %stitle=%s::%s' % (where, _gh_escape(test_id, True), _gh_escape('\n'.join(lines[-8:]))),
+          flush=True)
 
 
 def _run_isolated(module: str, verbose: bool, failfast: bool, timeout: float) -> tuple:
@@ -219,6 +249,7 @@ def main(argv=None) -> int:
             if kind == 'import':
                 rows.append((m, 0, 0, 1, 0, 0.0))
                 print('%-24s %s' % (m, bad[0][1]), flush=True)
+                _annotate('tests.' + m, bad[0][1])
                 total_failed = True
                 if args.failfast:
                     break
@@ -229,6 +260,7 @@ def main(argv=None) -> int:
             except Exception as e:                       # import error = a failed module
                 rows.append((m, 0, 0, 1, 0, 0.0))
                 print('%-24s IMPORT ERROR: %s' % (m, e), flush=True)
+                _annotate('tests.' + m, 'IMPORT ERROR: %s' % e)
                 total_failed = True
                 if args.failfast:
                     break
@@ -247,6 +279,8 @@ def main(argv=None) -> int:
             keep = TAIL_LINES + 2 if tb.startswith('Last output of the process') else 12
             print('  --- %s\n%s' % (test_id, '\n'.join('      ' + line for line in tb.strip().splitlines()[-keep:])),
                   flush=True)
+            if not test_id.startswith('output of '):
+                _annotate(test_id, tb)
         if fail or err:
             total_failed = True
             if args.failfast:

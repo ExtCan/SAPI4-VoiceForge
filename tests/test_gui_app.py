@@ -120,6 +120,8 @@ class TestAppStructure(GuiBase):
         self.pump()
         miss = missing_tooltips(self.root)
         self.assertEqual(miss, [], 'controls without a tooltip:\n' + '\n'.join('%s %s' % m for m in miss))
+        if not _have_stock():      # CI: the Microsoft-voice pages say they cannot open Mary; nothing else
+            self.app.errors[:] = [e for e in self.app.errors if 'stock voice' not in e['message']]
         self.assertNoErrors()
 
     def test_dialogs_have_tooltips(self):

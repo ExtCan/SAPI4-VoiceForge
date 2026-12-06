@@ -799,9 +799,9 @@ class TestRound3Commands(CLITestCase):
         self.assertIn('crash', d['tiers'])
         limits.set_extreme(False)
         self.fails('limits', 'nosuchengine', contains='unknown engine')
-        # a design past the normal limits needs --extreme
-        self.fails('design', 'sam', '--pitch', '8', '--dry-run', contains='extreme mode allows')
+        # a design past the normal limits needs --extreme (checked on Sam: not without the stock voices)
         if HAVE_STOCK:
+            self.fails('design', 'sam', '--pitch', '8', '--dry-run', contains='extreme mode allows')
             out = self.ok('--extreme', 'design', 'sam', '--pitch', '8', '--dry-run')
             self.assertIn('extreme = True', out)
 

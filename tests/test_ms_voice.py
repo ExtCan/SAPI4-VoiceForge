@@ -33,6 +33,14 @@ def stock(v):
     return copy.deepcopy(_CACHE[v])
 
 
+def stock_file(v, cfg=False):
+    """The path of a stock voice's .vce (or .cfg); skips the test where the stock voices are missing (CI)."""
+    try:
+        return paths.stock_ms_cfg(v) if cfg else paths.stock_ms_voice(v)
+    except (FileNotFoundError, KeyError):
+        raise unittest.SkipTest('stock MS voices not found (set VOICEFORGE_PACK)')
+
+
 def original_streams(v):
     return (cfb.CompoundFile.open(paths.stock_ms_voice(v)).streams(),
             cfb.CompoundFile.open(paths.stock_ms_cfg(v)).streams())
@@ -96,10 +104,10 @@ class TestLoadAndStreams(unittest.TestCase):
         self.assertEqual(d['variants'][2]['effects'][0][:8], 'reverb 3')
 
     def test_cfg_options(self):
-        v = MSVoice.load(paths.stock_ms_voice('mike'), cfg=None)
+        v = MSVoice.load(stock_file('mike'), cfg=None)
         self.assertEqual(v.variants, [])
         self.assertIsNone(v.to_cfg_bytes())
-        v = MSVoice.load(paths.stock_ms_voice('mike'), cfg=paths.stock_ms_cfg('mary'))
+        v = MSVoice.load(stock_file('mike'), cfg=stock_file('mary', cfg=True))
         self.assertEqual(len(v.variants), 7)
         self.assertTrue(any('does not match' in e for e in errors(v.validate())))
 
@@ -107,7 +115,7 @@ class TestLoadAndStreams(unittest.TestCase):
         with self.assertRaises(FormatError):
             MSVoice.from_streams({'VcHeader': b'\0' * 2296})
         with self.assertRaises(FormatError):
-            MSVoice.load(paths.stock_ms_cfg('mary'))
+            MSVoice.load(stock_file('mary', cfg=True))
 
 
 class TestIdentityAndClone(unittest.TestCase):

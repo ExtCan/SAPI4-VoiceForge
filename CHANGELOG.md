@@ -29,6 +29,15 @@ All notable changes to VoiceForge are listed here. The format follows
   *3 Voice & render* are one under the other; **♪ Sing**, **Cancel** and the progress stay at the
   bottom of the window.
 
+### Fixed
+
+* **The GitHub CI fast tests failed since 1.0.0**, on all three Python versions. Twelve tests used the
+  stock Microsoft voices (Sam, Mary, Mike) without checking for them: a PC with the Microsoft engine
+  installed has them even without the pack, a clean runner has neither. They now skip there, and the
+  Effects and Sing page tests, whose renders are mocked, use a stand-in for the voice
+  (`tests.stand_in_stock_voices`). `run_tests.py` also writes every failure as a GitHub error
+  annotation, which the run's summary page shows without a sign-in (the log needs one).
+
 ## [1.1.0] - 2026-12-06
 
 New laughing, crying and deranged effects, live in MS Agent through Fantasia X, and two fixes

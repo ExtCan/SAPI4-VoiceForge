@@ -127,6 +127,26 @@ class TestMain(unittest.TestCase):
             self.run_main('wavio', '--no-isolate')
         self.assertFalse(iso.called)
 
+    def test_github_annotations(self):
+        """On GitHub Actions each failed test is also an ::error annotation (the summary page shows those
+        without a sign-in; the log does not), at the deepest repository line of its traceback."""
+        tb = ('Traceback (most recent call last):\n  File "%s", line 7, in test_x\n    self.assertEqual(1, 2)\n'
+              'AssertionError: 1 != 2 : 50%%, done' % os.path.join(run_tests.HERE, 'tests', 'test_gui_manual.py'))
+        bad = [('tests.test_gui_manual.T.test_x', tb), ('output of tests.test_gui_manual', 'Last output: x')]
+        notes = {}
+        for env in ('true', ''):
+            with mock.patch.object(run_tests, '_run_isolated', return_value=(1, 1, 0, 0, bad, None)), \
+                    mock.patch.dict(os.environ, {'GITHUB_ACTIONS': env}):
+                rc, out = self.run_main('gui_manual')
+            self.assertEqual(rc, 1)
+            notes[env] = [ln for ln in out.splitlines() if ln.startswith('::error')]
+        self.assertEqual(notes[''], [])                                           # only on GitHub
+        self.assertEqual(len(notes['true']), 1)                                   # not the process output
+        note = notes['true'][0]
+        self.assertTrue(note.startswith('::error file=tests/test_gui_manual.py,line=7,'
+                                        'title=tests.test_gui_manual.T.test_x::Traceback'), note)
+        self.assertIn('%0AAssertionError: 1 != 2 : 50%25, done', note)            # one line, escaped
+
     def test_tests_never_use_the_real_work_folder(self):
         """tests/__init__.py points VOICEFORGE_WORK at a temporary folder (round-3 release review:
         test_studio filled %LOCALAPPDATA%\\VoiceForge\\install-staging on every run)."""

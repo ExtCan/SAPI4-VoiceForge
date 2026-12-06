@@ -87,6 +87,40 @@ def pack_missing() -> bool:
 needs_pack = _unittest.skipIf(pack_missing(), 'needs the MS Agent voice pack (VOICEFORGE_PACK)')
 
 
+def stock_voices_missing() -> bool:
+    """True when the stock Microsoft voices (Sam, Mary, Mike) cannot be found: neither the extracted pack
+    nor an installed Microsoft engine has them (CI). A PC with the engine installed has them even
+    without the pack, so test with this, not with :func:`pack_missing`, before using them."""
+    try:
+        from voiceforge import paths
+        for name in ('sam', 'mary', 'mike'):
+            paths.stock_ms_voice(name)
+        return False
+    except Exception:
+        return True
+
+
+#: Whether the stock Microsoft voices are missing in this test process (see :func:`stock_voices_missing`).
+STOCK_VOICES_MISSING = stock_voices_missing()
+
+
+def stand_in_stock_voices(test: _unittest.TestCase, session) -> None:
+    """For page tests whose renders are mocked: when the stock voices are missing (CI), let
+    ``session.voice_for('stock:<name>')`` give a made-up ``<name>.vce`` path (what it returns for a stock
+    voice) instead of failing, until the test ends. Nothing changes where the voices exist."""
+    if not STOCK_VOICES_MISSING:
+        return
+    from unittest import mock
+    real = session.voice_for
+
+    def voice_for(ref):
+        ref = str(ref)
+        return '%s.vce' % ref.split(':', 1)[1] if ref.startswith('stock:') else real(ref)
+    patch = mock.patch.object(session, 'voice_for', side_effect=voice_for)
+    patch.start()
+    test.addCleanup(patch.stop)
+
+
 def streaming_chain(chain: list) -> list:
     """``chain`` with every emotion style (voiceforge.fx.emotion: whole-line, longer output) switched
     to the classic one, the streaming 1.0.0 effect of the same length; an effect without a classic

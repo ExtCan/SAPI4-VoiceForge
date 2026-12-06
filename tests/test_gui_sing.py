@@ -20,6 +20,7 @@ from unittest import mock
 
 import numpy as np
 
+from tests import stand_in_stock_voices
 from voiceforge import sing
 from voiceforge.errors import VoiceForgeError
 from voiceforge.gui.pages import sing as S
@@ -345,6 +346,10 @@ class TestMelody(PageBase):
 
 
 class TestLyricsAndRender(PageBase):
+    def setUp(self):
+        super().setUp()
+        stand_in_stock_voices(self, self.app.session)     # the renders are mocked: no Mary needed (CI)
+
     def test_syllable_preview(self):
         p = self.page
         p.notation.set('C4/4 D4/4 E4/4 F4/4 G4/4')
@@ -497,6 +502,10 @@ class TestLyricsAndRender(PageBase):
 
 
 class TestThreadedRender(PageBase):
+    def setUp(self):
+        super().setUp()
+        stand_in_stock_voices(self, self.app.session)     # the render is mocked: no Mary needed (CI)
+
     def test_progress_bar_and_cancel(self):
         """In the real program the render runs in a thread: the page's own bar follows its progress and
         Cancel stops it without an error message."""
