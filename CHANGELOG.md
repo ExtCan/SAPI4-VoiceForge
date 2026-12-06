@@ -6,6 +6,43 @@ All notable changes to VoiceForge are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+* **New laughing, crying and deranged effects.** In 1.0.0, Laughing, Hysterical, Crying and
+  Deranged were a pitch and loudness wobble on the same speech. They now act it out over the whole
+  line, with laughs, sobs, sniffles and breaths made from the voice's own syllables. A new
+  **Laughter** effect and a **Style** choice on the other three give 12 styles:
+  * Laughter: *between words*, *through words*, *belly laugh*.
+  * Hysterical: *losing it*, *giggle fit*, *wheezing*.
+  * Crying: *sobbing*, *tearful*, *bawling*.
+  * Deranged: *unhinged*, *creepy*, *manic*.
+
+  Each style has a preset, and **Intensity** goes from 0 to 150 %. The line gets longer.
+  `fx.apply_ex` returns the position map that moves the word and mouth timings with it; the
+  Effects page uses it for LWV export and Speak in MS Agent.
+* **Fantasia X 1.2.0 plays the styles live.** A chain with a style holds each line until the
+  engine has finished it, then plays it with the laughs and sobs. Bookmarks and mouth positions
+  move with the words. Such a line starts 0.1 to 0.5 s later. The C library (fxdsp 1.2.0) has the
+  styles and a whole-utterance API (`fx_chain_utterance`, `fx_chain_map_pos` and others); its
+  output is within 1 LSB of the Python engine.
+* **Syllable kits.** The first time a style is previewed or the Fantasia X install scripts are
+  written, VoiceForge records the voice's "hah", "hee", "huh" and other syllables: 40 short renders
+  through FantasiaX.dll, about ten seconds, once per voice. It keeps them in
+  `<work>\fantasiax\kits`, and the Fantasia X install copies them to its `kits` folder. A mode can
+  name its own kit (`kit` in FantasiaX.json). The fast and C previews use the same kit, so they
+  sound like Fantasia X.
+
+### Changed
+
+* The presets **Laughing**, **Hysterical**, **Crying** and **Deranged** now play the new styles
+  (between words, losing it, sobbing, unhinged).
+  * The 1.0.0 sounds are kept as the presets **Laughing (1.0)**, **Hysterical (1.0)**,
+    **Crying (1.0)** and **Deranged (1.0)**.
+  * The 1.0.0 effects are kept as the **classic** style, so chains saved with 1.0.0 and installed
+    Fantasia X voices sound as before.
+  * The Fantasia X starter voices with these presets (Mary Laughing, Mike Deranged, Genie
+    Hysterical) use the new styles. Their names and TTSModeIDs are unchanged.
+
 ### Fixed
 
 * **MS Agent made every VoiceForge voice sound bitcrushed.** Agent plays a sound file with word marks

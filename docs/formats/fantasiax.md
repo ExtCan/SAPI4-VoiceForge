@@ -80,9 +80,12 @@ UTF-8, an optional BOM is skipped.
 * A kit is a recording of the engine's voice, so it never ships: VoiceForge renders it on the
   user's machine through FantasiaX.dll without effects (40 short renders, about ten seconds, once
   per base voice) when a mode with an emotion style is previewed or its install scripts are
-  written, and keeps it in `<work>\fantasiax\kits\<voice>-<hash>.vfkit`. The working file does
-  not need `kit`; previews name the kit with an absolute path and the install with
-  `kits\<file>` (section 4.3).
+  written, and keeps it in `<work>\fantasiax\kits\<voice>-<hash>.vfkit`. The hash covers the
+  engine kind and CLSID, the mode GUID and the content of a private base engine (`base.dll` and,
+  for msttssyn, the `.vce`/`.cfg` voices of its folder), so an edited voice gets a new kit and a
+  voice staged in another folder finds its kit again. The working file does not need `kit`;
+  previews name the kit with an absolute path and the install with `kits\<file>` (section 4.3).
+  The Effects page's fast and C previews give the same kit to `fx.apply_ex` / `native.apply_ex`.
 * Invalid modes are skipped (and logged); a duplicate `mode_guid` keeps the first.
   `voiceforge.fantasiax.FantasiaXConfig.problems()` reports everything the DLL would skip, plus
   effect parameters outside their (extreme) range.

@@ -51,7 +51,8 @@ log = logging.getLogger('voiceforge.gui.pages.effects')
 __all__ = ['EffectsPage', 'HELP_TOPIC', 'fit_notebook_to_tab', 'param_kind', 'format_value', 'entry_summary', 'entry_label',
            'chain_problems', 'chain_label', 'active_chain', 'preset_tooltip', 'events_timeline', 'voice_choices',
            'split_key', 'tv_base_key', 'lh_base_key', 'DryRender', 'render_dry', 'apply_route', 'agent_timeout',
-           'agent_characters', 'ROUTES', 'EVENT_PRESETS']
+           'agent_characters', 'ROUTES', 'EVENT_PRESETS', 'preview_base', 'render_fantasiax', 'preview_kit', 'apply_route_ex',
+           'map_timeline', 'NO_KIT', 'KIT_PROGRESS']
 
 #: manual topic of this page (voiceforge/gui/manual/15-effects-and-fantasia-x.md)
 HELP_TOPIC = 'effects-and-fantasia-x'
@@ -68,17 +69,20 @@ EVENT_PRESETS: Tuple[str, ...] = ('Laughing (1.0)', 'Hysterical (1.0)', 'Crying 
 ROUTES: Tuple[Tuple[str, str, str], ...] = (
     ('numpy', 'VoiceForge effects (fast)',
      'VoiceForge\'s own effects run on the voice the engine spoke. Fast (well under a second) and on any '
-     'computer; for most presets they match the live effects closely. The event-driven presets (%s) are '
-     'different: here they follow the words of this render, while live in MS Agent they run on their own clock, '
-     'so what Agent plays differs. For an exact preview of those, use "Fantasia X DLL (exactly as live)".'
-     % ', '.join(EVENT_PRESETS)),
+     'computer; for most presets they match the live effects closely. The laughing, crying and deranged styles '
+     'match too: they use the voice\'s own syllables, recorded once per voice through FantasiaX.dll (about ten '
+     'seconds the first time). The event-driven presets (%s) are different: here they follow the words of this '
+     'render, while live in MS Agent they run on their own clock, so what Agent plays differs. For an exact '
+     'preview of those, use "Fantasia X DLL (exactly as live)".' % ', '.join(EVENT_PRESETS)),
     ('native', 'fxdsp C library (the live code)',
      'The C effect library that is inside Fantasia X runs on the engine render (64-bit test build). It matches '
      'what MS Agent plays, except the event-driven presets, which follow the word timings of this render here.'),
     ('fantasiax', 'Fantasia X DLL (exactly as live)',
      'The real FantasiaX.dll speaks the line: the original engine runs underneath and the effects run live on '
      'its audio, exactly as MS Agent will hear it after the install. Nothing is installed for this. Takes about '
-     'a second; event-driven effects (sing, laugh, boing) use their own clocks live, as in Agent.'),
+     'a second; event-driven effects (sing, boing and the 1.0 presets) use their own clocks live, as in Agent. '
+     'With a laughing, crying or deranged style Fantasia X waits for the whole line, so it starts 0.1-0.5 s '
+     'later.'),
 )
 
 #: one-line help shown under the Fantasia X tab
@@ -520,6 +524,26 @@ def apply_route(route: str, dry: DryRender, chain: Sequence[dict], seed: int = 1
     return np.asarray(_fx().apply(dry.pcm, dry.rate, act, events=dry.events or None, seed=seed), np.int16)
 
 
+def apply_route_ex(route: str, dry: DryRender, chain: Sequence[dict], seed: int = 1,
+                   kit: Optional[str] = None) -> Tuple[np.ndarray, Any]:
+    """:func:`apply_route` that also returns the position map of B (dry sample -> B sample) when an
+    emotion style makes the line longer, else None. ``kit``: the voice's syllable kit for the styles
+    (:func:`preview_kit`)."""
+    act = active_chain(chain)
+    fx = _fx()
+    if not act or not fx.changes_length(act):
+        return apply_route(route, dry, act, seed), None
+    if route == 'native':
+        from ...fx import native
+        if not native.available():
+            raise EngineError('the fxdsp C library (tools/fantasiax/fxdsp/fxdsp64.dll) is not built; choose '
+                              '"VoiceForge effects" or build it (needs MSVC)')
+        y, pm = native.apply_ex(np.asarray(dry.pcm, np.int16), dry.rate, act, dry.events or None, seed=seed, kit=kit)
+        return np.asarray(y, np.int16), pm
+    y, pm = fx.apply_ex(np.asarray(dry.pcm, np.float64) / 32768.0, dry.rate, act, dry.events or None, seed=seed, kit=kit)
+    return np.asarray(fx.to_int16(y), np.int16), pm
+
+
 def _stage_ms_voice(voice: Any) -> Tuple[Any, str]:
     """Save an MS voice next to a private copy of msttssyn.dll (that copy speaks the voices of its own
     folder) for a Fantasia X preview; returns (BaseVoice, folder to delete afterwards)."""
@@ -550,38 +574,92 @@ def _stage_ms_voice(voice: Any) -> Tuple[Any, str]:
         raise
 
 
-def render_fantasiax(kind: str, value: str, source: Any, stock: Optional[str], text: str, chain: Sequence[dict],
-                     seed: int = 1):
-    """Speak ``text`` through the real FantasiaX.dll with a temporary mode (base voice + ``chain``);
-    returns the :class:`voiceforge.engines.sapi4.RenderResult`. Nothing is installed."""
+def preview_base(kind: str, value: str, source: Any, stock: Optional[str]) -> Tuple[Any, Optional[str]]:
+    """The Fantasia X base voice of a previewed voice: (BaseVoice, folder to delete afterwards or None).
+    A Microsoft voice of your own is staged next to a private msttssyn.dll (:func:`_stage_ms_voice`)."""
     from ... import fantasiax as FX
-    staged = None
+    if kind == 'ms':
+        if not stock:
+            return _stage_ms_voice(source)
+        k: Optional[str] = stock
+    elif kind == 'truvoice':
+        k = tv_base_key(value)
+        if not k:
+            raise EngineError('TruVoice mode %r has no Fantasia X base' % value)
+    else:
+        k = lh_base_key(value)
+        if not k:
+            raise EngineError('TTS3000 voice %r has no Fantasia X base' % value)
+    base = FX.stock_base(k)
+    return FX.BaseVoice(base['kind'], base['mode_guid'], clsid=base.get('clsid')), None
+
+
+def render_fantasiax(kind: str, value: str, source: Any, stock: Optional[str], text: str, chain: Sequence[dict],
+                     seed: int = 1, progress: Optional[Callable[[int, int], None]] = None):
+    """Speak ``text`` through the real FantasiaX.dll with a temporary mode (base voice + ``chain``);
+    returns the :class:`voiceforge.engines.sapi4.RenderResult`. Nothing is installed. An emotion style
+    renders the voice's syllable kit first when it has none (once per voice, ``progress(done, total)``)."""
+    from ... import fantasiax as FX
+    bv, staged = preview_base(kind, value, source, stock)
     try:
-        if kind == 'ms':
-            if stock:
-                base = FX.stock_base(stock)
-                bv = FX.BaseVoice(base['kind'], base['mode_guid'], clsid=base.get('clsid'))
-            else:
-                bv, staged = _stage_ms_voice(source)
-        elif kind == 'truvoice':
-            k = tv_base_key(value)
-            if not k:
-                raise EngineError('TruVoice mode %r has no Fantasia X base' % value)
-            base = FX.stock_base(k)
-            bv = FX.BaseVoice(base['kind'], base['mode_guid'], clsid=base.get('clsid'))
-        else:
-            k = lh_base_key(value)
-            if not k:
-                raise EngineError('TTS3000 voice %r has no Fantasia X base' % value)
-            base = FX.stock_base(k)
-            bv = FX.BaseVoice(base['kind'], base['mode_guid'], clsid=base.get('clsid'))
         name = 'VoiceForge preview (Fantasia X)'
         mode = FX.FantasiaXMode(mode_guid=FX.mode_guid_for(bv.mode_guid, name), name=name, base=bv,
                                 chain=active_chain(chain), seed=int(seed) & 0xFFFFFFFF)
-        return FX.render(mode, text, events=True)
+        return FX.render(mode, text, events=True, kit_progress=progress)
     finally:
         if staged:
             shutil.rmtree(staged, ignore_errors=True)
+
+
+#: what the emotion styles do without the voice's syllable kit
+NO_KIT = 'the laughs and sobs use the line\'s own vowels, so they sound different from Fantasia X'
+#: progress line while a voice's syllable kit is rendered (done, total)
+KIT_PROGRESS = 'recording the voice\'s syllables for the laughs and sobs (once per voice): %d of %d'
+
+
+def preview_kit(kind: str, value: str, source: Any, stock: Optional[str],
+                progress: Optional[Callable[[int, int], None]] = None) -> Tuple[Optional[str], str]:
+    """The syllable kit of a previewed voice, so the emotion styles of the fast and C routes sound as
+    Fantasia X plays them: the kit VoiceForge rendered for the voice, else rendered now through
+    FantasiaX.dll (once per voice, about ten seconds; ``progress(done, total)``). Returns (path, '');
+    (None, why) when the voice has no Fantasia X base or FantasiaX.dll is not built (it is not built for
+    this). Runs the engines: call it in a worker."""
+    from ... import fantasiax as FX
+    try:
+        bv, staged = preview_base(kind, value, source, stock)
+    except (VoiceForgeError, OSError) as e:
+        return None, 'no syllable kit for this voice (%s): %s.' % (e, NO_KIT)
+    try:
+        kit = FX.base_kit(bv)
+        if kit:
+            return kit, ''
+        if not FX.dll_path(build=False):
+            return None, ('the voice\'s syllables are recorded through FantasiaX.dll, which is not built yet: %s. '
+                          'Preview once with "Fantasia X DLL" to build it.' % NO_KIT)
+        return FX.ensure_kit(bv, progress=progress), ''
+    except (VoiceForgeError, OSError) as e:
+        return None, 'no syllable kit (%s): %s.' % (e, NO_KIT)
+    finally:
+        if staged:
+            shutil.rmtree(staged, ignore_errors=True)
+
+
+def map_timeline(timeline: dict, posmap: Any, frames: int) -> dict:
+    """An LWV timeline (positions in samples of the dry line) moved through the position map of an
+    emotion style, as Fantasia X moves the mouth events live: each phone and word starts where its
+    sound landed in the longer line, and inserted laughs and sobs keep the mouth of the phone before
+    them."""
+    out = dict(timeline)
+    frames = int(frames)
+    for k in ('phones', 'words'):
+        items = []
+        for d in timeline.get(k) or []:
+            e = dict(d)
+            e['start'] = max(0, min(frames, int(posmap.map_pos(int(d['start'])))))
+            e['end'] = max(e['start'], min(frames, int(posmap.map_pos(int(d['end'])))))
+            items.append(e)
+        out[k] = items
+    return out
 
 
 def fit_notebook_to_tab(nb: ttk.Notebook, interval: int = 300) -> Callable[[], None]:
@@ -675,6 +753,7 @@ class EffectsPage(Page):
         self.wet: Optional[np.ndarray] = None
         self.wet_rate = 22050
         self.wet_key: Optional[str] = None
+        self.wet_map: Any = None                        # position map of B when an emotion style made it longer
         self.wet_info: List[str] = []
         self._b_stale = False                           # B shown greyed out: the settings changed since
         self._dry_cache: Dict[str, DryRender] = {}
@@ -1329,30 +1408,43 @@ class EffectsPage(Page):
         dkey = json.dumps([key, text, id(source) if kind == 'ms' and not isinstance(source, str) else source])
         cached = self._dry_cache.get(dkey)
         pkey = self._preview_key()
+        longer = bool(chain) and _fx().changes_length(chain)     # an emotion style: laughs and sobs added
 
         def work(job):
+            def kit_progress(done: int, total: int) -> None:
+                job.progress(done / float(total or 1), KIT_PROGRESS % (done, total))
             job.progress(None, 'speaking the line (A)')
             dry = cached or render_dry(kind, value, source, text)
             job.check()
             notes: List[str] = []
+            pm = None
             if route == 'fantasiax':
                 job.progress(None, 'speaking through Fantasia X (B)')
-                r = render_fantasiax(kind, value, source, stock, text, chain, seed)
+                r = render_fantasiax(kind, value, source, stock, text, chain, seed, progress=kit_progress)
                 wet, rate = np.asarray(r.pcm, np.int16), int(r.rate)
-                if rate != dry.rate or abs(len(wet) - len(dry.pcm)) > rate // 10:
+                if rate != dry.rate or (abs(len(wet) - len(dry.pcm)) > rate // 10 and not longer):
                     notes.append('Fantasia X gave %.2f s at %d Hz (A: %.2f s at %d Hz)'
                                  % (len(wet) / float(rate), rate, dry.seconds, dry.rate))
             else:
+                kit = None
+                if longer:
+                    job.progress(None, 'finding the voice\'s syllables for the laughs and sobs')
+                    kit, why = preview_kit(kind, value, source, stock, progress=kit_progress)
+                    if why:
+                        notes.append(why)
+                    job.check()
                 job.progress(None, 'applying the effects (B)')
-                wet, rate = apply_route(route, dry, chain, seed), dry.rate
-            return dry, wet, rate, notes
+                wet, pm = apply_route_ex(route, dry, chain, seed, kit=kit)
+                rate = dry.rate
+            return dry, wet, rate, notes, pm
 
         def done(res) -> None:
-            dry, wet, rate, notes = res
+            dry, wet, rate, notes, pm = res
             if len(self._dry_cache) > 8:
                 self._dry_cache.clear()
             self._dry_cache[dkey] = dry
             self.dry, self.wet, self.wet_rate, self.wet_key = dry, wet, rate, pkey
+            self.wet_map = pm
             self.wet_info = notes
             self._show_preview(route)
             if play:
@@ -1426,9 +1518,12 @@ class EffectsPage(Page):
 
     # ------------------------------------------------------------------ MS Agent and LWV
     def lwv_timeline(self) -> Optional[dict]:
-        """The lip-sync timeline of B: the engine's phones and words (effects keep the timing), else None."""
+        """The lip-sync timeline of B: the engine's phones and words (effects keep the timing; an emotion
+        style's longer line moves them through its position map), else None."""
         if self.dry is None or self.dry.timeline is None or self.wet is None:
             return None
+        if self.wet_map is not None and self.wet_rate == self.dry.rate:
+            return map_timeline(self.dry.timeline, self.wet_map, len(self.wet))
         if self.wet_rate != self.dry.rate or abs(len(self.wet) - len(self.dry.pcm)) > self.dry.rate // 4:
             return None
         return self.dry.timeline
@@ -1996,7 +2091,8 @@ class EffectsPage(Page):
             # (about ten seconds), then copied by the install
             try:
                 FX.ensure_kits(cfg, progress=lambda d, t: job.progress(
-                    d / float(t or 1), 'rendering the syllable kits of the voices (once): %d of %d' % (d, t)))
+                    d / float(t or 1), 'recording the voices\' syllables for the laughs and sobs (once per voice): '
+                                       '%d of %d' % (d, t)))
             except (VoiceForgeError, OSError) as e:      # the plan then warns about each voice without a kit
                 job.progress(None, 'no syllable kits: %s' % e)
             job.progress(None, 'planning the install')

@@ -213,6 +213,10 @@ the user, who judges them by ear before the rest is built. Measurements alone ar
 2. **Effects page:** the effect chain and the preview on one tab.
 3. **Redo Hysterical, Laughter, Crying and Deranged.** Today they sound like a tremolo on the same
    speech. Rebuild them from real laughing and sobbing sounds, breaths, rhythm and intonation.
+   **Done 2026-12-06:** 12 styles (three per effect, plus *classic* = the 1.0.0 sound), each
+   approved by ear. They are in Python (`voiceforge/fx/emotion/`), in C (fxdsp 1.2.0) and live in
+   Fantasia X 1.2.0, with laughs and sobs made from each voice's own syllables (kits). See
+   CHANGELOG.md [Unreleased].
 4. **MS Agent characters sound bitcrushed.** The cause is unknown. Reproduce it first, then check:
    * the LWV path;
    * sample-rate and bit-depth conversion;

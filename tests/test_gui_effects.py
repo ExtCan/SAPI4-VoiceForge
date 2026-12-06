@@ -22,6 +22,7 @@ from unittest import mock
 import numpy as np
 
 from voiceforge import fx, limits
+from voiceforge.errors import EngineError
 from voiceforge.gui.pages import effects as E
 
 FAST = os.environ.get('VOICEFORGE_FAST') == '1'
@@ -209,6 +210,78 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual((z.dtype, len(z)), (np.int16, len(d.pcm)))
         self.assertTrue(np.array_equal(E.apply_route('native', d, [{'effect': 'echo'}], 1),
                                        fx.apply(d.pcm, d.rate, [{'effect': 'echo'}], seed=1)))
+
+    def test_emotion_style_routes_kit_and_timeline(self):
+        """An emotion style makes B longer: apply_route_ex returns the position map, uses the voice's
+        kit, and the LWV timeline follows the words through the map."""
+        d = fake_dry()
+        y0, none = E.apply_route_ex('numpy', d, [{'effect': 'echo'}], 1)
+        self.assertIsNone(none)
+        self.assertTrue(np.array_equal(y0, E.apply_route('numpy', d, [{'effect': 'echo'}], 1)))
+        chain = [{'effect': 'laughter', 'style': 'between words'}]
+        y, pm = E.apply_route_ex('numpy', d, chain, 3)
+        self.assertEqual(y.dtype, np.int16)
+        self.assertGreater(len(y), len(d.pcm))
+        self.assertTrue(np.array_equal(y, fx.apply(d.pcm, d.rate, chain, events=d.events, seed=3)))
+        from voiceforge.fx.emotion.kit import KIT_PITCHES, KIT_SYLLABLES, Kit
+        from voiceforge.fx import measure as M
+        kit = Kit(d.rate)
+        for syl, _ in KIT_SYLLABLES[:4]:
+            for p in KIT_PITCHES[:2]:
+                kit.add(syl, p, M.synth_vowel(d.rate, p * 0.9, 0.22), p * 0.9)
+        tmp = tempfile.mkdtemp(prefix='vf_kit_')
+        self.addCleanup(shutil.rmtree, tmp, True)
+        path = os.path.join(tmp, 'voice.vfkit')
+        kit.save(path)
+        yk, _ = E.apply_route_ex('numpy', d, chain, 3, kit=path)
+        self.assertFalse(len(yk) == len(y) and np.array_equal(yk, y))             # the kit's laughs
+        tl = E.map_timeline(d.timeline, pm, len(y))
+        for k in ('phones', 'words'):
+            self.assertEqual(len(tl[k]), len(d.timeline[k]))
+            for a, b in zip(d.timeline[k], tl[k]):
+                self.assertEqual(b['start'], min(len(y), pm.map_pos(a['start'])))
+                self.assertLessEqual(b['start'], b['end'])
+                self.assertLessEqual(b['end'], len(y))
+        self.assertEqual([w['text'] for w in tl['words']], ['Hello', 'there'])
+        from voiceforge.fx import native
+        if not native.available():
+            self.skipTest('fxdsp64.dll not built')
+        z, pmc = E.apply_route_ex('native', d, chain, 3, kit=path)                # parity: tests/test_fx_parity.py
+        self.assertEqual(len(z), len(yk))
+        self.assertLessEqual(int(np.max(np.abs(z.astype(np.int64) - yk.astype(np.int64)))), 1)
+        self.assertEqual(pmc.map_pos(len(d.pcm) // 2), E.apply_route_ex('numpy', d, chain, 3, kit=path)[1].map_pos(len(d.pcm) // 2))
+
+    def test_preview_kit(self):
+        from voiceforge import fantasiax as FX
+        with mock.patch.object(FX, 'base_kit', return_value='C:\\kits\\sam.vfkit') as bk:
+            self.assertEqual(E.preview_kit('ms', 'Sam', None, 'sam'), ('C:\\kits\\sam.vfkit', ''))
+        self.assertEqual(bk.call_args[0][0].mode_guid, FX.stock_base('sam')['mode_guid'])
+        with mock.patch.object(FX, 'base_kit', return_value=None), \
+                mock.patch.object(FX, 'dll_path', return_value=None), \
+                mock.patch.object(FX, 'ensure_kit') as ek:
+            kit, why = E.preview_kit('ms', 'Sam', None, 'sam')
+        self.assertIsNone(kit)
+        self.assertIn('not built yet', why)
+        self.assertIn(E.NO_KIT, why)
+        ek.assert_not_called()
+        seen = []
+        with mock.patch.object(FX, 'base_kit', return_value=None), \
+                mock.patch.object(FX, 'dll_path', return_value='C:\\x\\FantasiaX.dll') as dp, \
+                mock.patch.object(FX, 'ensure_kit', return_value='C:\\kits\\new.vfkit') as ek:
+            self.assertEqual(E.preview_kit('ms', 'Sam', None, 'sam', progress=lambda d, t: seen.append(d)),
+                             ('C:\\kits\\new.vfkit', ''))
+        self.assertEqual(dp.call_args[1], {'build': False})                      # never builds the DLL for this
+        ek.call_args[1]['progress'](3, 40)
+        self.assertEqual(seen, [3])
+        with mock.patch.object(FX, 'base_kit', return_value=None), \
+                mock.patch.object(FX, 'dll_path', return_value='C:\\x\\FantasiaX.dll'), \
+                mock.patch.object(FX, 'ensure_kit', side_effect=EngineError('the engine is gone')):
+            kit, why = E.preview_kit('ms', 'Sam', None, 'sam')
+        self.assertIsNone(kit)
+        self.assertIn('the engine is gone', why)
+        kit, why = E.preview_kit('tts3000', 'No such voice', None, None)
+        self.assertIsNone(kit)
+        self.assertIn('no syllable kit for this voice', why)
 
     def test_manual_topic(self):
         from voiceforge.gui import manual
@@ -534,6 +607,46 @@ class TestPreview(PageBase):
         p.set_chain([{'effect': 'vibrato', 'depth': 99999}])
         p.preview()
         self.assertIn('problems', self.app.errors[-1]['message'])
+
+    def test_emotion_style_preview_uses_the_kit_and_moves_the_mouth(self):
+        p = self.page
+        p.load_preset('Laughing')
+        p.set_route('numpy')
+        p._dry_cache.clear()
+        dry = fake_dry()
+        with mock.patch.object(E, 'render_dry', return_value=dry), \
+                mock.patch.object(E, 'preview_kit', return_value=(None, 'no kit in this test')) as pk, \
+                mock.patch.object(p.app, 'play'):
+            p.preview()
+            self.pump()
+        self.assertEqual(pk.call_count, 1)
+        self.assertEqual((pk.call_args[0][0], pk.call_args[0][3]), ('ms', 'sam'))
+        self.assertTrue(callable(pk.call_args[1]['progress']))
+        self.assertGreater(len(p.wet), len(dry.pcm))
+        self.assertIsNotNone(p.wet_map)
+        self.assertIn('no kit in this test', p.preview_info.get())
+        self.assertEqual(p.lwv_timeline(), E.map_timeline(dry.timeline, p.wet_map, len(p.wet)))
+        p.load_preset('Whisper')                                  # no style: no kit, no map
+        with mock.patch.object(E, 'render_dry', return_value=dry), \
+                mock.patch.object(E, 'preview_kit') as pk, \
+                mock.patch.object(p.app, 'play'):
+            p.preview()
+            self.pump()
+        pk.assert_not_called()
+        self.assertIsNone(p.wet_map)
+        self.assertIs(p.lwv_timeline(), dry.timeline)
+        p.load_preset('Laughing')                                 # Fantasia X: longer by design, no warning
+        p.set_route('fantasiax')
+        r = mock.Mock(pcm=np.concatenate([dry.pcm, dry.pcm]), rate=dry.rate)
+        with mock.patch.object(E, 'render_dry', return_value=dry), \
+                mock.patch.object(E, 'render_fantasiax', return_value=r) as rf, \
+                mock.patch.object(p.app, 'play'):
+            p.preview()
+            self.pump()
+        self.assertTrue(callable(rf.call_args[1]['progress']))
+        self.assertNotIn('Fantasia X gave', p.preview_info.get())
+        self.assertIsNone(p.lwv_timeline())                       # no map from the live render: the mouth follows loudness
+        self.assertNoErrors()
 
 
 class TestStaleB(PageBase):

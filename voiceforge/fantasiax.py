@@ -983,21 +983,36 @@ def kit_dir() -> str:
     return os.path.join(paths.work_dir(), 'fantasiax', KITS_DIR)
 
 
+_FILE_SHA: dict = {}
+
+
+def _file_sha(path: str) -> str:
+    """:func:`_sha256` of a file, remembered by path, size and time (a kit lookup hashes the engine
+    files of a private base voice on every render)."""
+    st = os.stat(path)
+    key = (os.path.normcase(os.path.abspath(path)), st.st_size, st.st_mtime_ns)
+    h = _FILE_SHA.get(key)
+    if h is None:
+        if len(_FILE_SHA) > 256:
+            _FILE_SHA.clear()
+        h = _FILE_SHA[key] = _sha256(path)
+    return h
+
+
 def kit_name(base: BaseVoice, rel_to: Optional[str] = None) -> str:
     """File name of the kit of a base voice: ``<voice>-<hash>.vfkit``. The hash covers the engine
-    kind and CLSID, the mode GUID and a private ``base.dll`` (path, size and time), so another voice
-    or a changed engine copy gets a kit of its own."""
+    kind and CLSID, the mode GUID and the content of a private base engine (:func:`base_files`:
+    ``base.dll`` and, for msttssyn, the .vce/.cfg voices of its folder). So another voice, an edited
+    voice or a changed engine copy gets a kit of its own, and the same voice in another folder (a
+    preview stages a voice of your own in a new folder each time) finds its kit again."""
     clsid = base.engine_clsid()
     parts = [base.kind, _braced(base.mode_guid) if _is_guid(base.mode_guid) else str(base.mode_guid),
              _braced(clsid) if _is_guid(clsid) else '']
-    dll = base.resolved_dll(rel_to)
-    if dll:
-        parts.append(os.path.normcase(dll))
+    for f in base_files(base, rel_to):
         try:
-            st = os.stat(dll)
-            parts += [str(st.st_size), str(int(st.st_mtime))]
-        except OSError:
-            pass
+            parts.append('%s %s' % (os.path.basename(f).lower(), _file_sha(f)))
+        except OSError:                                  # a missing engine copy: its path
+            parts.append(os.path.normcase(f))
     label = 'voice'
     if _is_guid(base.mode_guid):
         label = next((b['key'] for b in STOCK_BASES if _braced(b['mode_guid']) == _braced(base.mode_guid)), label)
@@ -1021,17 +1036,23 @@ def _kit_usable(path: Optional[str]) -> bool:
         return False
 
 
+def base_kit(base: BaseVoice, rel_to: Optional[str] = None) -> Optional[str]:
+    """The rendered kit of a base voice (:func:`kit_path`) when it exists and loads, else None.
+    Renders nothing."""
+    p = kit_path(base, rel_to)
+    return p if _kit_usable(p) else None
+
+
 def mode_kit(mode: FantasiaXMode, rel_to: Optional[str] = None) -> Optional[str]:
     """The kit file a mode uses when it exists: its own ``kit`` (relative paths from ``rel_to``, the
-    folder of its FantasiaX.json), else the rendered kit of its base voice (:func:`kit_path`); None
+    folder of its FantasiaX.json), else the rendered kit of its base voice (:func:`base_kit`); None
     when there is none yet. Renders nothing."""
     own = mode.resolved_kit(rel_to)
     if own:
         if _kit_usable(own):
             return own
         log.warning('mode %r: its kit %s is missing or damaged; using the base voice\'s kit', mode.name, own)
-    p = kit_path(mode.base, rel_to)
-    return p if _kit_usable(p) else None
+    return base_kit(mode.base, rel_to)
 
 
 def ensure_kit(mode_or_base: Union[FantasiaXMode, BaseVoice], rel_to: Optional[str] = None,
@@ -1905,6 +1926,9 @@ def main(argv: Optional[list] = None) -> int:
     add_confirm_crash_option(s)                   # counted: twice = confirm_crash=2 (also the older --confirm-crash 2)
     a = ap.parse_args(expand_confirm_crash(sys.argv[1:] if argv is None else argv))
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO, format='%(levelname)s %(name)s: %(message)s')
+    def kit_cb(done: int, total: int) -> None:
+        if done == 1 or done == total or done % 10 == 0:
+            log.info("recording the voice's syllables for the laughs and sobs (once per voice): %d of %d", done, total)
     try:
         if a.cmd == 'starter':
             p = write_starter_config(a.out)
@@ -1913,11 +1937,11 @@ def main(argv: Optional[list] = None) -> int:
             for m in load_config(a.config):
                 sys.stdout.write('%s  %-48s %s\n' % (m.mode_guid, m.name, ', '.join(str(e.get('effect')) for e in m.chain)))
         elif a.cmd == 'say':
-            r = render(load_config(a.config), a.text, mode=a.mode, out_wav=a.out, events=False)
+            r = render(load_config(a.config), a.text, mode=a.mode, out_wav=a.out, events=False, kit_progress=kit_cb)
             log.info('wrote %s (%.2f s at %d Hz)', a.out, len(r.pcm) / float(r.rate), r.rate)
         elif a.cmd == 'install-script':
             inst, uninst, plan = write_scripts(load_config(a.config), out_dir=a.out_dir, target_dir=a.target,
-                                               confirm_crash=a.confirm_crash)
+                                               confirm_crash=a.confirm_crash, kit_progress=kit_cb)
             warn = crash_confirmed_warning(a, plan, uninst)
             if warn:
                 sys.stderr.write(warn + '\n')
@@ -1938,7 +1962,7 @@ __all__ = ['CLSID', 'ENGINE_NAME', 'DLL_NAME', 'CONFIG_NAME', 'MODE_NAMESPACE', 
            'BASES_DIR', 'protected_roots', 'in_protected_folder', 'base_files', 'crash_findings', 'agent_problem',
            'installed', 'agent_snippet', 'live_effects', 'AGENT_CHARACTER_BASES', 'STARTER_SET', 'starter_config',
            'bundled_config_path', 'write_starter_config', 'write_scripts', 'KITS_DIR', 'needs_kit', 'kit_dir', 'kit_name',
-           'kit_path', 'mode_kit', 'ensure_kit', 'ensure_kits', 'MAX_LIVE_STYLES', 'main']
+           'kit_path', 'base_kit', 'mode_kit', 'ensure_kit', 'ensure_kits', 'MAX_LIVE_STYLES', 'main']
 
 if __name__ == '__main__':
     sys.exit(main())

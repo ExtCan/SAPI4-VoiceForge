@@ -26,7 +26,7 @@ import re
 import sys
 import textwrap
 import traceback
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from . import __version__, limits, paths
 from .errors import EngineError, FormatError, InstallError, ValidationError, VoiceForgeError
@@ -1321,6 +1321,19 @@ def cmd_compile(args) -> int:
     return 0
 
 
+def kit_progress(args: Any) -> Optional[Callable[[int, int], None]]:
+    """Progress lines on stderr while a voice's syllable kit is rendered for the laughing, crying and
+    deranged styles (40 short renders, about ten seconds, once per voice); None with --quiet."""
+    if getattr(args, 'quiet', False):
+        return None
+
+    def cb(done: int, total: int) -> None:
+        if done == 1 or done == total or done % 10 == 0:
+            print('recording the voice\'s syllables for the laughs and sobs (once per voice): %d of %d'
+                  % (done, total), file=sys.stderr, flush=True)
+    return cb
+
+
 def _read_text(args) -> str:
     if getattr(args, 'text_file', None):
         try:
@@ -2433,7 +2446,7 @@ def cmd_fantasiax(args) -> int:
         return 0
     if args.xcmd in ('preview', 'say'):
         text = _read_text(args)
-        r = FX.render(cfg, text, mode=args.mode, out_wav=args.output, events=False)
+        r = FX.render(cfg, text, mode=args.mode, out_wav=args.output, events=False, kit_progress=kit_progress(args))
         out('%s: %.2f s at %d Hz (mode %s, through FantasiaX.dll; nothing installed)'
             % (args.output, len(r.pcm) / float(r.rate), r.rate, args.mode))
         if getattr(args, 'play', False):
@@ -2444,7 +2457,8 @@ def cmd_fantasiax(args) -> int:
         # (ROADMAP.md D.3); write_scripts refuses them otherwise, and main() words the refusal for the CLI
         inst, uninst, plan = FX.write_scripts(cfg, out_dir=args.out_dir, target_dir=args.target,
                                               extreme=limits.extreme(),
-                                              confirm_crash=int(getattr(args, 'confirm_crash', 0) or 0))
+                                              confirm_crash=int(getattr(args, 'confirm_crash', 0) or 0),
+                                              kit_progress=kit_progress(args))
         warn = crash_confirmed_warning(args, plan, uninst)
         if warn and not args.quiet:
             print(warn, file=sys.stderr)

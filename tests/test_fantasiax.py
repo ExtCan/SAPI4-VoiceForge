@@ -894,9 +894,24 @@ class TestKits(unittest.TestCase):
         priv = fxx.BaseVoice('truvoice', TV_M1, dll=dll, clsid='{11111111-2222-3333-4444-555555555555}')
         first = fxx.kit_name(priv)
         self.assertNotEqual(first, fxx.kit_name(tv))                     # another engine copy: a kit of its own
+        other = os.path.join(self.tmp, 'staged')
+        os.makedirs(other)
+        shutil.copyfile(dll, os.path.join(other, 'tv_copy.dll'))       # the same copy in another folder (a preview
+        moved = fxx.BaseVoice('truvoice', TV_M1, dll=os.path.join(other, 'tv_copy.dll'), clsid=priv.clsid)
+        self.assertEqual(fxx.kit_name(moved), first)                     # stages each voice anew): the same kit
         with open(dll, 'wb') as f:
             f.write(b'xy')
         self.assertNotEqual(fxx.kit_name(priv), first)                   # the copy changed
+        ms_dll = os.path.join(other, 'msttssyn.dll')
+        with open(ms_dll, 'wb') as f:
+            f.write(b'engine')
+        with open(os.path.join(other, 'voice.vce'), 'wb') as f:
+            f.write(b'voice 1')
+        mine = fxx.BaseVoice('msttssyn', '{11111111-2222-3333-4444-555555555555}', dll=ms_dll)
+        before = fxx.kit_name(mine)
+        with open(os.path.join(other, 'voice.vce'), 'wb') as f:
+            f.write(b'voice 1, edited')
+        self.assertNotEqual(fxx.kit_name(mine), before)                  # the voice next to the engine copy changed
         rel = fxx.BaseVoice('truvoice', TV_M1, dll='tv_copy.dll', clsid=priv.clsid)
         self.assertEqual(fxx.kit_name(rel, self.tmp), fxx.kit_name(priv))  # relative to the FantasiaX.json
         self.assertEqual(os.path.dirname(fxx.kit_path(sam)), os.path.join(self.tmp, 'kits'))

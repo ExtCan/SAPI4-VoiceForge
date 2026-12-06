@@ -10,6 +10,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -866,6 +867,32 @@ class TestRound3Commands(CLITestCase):
         self.assertIn('never runs it', out)
         self.assertTrue(os.path.isfile(os.path.join(out_dir, 'Install-FantasiaX.ps1')))
 
+    def test_fantasiax_kit_progress(self):
+        """The laughing / crying styles render the voice's syllable kit on first use (about ten seconds):
+        the CLI says so on stderr, every 10 syllables, and not with --quiet."""
+        from types import SimpleNamespace
+        self.assertIsNone(cli.kit_progress(SimpleNamespace(quiet=True)))
+        cb = cli.kit_progress(SimpleNamespace())
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            for d in range(1, 41):
+                cb(d, 40)
+        lines = err.getvalue().splitlines()
+        self.assertEqual([ln.split(': ')[-1] for ln in lines], ['1 of 40', '10 of 40', '20 of 40', '30 of 40', '40 of 40'])
+        from voiceforge import fantasiax as FX
+        cfg = self.p('fx_kit.json')
+        self.ok('fantasiax', 'starter', '-o', cfg)
+
+        def fake_render(*a, **kw):
+            kw['kit_progress'](40, 40)
+            return SimpleNamespace(pcm=np.zeros(100, np.int16), rate=22050)
+        with mock.patch.object(FX, 'render', side_effect=fake_render) as r:
+            rc, out, err = run('fantasiax', 'say', '--config', cfg, '-o', self.p('k.wav'),
+                               FX.load_config(cfg).modes[0].name, 'Ha ha.')
+        self.assertEqual(rc, 0, err)
+        self.assertIn('40 of 40', err)
+        self.assertTrue(callable(r.call_args[1]['kit_progress']))
+
     def test_delegated_commands(self):
         out = self.ok('lexicon', 'where')
         self.assertIn('microsoft', out)
@@ -1004,7 +1031,8 @@ class TestCrashConfirmation(CLITestCase):
             self.assertEqual(rc, 0, err3)
         self.assertEqual(self.calls, [0, 1, 2, 2, 2])
 
-    def _fx_write_scripts(self, cfg, out_dir=None, target_dir=None, dll=None, extreme=False, confirm_crash=0):
+    def _fx_write_scripts(self, cfg, out_dir=None, target_dir=None, dll=None, extreme=False, confirm_crash=0,
+                          kits=True, kit_progress=None):
         from voiceforge import fantasiax as FX, limits
         from voiceforge.errors import InstallError
         self.calls.append(confirm_crash)
