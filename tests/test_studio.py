@@ -659,7 +659,9 @@ class TestAppJs(unittest.TestCase):
     def test_endpoints_in_app_js_exist(self):
         with open(os.path.join(STATIC, 'app.js'), encoding='utf-8') as f:
             js = f.read()
-        api = S.Api(S.Studio(tempfile.mkdtemp(prefix='vf_studio_routes_')))
+        root = tempfile.mkdtemp(prefix='vf_studio_routes_')
+        self.addCleanup(shutil.rmtree, root, True)
+        api = S.Api(S.Studio(root))
         literal = set(re.findall(r"'(/api/[a-z_/]+)", js))
         samples = {
             '/api/voices/': '/api/voices/v0123abcd', '/api/lh/': '/api/lh/l0123abcd', '/api/tasks/': '/api/tasks/t0123abcd',

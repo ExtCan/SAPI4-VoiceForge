@@ -343,7 +343,7 @@ CHILD = r'''
 import gc, os, sys, tempfile, threading, time
 import tkinter as tk
 sys.path.insert(0, sys.argv[1])
-tmp = tempfile.mkdtemp(prefix='vf_gui_threads_')
+tmp = tempfile.mkdtemp(prefix='vf_gui_threads_', dir=os.getcwd())    # inside the parent's temporary folder
 os.environ['VOICEFORGE_WORK'] = os.path.join(tmp, 'work')
 try:
     probe = tk.Tk()
