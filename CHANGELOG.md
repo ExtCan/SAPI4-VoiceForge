@@ -6,6 +6,11 @@ All notable changes to VoiceForge are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-06
+
+New laughing, crying and deranged effects, live in MS Agent through Fantasia X, and two fixes
+for how VoiceForge voices sound in MS Agent.
+
 ### Added
 
 * **New laughing, crying and deranged effects.** In 1.0.0, Laughing, Hysterical, Crying and
@@ -60,6 +65,8 @@ All notable changes to VoiceForge are listed here. The format follows
   other modes render bit-identically). The vowels keep their level as noise, and the per-voice
   whisper levels were measured again for 3 dB of headroom (`WHISPER_ASPIRATION`). With the whisper
   effect, Aspiration is now the whisper level; voicing level 0 without the effect gets a hint.
+
+The known issues of 1.0.0 (below) are still open.
 
 ## [1.0.0] - 2026-12-06
 
@@ -149,5 +156,6 @@ sums them up.
 * When TruVoice Adult Male #2 (Peedy's voice) sings, automatic transpose can put the tune about an
   octave and a half too low. Set **Transpose** by hand.
 
-[Unreleased]: https://github.com/ExtCan/SAPI4-VoiceForge/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/ExtCan/SAPI4-VoiceForge/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/ExtCan/SAPI4-VoiceForge/releases/tag/v1.1.0
 [1.0.0]: https://github.com/ExtCan/SAPI4-VoiceForge/releases/tag/v1.0.0
