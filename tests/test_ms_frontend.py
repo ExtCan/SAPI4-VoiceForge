@@ -10,6 +10,7 @@ import sys
 import unittest
 
 from voiceforge.ms import frontend as F
+from tests import needs_frontend_data
 
 FAST = os.environ.get('VOICEFORGE_FAST') == '1'
 
@@ -38,6 +39,7 @@ def lev(a, b):
     return prev[-1]
 
 
+@needs_frontend_data
 class TestRobustness(unittest.TestCase):
     def test_empty_and_odd_input(self):
         self.assertEqual(F.text_to_phones(''), [])
@@ -76,6 +78,7 @@ class TestRobustness(unittest.TestCase):
         self.assertEqual(F.Word.from_dict(w.to_dict()), w)
 
 
+@needs_frontend_data
 class TestEngineReadings(unittest.TestCase):
     """Normalisation against readings observed in the engine."""
 
@@ -144,6 +147,7 @@ class TestEngineReadings(unittest.TestCase):
         self.assertIn('SIL', toks)
 
 
+@needs_frontend_data
 class TestLexiconAndLTS(unittest.TestCase):
     def test_lexicon(self):
         lx = F.lexicon()
@@ -202,6 +206,7 @@ class TestLexiconAndLTS(unittest.TestCase):
         self.assertLess(err / n, 0.18)
 
 
+@needs_frontend_data
 @unittest.skipUnless(engine_available(), 'original engine not available (or VOICEFORGE_FAST=1)')
 class TestAgainstEngine(unittest.TestCase):
     def test_sentences(self):

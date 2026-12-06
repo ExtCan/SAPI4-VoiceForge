@@ -34,7 +34,10 @@ rendering of it comes. :meth:`to_events` gives phone / word timings in samples f
 
 Without the engine (non-Windows, CI) :meth:`from_text` falls back to the package's own front end
 (``engine='python'``: :mod:`voiceforge.ms.frontend` + :mod:`voiceforge.ms.prosody`), which is
-close to but not exactly the engine's timing and intonation.
+close to but not exactly the engine's timing and intonation. That front end reads pronunciation
+data that is built on first run from the user's own engine (:mod:`voiceforge.firstrun`); until
+then the offline path raises :class:`voiceforge.errors.FormatError` with
+:data:`voiceforge.firstrun.MISSING_HINT` (the engine path does not need the data).
 """
 from __future__ import annotations
 
@@ -56,7 +59,8 @@ from ..ms.synth import Segment, Synthesizer, f32 as _sf32, ftol as _ftol, pitch_
 log = logging.getLogger('voiceforge.perform.timeline')
 
 __all__ = ['Timeline', 'Phone', 'WordInfo', 'render', 'PARAMS', 'FORMAT', 'MAX_POINTS',
-           'VOICED_STRETCH', 'UNVOICED_STRETCH', 'LOOP_TOLERANCE', 'frame_limit_loss']
+           'VOICED_STRETCH', 'UNVOICED_STRETCH', 'LOOP_TOLERANCE', 'frame_limit_loss', 'FrontEndDataMissing',
+           'offline_phones']
 
 FORMAT = 'voiceforge.timeline/1'
 MAX_POINTS = 5               # F0 / amplitude points per segment (int n @0x18, arrays of 5)
@@ -87,6 +91,26 @@ PARAMS: Dict[str, Dict[str, Any]] = {
     'long_phones': dict(label='Very long phones', default='loop', choices=['loop', 'clip'],
                         help='Phones stretched beyond what one unit can hold (about 3x): replay the unit (loop) or let them come out shorter (clip).'),
 }
+
+
+class FrontEndDataMissing(FormatError):
+    """The offline front end's pronunciation data has not been built yet (:mod:`voiceforge.firstrun`).
+
+    A :class:`~voiceforge.errors.FormatError`, so existing handlers still catch it; the message is
+    :data:`voiceforge.firstrun.MISSING_HINT` (what to run), not the path of the missing file."""
+
+
+def offline_phones(text: str) -> list:
+    """:func:`voiceforge.ms.frontend.text_to_phones` of ``text``. Raises :class:`FrontEndDataMissing`
+    when the first-run data is missing; other front-end errors pass through unchanged."""
+    from ..ms import frontend
+    try:
+        return frontend.text_to_phones(text)
+    except FormatError as e:
+        from .. import firstrun
+        if not firstrun.needed():
+            raise
+        raise FrontEndDataMissing(firstrun.MISSING_HINT) from e
 
 
 # =============================================================================================
@@ -272,18 +296,24 @@ class Timeline:
         """The engine's segments for ``text`` (tags allowed) spoken by ``voice`` (MSVoice, stock
         name 'sam' / 'mary' / 'mike' or .vce path). ``variant``: CFG variant name / GUID.
         ``pitch`` / ``speed``: engine attributes (int Hz / words per minute, or float factors).
-        ``engine``: 'auto' (engine when available, else python), 'engine' or 'python'."""
+        ``engine``: 'auto' (engine when available, else python), 'engine' or 'python'.
+
+        The python path raises :class:`FrontEndDataMissing` until the first-run data is built; when
+        'auto' tried the engine first and it failed, that engine error is raised instead (with the
+        reason the offline path could not stand in)."""
         if not isinstance(text, str) or not text.strip():
             raise ValueError('from_text needs a non-empty text')
         if engine not in ('auto', 'engine', 'python'):
             raise ValueError("engine must be 'auto', 'engine' or 'python'")
         v, path, ref = _resolve_voice(voice)
+        engine_error: Optional[EngineError] = None
         if engine == 'engine' or (engine == 'auto' and _engine_ok()):
             try:
                 r = engine_render(v, text, variant, pitch, speed, path)
-            except EngineError:
+            except EngineError as e:
                 if engine == 'engine':
                     raise
+                engine_error = e
                 log.warning('engine render failed; using the python front end', exc_info=True)
             else:
                 mode, prefix = _variant_text(v, variant)
@@ -292,6 +322,12 @@ class Timeline:
             log.warning('pitch/speed attributes are ignored by the python front end path')
         try:
             return cls._from_python(v, text, variant, ref)
+        except FrontEndDataMissing as e:
+            if engine_error is None:
+                raise
+            # the engine was tried first: its failure is the news, the missing data only explains
+            # why there is no fallback
+            raise EngineError('%s (the offline path cannot stand in: %s)' % (engine_error, e)) from e
         except KeyError as e:
             if variant is None:
                 raise
@@ -355,10 +391,18 @@ class Timeline:
     def _from_python(cls, v: Any, text: str, variant: Any, ref: dict) -> 'Timeline':
         """Offline approximation: :func:`voiceforge.ms.frontend.text_to_phones` +
         :func:`voiceforge.ms.prosody.plan` (not the engine's exact timing and intonation)."""
-        from ..ms import frontend, prosody
+        from ..ms import prosody
         from ..ms.pipeline import strip_tags
+        events: List[Tuple[int, int]] = []
+        if variant is not None:                       # the variant's CFG record, selected up front
+            syn = Synthesizer(v)                      # (an unknown variant fails here, before the front end)
+            d = syn.resolve_variant(variant if not isinstance(variant, dict) else variant)
+            lst = syn.cfg_list()
+            idx = next((k + 1 for k, x in enumerate(lst) if x is d), 0)
+            if idx:
+                events.append((0, idx))
         plain = strip_tags(text)
-        fw = frontend.text_to_phones(plain)
+        fw = offline_phones(plain)
         segs = prosody.plan(v, fw, variant=variant)
         words: List[WordInfo] = []
         pos = 0
@@ -384,14 +428,6 @@ class Timeline:
                                 list(s.amp), w, i, utt))
             if w >= 0 and words[w].utt < 0:
                 words[w].utt = utt
-        events: List[Tuple[int, int]] = []
-        if variant is not None:                       # the variant's CFG record, selected up front
-            syn = Synthesizer(v)
-            d = syn.resolve_variant(variant if not isinstance(variant, dict) else variant)
-            lst = syn.cfg_list()
-            idx = next((k + 1 for k, x in enumerate(lst) if x is d), 0)
-            if idx:
-                events.append((0, idx))
         return cls(v, phones, words, text, int(v.inventory.sample_rate), events, voice_ref=ref, variant=variant,
                    source='python')
 

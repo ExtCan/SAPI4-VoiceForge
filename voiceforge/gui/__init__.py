@@ -2,8 +2,9 @@
 
 Start it with ``VoiceForge.exe`` (next to the ``voiceforge`` folder), ``python -m voiceforge gui``,
 ``voiceforge gui`` or the ``voiceforge-gui`` script. Pages: Home, Library, Designer, Units, Adapt,
-Variants & Effects, Identity, Build & Install, Character Voices and Manual; every control has a
-tooltip and every page a "?" button that opens its manual section.
+Morph, Variants & Effects, Identity, Build & Install, Character Voices, Effects & Fantasia X, Sing,
+Speech editor, Dictionary and Manual (:data:`.pages.PAGES`); every control has a tooltip and every
+page a "?" button that opens its manual section. ``--page`` takes a page key (:data:`PAGE_KEYS`).
 
 Modules: :mod:`.app` (main window), :mod:`.pages` (one module per page), :mod:`.session` (open
 voices), :mod:`.worker` (background jobs), :mod:`.audio` (winsound playback, winmm recording),
@@ -19,7 +20,12 @@ import sys
 import traceback
 from typing import Optional, Sequence
 
-__all__ = ['main', 'build_arg_parser']
+__all__ = ['main', 'build_arg_parser', 'PAGE_KEYS']
+
+#: the page keys ``--page`` takes, in navigation order (the keys of :data:`.pages.PAGES`; a test keeps them
+#: equal, so building the command-line parser does not import Tkinter)
+PAGE_KEYS = ('home', 'library', 'designer', 'units', 'adapt', 'morph', 'variants', 'identity', 'build', 'characters',
+             'effects', 'sing', 'editor', 'dictionary', 'manual')
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -31,8 +37,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def add_arguments(p: argparse.ArgumentParser) -> None:
     """The options of ``voiceforge gui`` (shared with the CLI sub-command)."""
     p.add_argument('paths', nargs='*', metavar='VOICE', help='voices to open (.vce files or *.vfvoice project folders)')
-    p.add_argument('--page', metavar='NAME', help='page to start on (home, library, designer, units, adapt, variants, '
-                                                  'identity, build, characters, manual)')
+    p.add_argument('--page', metavar='NAME', help='page to start on (%s)' % ', '.join(PAGE_KEYS))
     p.add_argument('--theme', choices=('auto', 'light', 'dark'), help='look (default: as last time, else follow Windows)')
     p.add_argument('--work-dir', metavar='DIR', help='scratch folder (default %%LOCALAPPDATA%%\\VoiceForge)')
 

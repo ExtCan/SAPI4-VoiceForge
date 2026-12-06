@@ -7,12 +7,21 @@
   original engine's PCM sample for sample (Sam, Mary), and engine emphasis equals the engine's own
   ``\\Emp\\`` render.
 
+The python front end reads data built on first run from the user's own engine
+(:mod:`voiceforge.firstrun`, never in the repository): tests that need it skip until
+``py -m voiceforge setup`` has run; :class:`TestWithoutFrontEndData` checks what the user sees
+before that (a clean clone).
+
 Run: ``py -X utf8 -m unittest tests.test_perform_timeline -v``
 """
+import contextlib
 import json
 import os
+import shutil
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -43,8 +52,36 @@ def engine_available() -> bool:
         return False
 
 
+def need_frontend():
+    """Skip unless the offline front end's data is there. It is built on first run from the user's
+    own engine (``py -m voiceforge setup``) and never distributed, so a clean clone has none."""
+    from voiceforge import firstrun
+    if firstrun.needed():
+        raise unittest.SkipTest('offline front-end data not built yet (py -m voiceforge setup)')
+
+
+@contextlib.contextmanager
+def no_frontend_data():
+    """Run the block as in a clean clone: the front end reads an empty data folder (only the shipped
+    prosody model). The front end's caches are cleared before and after."""
+    from voiceforge import firstrun
+    from voiceforge.ms import frontend
+    with tempfile.TemporaryDirectory() as d:
+        for n in firstrun.SHIPPED_FILES:
+            src = os.path.join(frontend.DATA_DIR, n)
+            if os.path.isfile(src):
+                shutil.copy(src, d)
+        firstrun.clear_caches()
+        try:
+            with mock.patch.object(frontend, 'DATA_DIR', d):
+                yield d
+        finally:
+            firstrun.clear_caches()
+
+
 def py_timeline(name='sam', text=TEXT):
     from voiceforge.perform.timeline import Timeline
+    need_frontend()
     return Timeline.from_text(stock(name), text, engine='python')
 
 
@@ -319,6 +356,85 @@ class TestRegressions(unittest.TestCase):
             Timeline.from_text(stock('sam'), 'Hello.', variant='No Such Variant', engine='python')
 
 
+class TestWithoutFrontEndData(unittest.TestCase):
+    """Release review (round 3): in a clean clone the offline path failed with the path of a missing
+    lexicon file. It now says how to build the data, the engine path does not need it, and input
+    errors are still reported first."""
+
+    def test_python_path_says_how_to_build_the_data(self):
+        from voiceforge import firstrun
+        from voiceforge.errors import FormatError
+        from voiceforge.perform.timeline import FrontEndDataMissing, Timeline
+        v = stock('sam')
+        with no_frontend_data():
+            self.assertTrue(firstrun.needed())
+            with self.assertRaises(FrontEndDataMissing) as cm:
+                Timeline.from_text(v, 'Hello there.', engine='python')
+        self.assertIsInstance(cm.exception, FormatError)          # old handlers still catch it
+        msg = str(cm.exception)
+        self.assertEqual(msg, firstrun.MISSING_HINT)
+        self.assertIn('voiceforge setup', msg)
+        self.assertNotIn('lexicon.tsv.gz', msg)
+
+    def test_unknown_variant_is_reported_before_the_missing_data(self):
+        from voiceforge.perform.timeline import Timeline
+        v = stock('sam')
+        with no_frontend_data():
+            with self.assertRaises(ValidationError):
+                Timeline.from_text(v, 'Hello.', variant='No Such Variant', engine='python')
+
+    def test_auto_reports_the_engine_failure(self):
+        """'auto' tried the engine and it failed: that is the error to show, with the reason the
+        offline path could not stand in."""
+        from voiceforge.errors import EngineError
+        from voiceforge.perform import timeline as T
+        v = stock('sam')
+
+        def broken(*a, **k):
+            raise EngineError('sapi4render exited with code 3')
+        with no_frontend_data(), mock.patch.object(T, '_engine_ok', return_value=True), \
+                mock.patch.object(T, 'engine_render', side_effect=broken):
+            with self.assertRaises(EngineError) as cm,                     self.assertLogs('voiceforge.perform.timeline', 'WARNING'):    # the fallback is logged
+                T.Timeline.from_text(v, 'Hello.', engine='auto')
+        msg = str(cm.exception)
+        self.assertIn('sapi4render exited with code 3', msg)
+        self.assertIn('voiceforge setup', msg)
+        self.assertIsInstance(cm.exception.__cause__, T.FrontEndDataMissing)
+
+    def test_other_front_end_errors_pass_through(self):
+        """Only a missing first-run file becomes the hint; with the data present, a front-end
+        FormatError is passed on unchanged."""
+        from voiceforge.errors import FormatError
+        from voiceforge.perform import timeline as T
+
+        def bad(text):
+            raise FormatError('front-end data file lts.json.gz is damaged')
+        with mock.patch('voiceforge.firstrun.needed', return_value=False), \
+                mock.patch('voiceforge.ms.frontend.text_to_phones', side_effect=bad):
+            with self.assertRaises(FormatError) as cm:
+                T.offline_phones('Hello.')
+        self.assertNotIsInstance(cm.exception, T.FrontEndDataMissing)
+        self.assertIn('damaged', str(cm.exception))
+
+    def test_engine_timeline_needs_no_front_end_data(self):
+        """The speech editor's engine path (sapi4render segments) works before setup; only the
+        merged-word split consults the front end, and it tolerates the missing data."""
+        if not engine_available():
+            self.skipTest('needs Windows + sapi4render + msttssyn.dll (and not VOICEFORGE_FAST)')
+        from voiceforge.perform import timeline as T
+        stock('sam')
+        T._PRON_CACHE.clear()
+        try:
+            with no_frontend_data():
+                tl = T.Timeline.from_text('sam', 'We went out of the house.', engine='engine')
+        finally:
+            T._PRON_CACHE.clear()                                    # forget the None answers
+        self.assertEqual(tl.source, 'engine')
+        self.assertEqual([w.text.strip('.') for w in tl.words], ['We', 'went', 'out', 'of', 'the', 'house'])
+        pcm, sr = tl.render()
+        self.assertGreater(len(pcm), sr // 2)
+
+
 
 @unittest.skipUnless(engine_available(), 'needs Windows + sapi4render + msttssyn.dll (and not VOICEFORGE_FAST)')
 class TestEngine(unittest.TestCase):
@@ -338,17 +454,21 @@ class TestEngine(unittest.TestCase):
 
     def test_merged_words_engine(self):
         """'out of' (one engine word): every word gets phones, 'of' = AH0 V, word times are
-        monotonic, and the render is still the engine's PCM (only the word labels changed)."""
-        from voiceforge import paths
+        monotonic, and the render is still the engine's PCM (only the word labels changed). The split
+        uses the front end's predicted pronunciations, so before first-run setup 'of' keeps no
+        phones (the rest still holds)."""
+        from voiceforge import firstrun, paths
         from voiceforge.engines import sapi4
         from voiceforge.perform.timeline import Timeline
         text = 'Get out of here, and take all of them with you.'
+        split = not firstrun.needed()
         for name in ('sam', 'mike'):
             tl = Timeline.from_text(name, text)
             spans = tl.word_spans()
-            self.assertTrue(all(w['phones'] for w in spans), name)
-            of = next(w for w in spans if w['text'] == 'of')
-            self.assertEqual([tl.phones[i].name[:2] for i in of['phones']], ['AH', 'V'])
+            if split:
+                self.assertTrue(all(w['phones'] for w in spans), name)
+                of = next(w for w in spans if w['text'] == 'of')
+                self.assertEqual([tl.phones[i].name[:2] for i in of['phones']], ['AH', 'V'])
             starts = [w['start'] for w in spans]
             self.assertEqual(starts, sorted(starts))
             ref = sapi4.render(text, voice_file=paths.stock_ms_voice(name))

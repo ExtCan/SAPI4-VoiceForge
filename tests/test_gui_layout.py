@@ -6,6 +6,7 @@ no control narrower than it asks for, nothing squeezed out of view, every slider
 no sideways scrolling needed at the minimum size. Skips when Tk cannot open a display. Nothing is
 installed and the work folder is a temporary one.
 """
+import gc
 import os
 import shutil
 import tempfile
@@ -66,6 +67,7 @@ class _TmpWork(unittest.TestCase):
         from voiceforge.gui.settings import Settings
         app = VoiceForgeApp(root, theme='light', settings=Settings(path=os.path.join(self.tmp, 's.json')),
                             probe=False, testing=True, synchronous_jobs=True)
+        self.addCleanup(gc.collect)                     # runs last: the closed window is freed on this thread
         self.addCleanup(self._close, app)
         return app
 
@@ -552,6 +554,14 @@ class TestWithStock(_TmpWork):
         self.assertIn("Speaker: ", notes)
         self.assertIn("'Captain Pip'", notes)
         self.assertIn('Base pitch: %d -> 150' % before, notes)
+
+
+def tearDownModule():
+    """Wait for the job threads and free what is left of the windows here, on the Tk thread (a worker thread
+    must never free a Tk object: tests/test_gui_threads.py)."""
+    from voiceforge.gui import worker
+    worker.wait_for_workers(60)
+    gc.collect()
 
 
 if __name__ == '__main__':

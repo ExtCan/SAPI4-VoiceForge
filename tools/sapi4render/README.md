@@ -138,6 +138,10 @@ boxes). Where each engine keeps the words and what was verified: `docs/formats/l
   CreateDirectory/DeleteFile/MoveFile/CopyFile/GetFileAttributes/FindFirstFile and msvcrt
   fopen/_open/_mkdir/remove/rename/_access, IAT-patched like the registry guard) on a path under
   FROM use TO: writes always, reads when the TO copy exists. Points a user lexicon at a scratch copy.
+  `voiceforge.engines.sapi4` adds `--overlay %WINDIR%\TEMP=<scratch>\wintemp` to every `render`,
+  `attrs` and `phonemes` call (`sapi4.windows_temp_overlay()`), because L&H TTS3000 (lhsapi30.dll)
+  rewrites `C:\Windows\Temp\~LHSAPI.DCT` whenever one of its voices starts; with the overlay nothing
+  in the system folder changes (checked by `tests/test_engines_sapi4.py`).
 * `--sandbox` - refuse every other engine file write (`[fileguard] blocked ...` on stderr, counted in
   the JSON). Tests run with it, so the real dictionaries cannot be touched even by the engine.
 * `--temp-dir DIR` - msvcrt `tmpnam()` names point into DIR (L&H TTS3000's dictionary compiler

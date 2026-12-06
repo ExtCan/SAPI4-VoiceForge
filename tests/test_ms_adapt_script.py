@@ -13,6 +13,7 @@ import unittest
 
 from voiceforge.errors import ValidationError
 from voiceforge.ms import adapt_script as S
+from tests import needs_frontend_data
 
 _CACHE = {}
 
@@ -52,7 +53,48 @@ class TestCorpus(unittest.TestCase):
         self.assertEqual({src for _, src in c}, {'agent'})
         self.assertEqual(c, S.corpus(120, sources=('agent',)))
 
+    def test_code_like(self):
+        """Round-3 review: guided scripts asked people to read 'Return true if the object is any kind of
+        function or method.' aloud. code_like() flags such sentences; no generated one is flagged."""
+        for s in ('Return true if the object is any kind of function or method.',
+                  'Raises an error when the file is closed.', 'The default value of the argument is used.',
+                  'Stop running the event loop.', 'Release a semaphore, incrementing the internal counter.',
+                  'Use the max_size setting for this.', 'Call getValue on it first.'):
+            self.assertTrue(S.code_like(s), s)
+        for s in ('Would you like me to read this page for you?', 'Your picture has been saved.',
+                  'Goodbye for now, and have a lovely evening.'):
+            self.assertFalse(S.code_like(s), s)
+        self.assertFalse([s for s in S.agent_sentences(seed=0) if S.code_like(s)])
 
+    def test_harvest_is_cached(self):
+        """Reading the Python library took several seconds of every guided script (release verification:
+        135 s to choose 20 sentences): the harvest is kept for the process and in the work folder."""
+        from unittest import mock
+        from voiceforge import paths
+        S._HARVEST_MEMO.clear()
+        args = dict(max_sentences=50, sources=('python',), seed=11)
+        with mock.patch.object(S, '_harvest', wraps=S._harvest) as h:
+            a = S.harvest_sentences(**args)
+            b = S.harvest_sentences(**args)                       # this process: no second harvest
+            self.assertEqual(h.call_count, 1)
+            S._HARVEST_MEMO.clear()
+            c = S.harvest_sentences(**args)                       # a new process: from the work folder
+            self.assertEqual(h.call_count, 1)
+            d = S.harvest_sentences(cache=False, **args)
+            self.assertEqual(h.call_count, 2)
+        self.assertEqual(a, b)
+        self.assertEqual(a, c)
+        self.assertEqual(a, d)
+        cache = os.path.join(paths.work_dir(), 'adapt_cache')
+        self.assertTrue([f for f in os.listdir(cache) if f.startswith('harvest_')])
+        self.assertNotEqual(S._harvest_key(50, ('python',), 11, 4, 22), S._harvest_key(50, ('python',), 12, 4, 22))
+        self.assertNotEqual(S._harvest_key(50, ('python',), 11, 4, 22), S._harvest_key(50, ('docs',), 11, 4, 22))
+
+    def test_engine_threads(self):
+        self.assertTrue(2 <= S.engine_threads() <= 8)
+
+
+@needs_frontend_data
 class TestOfflineScript(unittest.TestCase):
     """Usage and prompts with the offline front end (no engine; approximate unit lists)."""
 
@@ -86,7 +128,7 @@ class TestOfflineScript(unittest.TestCase):
         self.assertEqual(len(set(sc.texts())), 6)
         self.assertTrue(all(S.readable(t) for t in sc.texts()))
         self.assertTrue(all(p.new_units for p in sc.prompts))
-        pool = [s for s in self.usage.sentences if S.readable(s['text'])]
+        pool = [s for s in self.usage.sentences if S.readable(s['text']) and s['source'] in S.PROMPT_SOURCES]
         rng = random.Random(0)
         rand = []
         for _ in range(20):
@@ -94,6 +136,29 @@ class TestOfflineScript(unittest.TestCase):
             rand.append(S.coverage([x for s in pick for x in s['units']], self.usage)['token'])
         self.assertGreater(sc.coverage['token'], max(rand))
         self.assertGreater(sc.coverage['token'], 0.2)
+
+    def test_prompts_are_not_programming_docs(self):
+        """Round-3 review: guided scripts asked people to read docstrings aloud ("Return true if the
+        object is any kind of function or method."). Harvested text only weighs the usage now."""
+        sc = S.make_script(self.sam, n=12, usage=self.usage, holdout=0.0)
+        agent = {s['text'] for s in self.usage.sentences if s['source'] == 'agent'}
+        self.assertTrue(set(sc.texts()) <= agent, set(sc.texts()) - agent)
+        every = S.make_script(self.sam, n=40, usage=self.usage, holdout=0.0, prompt_sources=None)
+        harvested = {s['text'] for s in self.usage.sentences if s['source'] == 'harvest'}
+        self.assertTrue(set(every.texts()) & harvested, 'prompt_sources=None takes every source')
+        # ... but never a sentence that reads like programming documentation (release verification:
+        # "never pick Python-docstring-style sentences", whatever the sources)
+        self.assertFalse([t for t in every.texts() if t in harvested and S.code_like(t)], every.texts())
+
+    def test_no_assistant_sentences_still_no_docstrings(self):
+        """A corpus without the generated sentences falls back to the harvested ones, leaving out every
+        sentence that reads like programming documentation."""
+        only = S.UnitUsage.from_dict(self.usage.to_dict())
+        only.sentences = [s for s in only.sentences if s['source'] == 'harvest']
+        with self.assertLogs('voiceforge.ms.adapt_script', 'WARNING'):
+            sc = S.make_script(self.sam, n=8, usage=only, holdout=0.0)
+        self.assertTrue(sc.prompts)
+        self.assertFalse([t for t in sc.texts() if S.code_like(t)], sc.texts())
 
     def test_heldout_does_not_leak(self):
         """The held-out sentences do not steer the choice: changing their unit lists leaves the

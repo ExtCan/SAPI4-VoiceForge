@@ -26,6 +26,7 @@ from voiceforge.errors import ValidationError
 from voiceforge.ms import analysis as A
 from voiceforge.ms import encoder as E
 from voiceforge.ms.inventory import Inventory, serialize_unit, validate
+from tests import needs_frontend_data
 
 SR = 22050
 _CACHE = {}
@@ -232,6 +233,7 @@ class TestReplaceAndRetrain(unittest.TestCase):
             E.retrain_codebooks(self.sam, mode='full', units=[5])
 
 
+@needs_frontend_data
 class TestAdaptInputs(unittest.TestCase):
     """adapt_voice checks the recordings before it renders anything (no engine needed)."""
 
@@ -497,6 +499,7 @@ def _py_render(voice, text):
     return x, segs
 
 
+@needs_frontend_data
 class TestTranscriptCheck(unittest.TestCase):
     """A take that says another sentence than its transcript is found (Mary's python-path renders
     as the takes, Sam's as the voice; no engine)."""

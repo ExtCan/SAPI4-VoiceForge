@@ -19,6 +19,7 @@ import numpy as np
 
 from voiceforge.ms import frontend as F
 from voiceforge.ms import prosody as P
+from tests import needs_frontend_data
 
 FAST = os.environ.get('VOICEFORGE_FAST') == '1'
 _V = {}
@@ -48,6 +49,7 @@ def engine_available() -> bool:
         return False
 
 
+@needs_frontend_data
 class TestScales(unittest.TestCase):
     def test_attribute_limits(self):
         """SpeedSet / PitchSet (0x63687d4b / 0x636836b8): whole units; out-of-range is ignored."""
@@ -109,6 +111,7 @@ class TestScales(unittest.TestCase):
         self.assertEqual(P.default_amp(v.senone_of(263)), f32(1.0294244))   # notes/ms-dsp.md 12.1
 
 
+@needs_frontend_data
 class TestModel(unittest.TestCase):
     def test_plan_sanity(self):
         v = stock('sam')
@@ -173,6 +176,7 @@ class TestModel(unittest.TestCase):
         self.assertGreater(len(m['f0_model']['trees']), 10)
 
 
+@needs_frontend_data
 class TestTrees(unittest.TestCase):
     def test_regression_and_classification(self):
         rng = np.random.default_rng(0)

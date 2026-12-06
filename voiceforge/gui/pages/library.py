@@ -135,11 +135,14 @@ class LibraryPage(Page):
             self.tree.selection_set(sel[0])
 
     def refresh_static(self) -> None:
+        session = self.app.session                        # a job never captures Tk objects (worker.py)
+        truvoice_rows = self._truvoice_rows
+
         def work(job):
             out: Dict[str, List[tuple]] = {'stock': [], 'projects': [], 'lh': [], 'tv': []}
             for key in cli.STOCK_MS:
                 try:
-                    v = self.app.session.stock_voice(key)
+                    v = session.stock_voice(key)
                     out['stock'].append(('stock:%s' % key, v.name, 'Microsoft', '%s  %s, %d Hz, %d variants'
                                          % (v.guid, v.gender, v.base_pitch_hz or 0, len(v.variants))))
                 except VoiceForgeError as e:
@@ -151,7 +154,7 @@ class LibraryPage(Page):
                     if ent.get(g):
                         out['lh'].append(('lh:%s:%s' % (code, g), '%s %s' % (ent['lang'], g), 'L&H TTS3000',
                                           os.path.basename(ent[g])))
-            out['tv'] = self._truvoice_rows()
+            out['tv'] = truvoice_rows()
             return out
 
         def done(out):
@@ -165,7 +168,8 @@ class LibraryPage(Page):
                                  values=('', 'tv_enua.dll is installed with MS Agent'))
         self.app.run_job('listing voices', work, done, cancellable=False)
 
-    def _truvoice_rows(self) -> List[tuple]:
+    @staticmethod
+    def _truvoice_rows() -> List[tuple]:
         rows: List[tuple] = []
         try:
             from ... import character

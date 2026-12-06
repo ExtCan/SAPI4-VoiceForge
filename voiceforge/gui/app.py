@@ -44,6 +44,22 @@ ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets')
 APP_ID = winshell.APP_ID
 
 
+def run_idle_bounded(root: tk.Misc, limit: int = 2000, seconds: float = 1.0) -> int:
+    """Run pending idle work like ``update_idletasks``, but give up after ``limit`` callbacks or
+    ``seconds``: a layout that keeps re-scheduling itself must never keep the window from closing.
+    Returns how many idle callbacks ran."""
+    import time
+    import _tkinter
+    flags = _tkinter.IDLE_EVENTS | _tkinter.DONT_WAIT
+    end = time.monotonic() + seconds
+    n = 0
+    while n < limit and time.monotonic() < end:
+        if not root.tk.dooneevent(flags):
+            break
+        n += 1
+    return n
+
+
 def icon_path(name: str = 'voiceforge.ico') -> Optional[str]:
     p = os.path.join(ASSETS_DIR, name)
     return p if os.path.isfile(p) else None
@@ -66,9 +82,20 @@ def truvoice_dll() -> Optional[str]:
     return p if os.path.isfile(p) else None
 
 
+def offline_data_ready() -> bool:
+    """True when the offline pronunciation data is there (:func:`voiceforge.firstrun.needed` is False). A fresh
+    release has none until the first-run step (Home page, or ``voiceforge setup``) builds it."""
+    try:
+        from .. import firstrun
+        return not firstrun.needed()
+    except Exception as e:                                   # noqa: BLE001 - report as missing, never crash
+        log.debug('firstrun.needed failed: %s', e)
+        return False
+
+
 def probe_engines() -> Dict[str, Any]:
     """What this machine can do (runs in a worker: it may unpack the pack on first use)."""
-    info: Dict[str, Any] = {'python': True}
+    info: Dict[str, Any] = {'python': offline_data_ready()}
     try:
         from ..ms.pipeline import available_engines
         eng = available_engines()
@@ -143,7 +170,8 @@ def engine_state(info: Dict[str, Any]) -> Dict[str, bool]:
         return bool(fallback)
     return {'ms_engine': bool(info.get('ms_engine')), 'lh': backend('tts3000', info.get('lh_harness')),
             'truvoice': backend('truvoice', info.get('truvoice')), 'sapi4_runtime': bool(info.get('sapi4_runtime')),
-            'python': True, 'microphone': bool(info.get('recording_devices')), 'msagent': bool(info.get('msagent')),
+            'python': bool(info.get('python', True)), 'microphone': bool(info.get('recording_devices')),
+            'msagent': bool(info.get('msagent')),
             'fantasiax': bool(info.get('fantasiax'))}
 
 
@@ -160,10 +188,31 @@ def is_user_error(exc: BaseException) -> bool:
     return isinstance(exc, (VoiceForgeError, OSError))
 
 
+def missing_setup_hint(text: str) -> Optional[str]:
+    """The first-run hint for an error about a missing offline pronunciation file (a fresh release builds them
+    once from the user's own engine; the raw error only named the file), else None."""
+    low = str(text).lower()
+    try:
+        from .. import firstrun
+        built = firstrun.BUILT_FILES
+    except Exception:                                        # noqa: BLE001
+        return None
+    if not any(n.lower() in low for n in built) or not ('missing' in low or 'no such file' in low
+                                                        or 'unreadable' in low or 'not found' in low):
+        return None
+    if not firstrun.needed():
+        return None
+    return ('The offline pronunciation data has not been built yet. Press "Build now" in the One-time setup box on '
+            'the Home page (or run "voiceforge setup"): it builds it from your own Microsoft engine in a few minutes.')
+
+
 def friendly_error(exc: BaseException) -> Optional[str]:
     """A plain sentence for common errors whose own text is technical, else None."""
     text = str(exc)
     low = text.lower()
+    hint = missing_setup_hint(text)
+    if hint:
+        return hint
     if 'not an ole compound file' in low or 'bad signature' in low:
         return ('This file is not a Microsoft SAPI 4 voice (.vce). Open the .vce file of a voice (its .cfg comes '
                 'along), or a VoiceForge project folder.')
@@ -742,10 +791,11 @@ class VoiceForgeApp:
 
         def failed(job: Job) -> None:
             release()
-            self.set_status('%s failed' % label)
+            # a library that stops with its own "cancelled" exception ends here too: say what happened
+            self.set_status(('%s cancelled' if job.cancelled else '%s failed') % label)
             if on_error:
                 on_error(job)
-            else:
+            elif not job.cancelled:
                 self.show_job_error(job)
 
         def cancelled(job: Job) -> None:
@@ -809,7 +859,8 @@ class VoiceForgeApp:
             return '✓' if ok else '✗'
         st = engine_state(e)
         self.engines_label.configure(text='MS engine %s   L&H %s   TruVoice %s   offline %s'
-                                     % (mark(st['ms_engine']), mark(st['lh']), mark(st['truvoice']), mark(True)))
+                                     % (mark(st['ms_engine']), mark(st['lh']), mark(st['truvoice']),
+                                        mark(st['python'])))
 
     def _engines_tip(self) -> str:
         e = self.engines
@@ -828,7 +879,9 @@ class VoiceForgeApp:
                  'TruVoice: %s%s%s' % ('yes' if st['truvoice'] else 'no', ', ' + e['truvoice'] if e.get('truvoice') else '',
                                        why('truvoice')),
                  'SAPI 4 runtime installed: %s' % ('yes' if e.get('sapi4_runtime') else 'no'),
-                 'Offline python path: always available',
+                 'Offline python path: %s' % ('ready' if st['python'] else
+                                              'needs the one-time setup on the Home page (offline pronunciation '
+                                              'data, built from your Microsoft engine)'),
                  'Microphones: %d' % len(e.get('recording_devices') or [])]
         return '\n'.join(lines)
 
@@ -847,7 +900,8 @@ class VoiceForgeApp:
             self.set_status('opened %s' % voice.name)
             if on_done:
                 on_done(e)
-        return self.run_job('opening %s' % os.path.basename(str(path)), lambda job: self.session.load(src), done)
+        session = self.session                            # a job never captures Tk objects (worker.py)
+        return self.run_job('opening %s' % os.path.basename(str(path)), lambda job: session.load(src), done)
 
     def open_file_dialog(self) -> None:
         path = self.ask_open_file(title='Open a Microsoft voice', filetypes=[('Microsoft SAPI 4 voice', '*.vce'),
@@ -1053,18 +1107,21 @@ class VoiceForgeApp:
             if not self.ask_yes_no('Unsaved voices', 'These voices have unsaved changes: %s.\n\nQuit anyway and '
                                                      'lose them?' % names):
                 return
-        self.jobs.close()
-        self.player.close()
         try:
             if self.root.state() == 'normal' and not self.testing:
                 self.settings.geometry = self.root.geometry()
+                self.root.withdraw()                      # the window goes at once while jobs wind down
         except tk.TclError:
             pass
+        # cancelled jobs end at their next check; their threads are joined here so nothing they hold is
+        # let go of in a worker after the window is gone (a call that cannot be interrupted is parked)
+        self.jobs.close(join_timeout=30.0 if self.testing else 3.0)
+        self.player.close()
         if not self.testing:
             self.settings.save()
             winshell.clear_relaunch(self.root)            # Windows asks for this before the window closes
         try:
-            self.root.update_idletasks()                  # run pending idle work (Tk 8.6.9: theme events) first
+            run_idle_bounded(self.root)                   # run pending idle work (Tk 8.6.9: theme events) first
             self.root.destroy()
         except tk.TclError:
             pass

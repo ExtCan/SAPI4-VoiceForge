@@ -43,7 +43,7 @@ In between, the new voice is re-coded with the engine's own codec, which loses a
 
 ## Extreme values: past the voices
 
-With **View > Extreme values** on, the slider reaches from -0.5 to 1.5: past voice A or past voice B, a caricature rather than a person in between. The morph extrapolates and repairs the spectra so the engine can play them, but measured at 1.5 only about 29 % of the loud frames stay periodic (Mike: 69 %), the pitch track jumps octaves, a few samples clip, and the spectrum moves only part of the way past the voice. A note on the page says so. Preview such a voice before you install it.
+With **View > Extreme values** on, the slider reaches from -0.5 to 1.5: past voice A or past voice B, a caricature rather than a person in between. The morph extrapolates and repairs the spectra so the engine can play them. Measured on Mary and Mike at 1.5, about 45 % of the loud frames stay periodic (Mike: 69 %), so the voice sounds rougher and partly breathy, but the pitch stays steady (no octave jumps) and no sample clips; at -0.5 it is as periodic as Mary. The price of that clean sound is distance: the caricature reaches only about half of the requested way past the voice (at 1.5 the spectrum moves to about 1.27, at -0.5 to about -0.25). A note on the page says so. Preview such a voice before you install it.
 
 ## When something goes wrong
 

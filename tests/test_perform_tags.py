@@ -1,6 +1,7 @@
 """Tests for voiceforge.perform.tags (closest SAPI 4 tagged text, ARCHITECTURE.md section 14).
 
-* fast (stock voices, python front end): word-level differences, the tags each edit becomes,
+* fast (stock voices, python front end; skipped until ``py -m voiceforge setup`` has built the
+  front end's data): word-level differences, the tags each edit becomes,
   speed / volume wrapped around the word only, sentence vs word pitch placement, quarter-semitone
   pitch values;
 * engine (Windows + sapi4render; VOICEFORGE_FAST=1 skips): the engine's rendering of the tagged
@@ -41,8 +42,17 @@ def engine_available() -> bool:
         return False
 
 
+def need_frontend():
+    """Skip unless the offline front end's data is there. It is built on first run from the user's
+    own engine (``py -m voiceforge setup``) and never distributed, so a clean clone has none."""
+    from voiceforge import firstrun
+    if firstrun.needed():
+        raise unittest.SkipTest('offline front-end data not built yet (py -m voiceforge setup)')
+
+
 def py_timeline(name='sam', text=TEXT):
     from voiceforge.perform.timeline import Timeline
+    need_frontend()
     return Timeline.from_text(stock(name), text, engine='python')
 
 

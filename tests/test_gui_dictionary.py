@@ -4,6 +4,7 @@ Every dictionary lives in a temporary folder (VOICEFORGE_LEXICON_DIR), so the re
 never touched. Dialogs are answered automatically (testing mode). The engine tests (Look up / Test with
 the original engines) are skipped with VOICEFORGE_FAST=1 or without the engines.
 """
+import gc
 import os
 import shutil
 import tempfile
@@ -57,6 +58,8 @@ class DictionaryBase(unittest.TestCase):
             else:
                 os.environ[k] = v
         shutil.rmtree(cls.tmp, ignore_errors=True)
+        cls.app = cls.root = cls.page = None          # free the window's Tk objects here, on the Tk thread
+        gc.collect()
 
     def setUp(self):
         self.app.errors.clear()
@@ -79,7 +82,13 @@ class TestDictionaryPage(DictionaryBase):
             self.assertIn('VOICEFORGE_LEXICON_DIR', text)          # the test folder is named, not the real place
             self.assertTrue(text.strip())
         self.assertIn('MS Agent does not see', self.tab('tts3000').agent_label.cget('text'))
-        self.assertIn('MS Agent uses', self.tab('microsoft').agent_label.cget('text'))
+        # regression (round-3 review): in the test folder the box said both 'MS Agent uses these words' and
+        # 'not where the engine looks'
+        for eid in ('microsoft', 'truvoice'):
+            t = self.tab(eid)
+            self.assertIn('MS Agent does not see these words (test folder)', t.agent_label.cget('text'))
+            self.assertNotIn('straight to the file the engine reads', t.pending_label.cget('text'))
+            self.assertIn('Test folder', t.pending_label.cget('text'))
         self.assertIs(p.select_engine('tv'), p.tabs['truvoice'])             # engine aliases work
         self.assertIs(self.app.show_page('lexicon'), p)                       # and so does the page alias
 
@@ -242,6 +251,105 @@ class TestDictionaryPage(DictionaryBase):
         self.assertIsNotNone(t.player.pcm)
         self.assertEqual(self.app.errors, [])
 
+    def test_replace_import_with_skipped_rows_works_after_yes(self):
+        """Regression (round-3 review, major): the page asked, got Yes, then called import_csv(replace=True)
+        without confirm=True, so the library refused and the user saw 'Import with confirm=True'."""
+        from voiceforge import lexicon
+        for w in lexicon.list_words('truvoice'):
+            lexicon.remove_word('truvoice', w.word)
+        lexicon.add_word('truvoice', 'Tomato', 'tXmAtO')
+        lexicon.add_word('truvoice', 'Zorbly', 'zcRblE')
+        t = self.tab('truvoice')
+        t.refresh()
+        mixed = os.path.join(self.tmp, 'mixed_tv.csv')
+        with open(mixed, 'w', encoding='utf-8') as f:
+            f.write('word,pron\nBlorp,blcRp\n123,???\n')
+        t.replace.set(True)
+        try:
+            self.app.auto_answers['open_file'] = mixed
+            self.app.auto_answers['yes_no'] = False
+            t.import_csv()
+            self.assertEqual(sorted(w.word for w in lexicon.list_words('truvoice')), ['TOMATO', 'ZORBLY'])
+            self.app.auto_answers['yes_no'] = True
+            t.import_csv()
+        finally:
+            t.replace.set(False)
+        self.assertEqual(self.app.errors, [], [e['message'] for e in self.app.errors])
+        self.assertEqual([w.word for w in lexicon.list_words('truvoice')], ['BLORP'])
+        self.assertIn('imported mixed_tv.csv', self.app.status_var.get())
+
+    def test_restore_offers_the_readable_entries(self):
+        from voiceforge import lexicon
+        t = self.tab('microsoft')
+        lexicon.add_word('microsoft', 'Gamma', 'G AE1 M AH0')
+        t.refresh()
+        files = t._backup_files
+        with open(files[0], 'wb') as f:                      # one good entry, one the engine would reject
+            f.write(b'[MSTTSUSERLEXVER100]\r\nDELTA\tD EH1 L T AH0 \r\nW0RD\tQQ9 \r\n')
+        t._fill_backups()
+        before = [w.word for w in lexicon.list_words('microsoft')]
+        t.backups.selection_set('b0')
+        self.app.auto_answers['yes_no'] = False
+        t.restore()
+        self.assertEqual([w.word for w in lexicon.list_words('microsoft')], before)
+        self.assertIn('not restored', self.app.status_var.get())
+        t.backups.selection_set('b0')
+        self.app.auto_answers['yes_no'] = True
+        t.restore()
+        self.assertEqual(self.app.errors, [])
+        self.assertEqual([w.word for w in lexicon.list_words('microsoft')], ['DELTA'])
+        self.assertIn('readable entries', self.app.status_var.get())
+
+    def test_word_warnings_silent_add_and_error_wording(self):
+        from voiceforge import lexicon
+        from voiceforge.gui.pages import dictionary as D
+        self.assertEqual(D.MS_LONGEST_SPOKEN, lexicon.ms.MAX_SPOKEN_WORD)
+        t = self.tab('microsoft')
+        # 65 letters: the engine still uses it (the old page asked about anything over 64)
+        t.word.set('Ab' * 32 + 'c')
+        t.pron.set('AE1 B')
+        self.app.auto_answers['yes_no'] = False
+        t.add()
+        self.assertEqual(self.app.errors, [])
+        self.assertIn(('AB' * 32 + 'C'), [w.word for w in lexicon.list_words('microsoft')])
+        # a word the engine skips (ten copies of one letter first): asked, and No keeps it out
+        t.word.set('C' * 10 + 'D')
+        t.add()
+        self.assertNotIn('C' * 10 + 'D', [w.word for w in lexicon.list_words('microsoft')])
+        # a bad pronunciation names the bad tokens once and the phone list once
+        t.word.set('Bad')
+        t.pron.set('Q Q9 ZZ')
+        t.add()
+        msg = self.app.errors[-1]['message']
+        self.assertEqual(msg.count('ZH'), 1, msg)
+        self.assertIn("'Q', 'Q9', 'ZZ' are not phones", msg)
+        self.app.errors.clear()
+        # TTS3000: Add after a silent Test asks first
+        t3 = self.tab('tts3000')
+        t3.info['available'] = True
+        t3.word.set('Zorbly')
+        t3.pron.set('XXXX')
+        silent = lexicon.TestResult(engine='tts3000', word='zorbly', text='zorbly', pron='XXXX', ipa='',
+                                    pcm=np.zeros(0, np.int16), rate=11025, voice='v')
+        with mock.patch('voiceforge.lexicon.test', return_value=silent):
+            t3.test()
+        self.app.auto_answers['yes_no'] = False
+        t3.add()
+        self.assertNotIn('Zorbly', [w.word for w in lexicon.list_words('tts3000')])
+        self.app.auto_answers['yes_no'] = True
+        t3.add()
+        self.assertIn('Zorbly', [w.word for w in lexicon.list_words('tts3000')])
+        lexicon.remove_word('tts3000', 'Zorbly')
+        # tooltips are written for people, not programmers
+        for txt in D.TIPS.values():
+            self.assertNotIn('=True', txt)
+            self.assertNotIn('confirm', txt)
+        lines = D.storage_summary('microsoft', {'real_path': r'C:\x\Lex\me.lex', 'staged_path': r'C:\w\me.lex',
+                                                'notes': [r'Only an administrator can change C:\x; install_script() '
+                                                          'writes a .cmd', 'n2']})
+        self.assertFalse(any('install_script' in s for s in lines))
+        self.assertIn('n2', lines)
+
     def test_helpers(self):
         from voiceforge.gui.pages import dictionary as D
         self.assertTrue(any(x.startswith('AA1') for x in D.palette_items('microsoft')))
@@ -282,6 +390,14 @@ class TestDictionaryEngine(DictionaryBase):
         self.assertEqual(self.app.errors, [])
         self.assertIn('HH EH0 L OW1', t.result.cget('text'))
         self.assertGreater(len(t.player.pcm), 1000)
+
+
+def tearDownModule():
+    """Wait for the job threads and free what is left of the windows here, on the Tk thread (a worker thread
+    must never free a Tk object: tests/test_gui_threads.py)."""
+    from voiceforge.gui import worker
+    worker.wait_for_workers(60)
+    gc.collect()
 
 
 if __name__ == '__main__':

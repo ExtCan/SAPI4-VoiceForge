@@ -16,10 +16,13 @@ a voice is asked to say, so the prompts are chosen by usage:
    sentence. Counting them gives the usage of every unit (one table per tree: Mary and Mike share
    theirs, Sam has his own). Without the engine the offline front end
    (:mod:`voiceforge.ms.frontend` + :func:`voiceforge.ms.prosody.plan`) gives an approximate unit
-   list (``exact`` False). The table is cached in ``<work folder>/adapt_cache``.
+   list (``exact`` False). The table is cached in ``<work folder>/adapt_cache``, and so are the
+   harvested sentences (``harvest_*.json.gz``): a second script takes about a second.
 3. **Prompts** (:func:`make_script`). Greedy weighted set cover over the readable corpus
-   sentences (5-14 words, no digits or abbreviations): each step takes the sentence whose
-   not-yet-covered units carry the most usage per unit spoken (a unit's second occurrence still
+   sentences (5-14 words, no digits or abbreviations) of the assistant-style sources
+   (:data:`PROMPT_SOURCES`: harvested text only weighs the usage, and a harvested sentence that
+   reads like programming documentation, :func:`code_like`, is never a prompt). Each step takes
+   the sentence whose not-yet-covered units carry the most usage per unit spoken (a unit's second occurrence still
    counts a little, so that adapt can pick the better take), until ``n`` prompts are chosen. Each
    prompt keeps its exact unit list, so adapt can align the recording unit by unit.
 
@@ -54,7 +57,38 @@ log = logging.getLogger('voiceforge.ms.adapt_script')
 
 __all__ = ['Prompt', 'Script', 'UnitUsage', 'agent_sentences', 'harvest_sentences', 'corpus', 'readable',
            'prompt_units', 'unit_usage', 'make_script', 'coverage', 'save_script', 'load_script', 'SCRIPT_PARAMS',
-           'tree_key']
+           'tree_key', 'PROMPT_SOURCES', 'CODE_WORDS', 'CODE_OPENERS', 'code_like', 'ENGINE_BATCH', 'engine_threads']
+
+#: Corpus sources :func:`make_script` takes its prompts from by default: the generated assistant
+#: sentences ('agent'); user-supplied ones ('user') too. Harvested text ('harvest', mostly docstrings
+#: of the Python library) only weighs the usage: as prompts it read like "Return true if the object
+#: is any kind of function or method." (round-3 review). Harvested sentences that read like
+#: programming documentation (:func:`code_like`) are never prompts, whatever the sources.
+PROMPT_SOURCES: Tuple[str, ...] = ('agent', 'user')
+
+#: Words that mark a harvested sentence as programming documentation (:func:`code_like`).
+CODE_WORDS = frozenset('''
+    argument arguments argv attribute attributes bool boolean buffer buffers bytecode bytes callable callables
+    callback charset class classes codec compiler constructor coroutine datetime decorator deprecated descriptor
+    dict dictionary dictionaries docstring encoder encoding enum exception exceptions float filename func function
+    functions generator getter hashable implementation implementations initializer instance instances int integer
+    integers interpreter iterable iterables iterator iterators kwargs keyword keywords lambda locale metaclass
+    method methods module modules mutable namespace none null object objects opcode parameter parameters parser
+    pickle pickled pointer protocol queue regex sequence sequences setter socket stdin stdout stderr str string
+    strings subclass subclasses subprocess syntax thread threads timestamp token tokens traceback tuple tuples
+    unicode utf variable variables wrapper
+    async asynchronous byte coefficient compile compiled config configuration coroutines cursor delimiter
+    directory directories element elements exponent filesystem flag flags handler handlers header headers http
+    iteration iterations library loop metadata mock mocks mutex newline operand operator payload pipe pipes
+    platform prefix profiler python recursion recursive regular runtime schema semaphore separator server
+    stream streams suffix tag tags timeout url urls whitespace xml
+'''.split())
+#: First words of docstring sentences ("Return true if ...", "Raises ValueError when ...").
+CODE_OPENERS = frozenset('''
+    return returns raise raises yield yields get gets set sets create creates convert converts construct
+    constructs initialize initializes compute computes implement implements override overrides call calls
+    parse parses accept accepts
+'''.split())
 
 #: Parameters of :func:`make_script` with ranges and one-line help (the GUI builds tooltips from it).
 SCRIPT_PARAMS: Dict[str, Dict[str, Any]] = {
@@ -199,11 +233,98 @@ def readable(s: str, min_words: int = 5, max_words: int = 14) -> bool:
     return not re.search(r"\b[A-Z]{2,}\b", s)
 
 
+def code_like(s: str) -> bool:
+    """True for a sentence that reads like programming documentation ("Return true if the object is
+    any kind of function or method."): it opens with a docstring verb (:data:`CODE_OPENERS`) or uses
+    a programming word (:data:`CODE_WORDS`), or a word in camelCase or with an underscore. Such
+    sentences still weigh the unit usage, but nobody is asked to read them aloud."""
+    words = re.findall(r"[A-Za-z_]+", s)
+    if not words:
+        return False
+    if words[0].lower() in CODE_OPENERS:
+        return True
+    for w in words:
+        if '_' in w or re.search(r'[a-z][A-Z]', w) or w.lower() in CODE_WORDS:
+            return True
+    return False
+
+
+#: bump when :func:`_harvest` changes what it returns (old cache files are then ignored)
+_HARVEST_VERSION = 1
+#: harvested sentence lists of this process: {cache key: sentences}
+_HARVEST_MEMO: Dict[str, List[str]] = {}
+
+
+def _docs_dir() -> str:
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'docs')
+
+
+def _harvest_key(max_sentences: int, sources: Sequence[str], seed: int, min_words: int, max_words: int) -> str:
+    """What a harvest depends on: the arguments, the Python installation (version, library folder and
+    its time stamps) and, for 'docs', the name, size and time of every manual page."""
+    parts: List[Any] = [_HARVEST_VERSION, int(max_sentences), sorted(set(sources)), int(seed), int(min_words),
+                        int(max_words)]
+    if 'python' in sources:
+        lib = os.path.dirname(os.__file__)
+        parts.append([sys.version, lib])
+        for p in (lib, os.__file__):
+            try:
+                parts.append(os.stat(p).st_mtime_ns)
+            except OSError:
+                parts.append(None)
+    if 'docs' in sources:
+        files = []
+        for root, dirs, names in os.walk(_docs_dir()):
+            dirs.sort()
+            for fn in sorted(names):
+                if fn.endswith('.md'):
+                    try:
+                        st = os.stat(os.path.join(root, fn))
+                    except OSError:
+                        continue
+                    files.append([os.path.relpath(os.path.join(root, fn), _docs_dir()), st.st_size, st.st_mtime_ns])
+        parts.append(files)
+    return hashlib.sha1(json.dumps(parts, ensure_ascii=True).encode()).hexdigest()[:20]
+
+
 def harvest_sentences(max_sentences: int = 4000, sources: Sequence[str] = ('python', 'docs'), seed: int = 5,
-                      min_words: int = 4, max_words: int = 22) -> List[str]:
+                      min_words: int = 4, max_words: int = 22, cache: bool = True) -> List[str]:
     """Sentences harvested from text already on this computer: docstrings of the Python standard
     library ('python') and VoiceForge's own documentation ('docs'). Deterministic for a seed;
-    nothing is downloaded and nothing harvested is stored in the package."""
+    nothing is downloaded and nothing harvested is stored in the package.
+
+    Reading the library takes a few seconds, so the result is kept for the process and in
+    ``<work folder>/adapt_cache`` (``cache``), keyed by the arguments and the time stamps of the
+    library and the manual (:func:`_harvest_key`): a new Python or an edited manual page harvests
+    again."""
+    if not cache:
+        return _harvest(max_sentences, sources, seed, min_words, max_words)
+    key = _harvest_key(max_sentences, sources, seed, min_words, max_words)
+    if key in _HARVEST_MEMO:
+        return list(_HARVEST_MEMO[key])
+    path = _cache_path('harvest_%s.json.gz' % key)
+    if path and os.path.isfile(path):
+        try:
+            with gzip.open(path, 'rt', encoding='utf-8') as f:
+                d = json.load(f)
+            if d.get('format') == 'voiceforge.harvest/1' and d.get('key') == key and isinstance(d.get('sentences'), list):
+                _HARVEST_MEMO[key] = [str(s) for s in d['sentences']]
+                return list(_HARVEST_MEMO[key])
+        except (OSError, ValueError, EOFError) as e:
+            log.debug('harvest cache unreadable: %s', e)
+    out = _harvest(max_sentences, sources, seed, min_words, max_words)
+    _HARVEST_MEMO[key] = list(out)
+    if path:
+        try:
+            with gzip.open(path, 'wt', encoding='utf-8') as f:
+                json.dump({'format': 'voiceforge.harvest/1', 'key': key, 'sentences': out}, f)
+        except OSError as e:
+            log.debug('harvest cache not written: %s', e)
+    return out
+
+
+def _harvest(max_sentences: int, sources: Sequence[str], seed: int, min_words: int, max_words: int) -> List[str]:
+    """:func:`harvest_sentences` without the cache."""
     out: List[str] = []
 
     def add(text: str) -> None:
@@ -230,8 +351,7 @@ def harvest_sentences(max_sentences: int = 4000, sources: Sequence[str] = ('pyth
                         if d:
                             add(d)
     if 'docs' in sources:
-        here = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        for d in (os.path.join(here, 'docs'),):
+        for d in (_docs_dir(),):
             for root, dirs, files in os.walk(d):
                 dirs.sort()
                 for fn in sorted(files):
@@ -365,12 +485,17 @@ def _engine_batches(voice: Any, texts: Sequence[str], batch: int, threads: int,
         done = 0
         with ThreadPoolExecutor(max_workers=max(1, threads)) as ex:
             futs = [ex.submit(run, c) for c in chunks]
-            for fu in futs:
-                _check_cancel(cancel)
-                res += fu.result()
-                done += 1
-                if progress is not None:
-                    progress(done / len(chunks), 'rendering the corpus: %d of %d batches' % (done, len(chunks)))
+            try:
+                for fu in futs:
+                    _check_cancel(cancel)
+                    res += fu.result()
+                    done += 1
+                    if progress is not None:
+                        progress(done / len(chunks), 'rendering the corpus: %d of %d batches' % (done, len(chunks)))
+            except BaseException:
+                for fu in futs:                 # cancel: do not start the renders still waiting
+                    fu.cancel()
+                raise
         return res
     finally:
         if work:
@@ -396,19 +521,33 @@ def _python_units(voice: Any, texts: Sequence[str],
     return out
 
 
-def prompt_units(voice: Any, texts: Sequence[str], engine: str = 'auto', batch: int = 40, threads: int = 4,
+#: sentences per engine render: the unit lists do not depend on it (checked on 600 corpus sentences:
+#: 40 and 80 per render give identical lists), and fewer, longer renders start fewer processes
+ENGINE_BATCH = 80
+
+
+def engine_threads() -> int:
+    """How many engine renders run at once: half the processors, 2 to 8 (each is its own
+    ``sapi4render`` process; 8 instead of 4 took the 3000-sentence corpus from about 21 s to 12 s)."""
+    return min(8, max(2, (os.cpu_count() or 4) // 2))
+
+
+def prompt_units(voice: Any, texts: Sequence[str], engine: str = 'auto', batch: int = ENGINE_BATCH,
+                 threads: Optional[int] = None,
                  progress: Optional[Callable[[float, Optional[str]], Any]] = None,
                  cancel: Any = None) -> Tuple[List[Optional[Units]], bool]:
     """The unit list [(phone, unit)] of every text (silences left out) and whether it is exact.
 
     ``engine``: 'engine' (the original engine's segment dump; exact), 'python' (offline front end;
     approximate) or 'auto' (the engine when available). None marks a text that could not be
-    rendered."""
+    rendered. ``batch`` sentences go into one engine render, ``threads`` renders run at once
+    (default :func:`engine_threads`)."""
     if engine not in ('auto', 'engine', 'python'):
         raise ValidationError("engine must be 'auto', 'engine' or 'python'")
     use_engine = engine == 'engine' or (engine == 'auto' and _engine_ok())
     if use_engine:
-        return _engine_batches(voice, texts, batch, threads, progress, cancel), True
+        return _engine_batches(voice, texts, max(1, int(batch)), int(threads or engine_threads()), progress,
+                               cancel), True
     return _python_units(voice, texts, progress, cancel), False
 
 
@@ -588,12 +727,16 @@ def coverage(units: Iterable[int], usage: UnitUsage, sentences: Optional[Sequenc
 def make_script(voice: Any, n: int = 20, usage: Optional[UnitUsage] = None, candidates: Optional[Sequence[str]] = None,
                 min_words: int = 5, max_words: int = 14, engine: str = 'auto', corpus_size: int = 3000,
                 holdout: float = 0.2, second_weight: float = 0.35, seed: int = 0, random_draws: int = 50,
-                progress: Optional[Callable[[float, Optional[str]], Any]] = None, cancel: Any = None) -> Script:
+                progress: Optional[Callable[[float, Optional[str]], Any]] = None, cancel: Any = None,
+                prompt_sources: Optional[Sequence[str]] = PROMPT_SOURCES) -> Script:
     """Choose ``n`` prompts that cover the units typical MS Agent text uses most (module doc).
 
     ``usage``: a :func:`unit_usage` table (default: computed for ``voice`` over :func:`corpus`).
     ``candidates``: prompt texts to choose from (default: the readable corpus sentences outside the
-    ``holdout`` share kept for measuring). The greedy step score is
+    ``holdout`` share kept for measuring, from the sources in ``prompt_sources``: by default only
+    the generated assistant sentences, because harvested text is mostly programming documentation
+    ("Return true if the object is ...") that nobody should have to read aloud; harvested
+    sentences still weigh the usage. ``None``: every source). The greedy step score is
     sum over the sentence's distinct units of usage x (1 for a new unit, ``second_weight`` for a
     unit covered once) divided by (units in the sentence + 10). The script's ``coverage`` has the
     usage-weighted share of unit occurrences covered on the corpus ('token') and on the held-out
@@ -619,6 +762,14 @@ def make_script(voice: Any, n: int = 20, usage: Optional[UnitUsage] = None, cand
                 for t, ul in zip(candidates, lists) if ul]
     else:
         pool = [s for s in pool_s if readable(s['text'], min_words, max_words)]
+        # harvested text never becomes a prompt when it reads like programming documentation
+        pool = [s for s in pool if s.get('source', 'user') in ('agent', 'user') or not code_like(s['text'])]
+        if prompt_sources is not None:
+            mine = [s for s in pool if s.get('source', 'user') in prompt_sources]
+            if not mine and pool:
+                log.warning('the corpus has no %s sentences; choosing the prompts from the others'
+                            % ' or '.join(prompt_sources))
+            pool = mine or pool                       # a corpus without those sources: use what there is
     if not pool:
         raise ValidationError('no candidate sentences to choose prompts from')
     # the greedy weights come from the sentences outside the hold-out only, so that the held-out

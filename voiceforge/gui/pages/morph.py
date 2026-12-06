@@ -38,9 +38,10 @@ WHY_NOT_SAM = (
     'another voice, use the Designer (pitch, formants, breathiness) or Adapt (your recordings).')
 
 EXTRAPOLATION_NOTE = (
-    'Past the voices (t below 0 or above 1) the morph extrapolates: a caricature rather than a new person. Measured at '
-    't = 1.5, only about 29 % of the loud frames stay periodic (Mike: 69 %), the pitch jumps octaves and a few samples '
-    'clip; the spectrum also moves only part of the way past the voice. Preview it before you use it.')
+    'Past the voices (t below 0 or above 1) the morph extrapolates: a caricature rather than a new person. Measured on '
+    'Mary and Mike at t = 1.5: about 45 % of the loud frames stay periodic (Mike: 69 %), so it sounds rougher and '
+    'partly breathy, but the pitch stays steady and nothing clips; it reaches only about half of the requested '
+    'distance past the voice. Preview it before you use it.')
 
 
 def share_text(a: str, b: str, t: float) -> str:
@@ -167,8 +168,8 @@ class MorphPage(Page):
         ub = FlowRow(s3, gap=6)
         ub.grid(row=0, column=0, sticky='ew')
         self.handoff_btn = ub.add(button(ub, 'Open in Build & Install →', self.to_build, 'Open the morph as a voice of '
-                                         'its own (unsaved) and go to Build & Install to check, save and install it '
-                                         'for MS Agent.', style='Accent.TButton'))
+                                         'its own and go to Build & Install to check, save and install it for MS '
+                                         'Agent.', style='Accent.TButton'))
         self.save_btn = ub.add(button(ub, 'Save .vce…', self.save_vce, 'Save the morph as a .vce voice file now (it is '
                                       'also opened as a voice).'))
         self.report = TextPanel(s3, self.app, height=7, width=28, tooltip='What the morph did: units blended, time '
@@ -331,7 +332,7 @@ class MorphPage(Page):
 
         def done(res) -> None:
             v, rep, r = res
-            self.result = {'t': t, 'voice': v, 'report': rep, 'entry': None, 'a': a, 'b': b}
+            self.result = {'t': t, 'voice': v, 'report': rep, 'entry': None, 'a': a, 'b': b, 'saved': None}
             if r is not None:
                 self.p_m.set_clip(r.pcm, r.rate, '%s · %s path' % (v.name, r.engine), name=v.name)
                 self.app.play(r.pcm, r.rate)
@@ -340,7 +341,7 @@ class MorphPage(Page):
             self.app.set_status('Built %s. Listen, then open it in Build & Install.' % v.name)
         self.app.run_job('morphing %s' % name, work, done, busy=[self.build_btn])
 
-    def _show_report(self, v: Any, rep: Any) -> None:
+    def _show_report(self, v: Any, rep: Any, saved: Optional[str] = None) -> None:
         d = rep.to_dict() if hasattr(rep, 'to_dict') else dict(rep or {})
         self.report.set('%s\n' % v.name, 'bold')
         self.report.append('%s · base pitch %s Hz · %s\n' % (share_text(d.get('a', 'A'), d.get('b', 'B'), d.get('t', 0)),
@@ -358,7 +359,10 @@ class MorphPage(Page):
             self.report.append('%s\n' % n, 'warn')
         if not 0.0 <= float(d.get('t', 0.5)) <= 1.0:
             self.report.append('Extrapolated: expect a rougher, partly unvoiced sound.\n', 'warn')
-        self.report.append('Not saved yet: Open in Build & Install or Save .vce.\n', 'muted')
+        if saved:
+            self.report.append('Saved as %s.\n' % saved, 'ok')
+        else:
+            self.report.append('Not saved yet: Open in Build & Install or Save .vce.\n', 'muted')
         self.report.text.see('1.0')
 
     # ------------------------------------------------------------------ hand-off
@@ -380,10 +384,20 @@ class MorphPage(Page):
         if e is None:
             return
         self.app.show_page('build')
-        self.app.set_status('%s is open (unsaved). Validate, save and install it here.' % e.voice.name)
+        if e.modified:
+            self.app.set_status('%s is open (unsaved). Validate, save and install it here.' % e.voice.name)
+        else:
+            self.app.set_status('%s is open (saved as %s). Validate and install it here.'
+                                % (e.voice.name, e.vce_path or e.project_path or 'a file'))
 
     def save_vce(self) -> None:
         e = self._entry()
         if e is None:
             return
-        self.app.save_entry(e, ask=True)
+        result = self.result
+
+        def saved(files: List[str]) -> None:
+            if result is not None and result is self.result and files:
+                result['saved'] = files[0]
+                self._show_report(result['voice'], result['report'], saved=files[0])
+        self.app.save_entry(e, ask=True, on_done=saved)

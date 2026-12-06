@@ -21,7 +21,7 @@ from __future__ import annotations
 import os
 import tkinter as tk
 from tkinter import ttk
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -32,7 +32,8 @@ from ..widgets import (ClipPlayer, FlowRow, ParamSlider, RecorderDialog, TextPan
                        combo, entry, spin, wrap_label)
 from .base import Page
 
-__all__ = ['AdaptPage', 'PROMPTS', 'unit_rows', 'rerecord_rows', 'summary_lines']
+__all__ = ['AdaptPage', 'PROMPTS', 'unit_rows', 'rerecord_rows', 'summary_lines', 'measured_lines',
+           'rerecord_reason']
 
 #: starter sentences to read aloud (original, chosen to cover many English sounds)
 PROMPTS = [
@@ -67,10 +68,45 @@ def rerecord_rows(report: Optional[dict]) -> List[dict]:
     return sorted(rows, key=lambda r: float(r.get('worst_score', 1.0) if r.get('worst_score') is not None else 1.0))
 
 
+def _hz(d: Any) -> str:
+    d = d if isinstance(d, dict) else {}
+    return _f(d.get('f0_median_hz', d.get('f0_median')), '%.0f', '?')
+
+
+def measured_lines(report: Optional[dict], limit: int = 6) -> List[str]:
+    """One line per measured sentence: the whole sentence in quotes, then its figures after a colon
+    (the command line's column layout cut each sentence and ran it into the numbers)."""
+    out = []
+    for m in ((report or {}).get('measured') or [])[:limit]:
+        if not isinstance(m, dict):
+            continue
+        out.append('"%s": pitch (F0) you %s Hz, before %s Hz, after %s Hz; spectral distance %s -> %s.' % (
+            ' '.join(str(m.get('text') or '').split()), _hz(m.get('recording')), _hz(m.get('base')),
+            _hz(m.get('adapted')), _f(m.get('cepstral_distance_base')), _f(m.get('cepstral_distance_adapted'))))
+    return out
+
+
+def rerecord_reason(r: dict) -> str:
+    """Why a take should be recorded again, in words (the 'Why' column of Record again)."""
+    if r.get('reason') == 'transcript':
+        return 'Does not say its transcript: none of its units were used'
+    msg = r.get('message')
+    if msg:
+        return str(msg)[:1].upper() + str(msg)[1:]
+    return 'Units scored too low'
+
+
 def summary_lines(report: Optional[dict]) -> List[str]:
-    """Plain lines for the Summary tab: the estimate, how many recorded units were used, timing."""
+    """Plain lines for the Summary tab: the estimate, the measured sentences, how many recorded units were
+    used, takes left out for their transcript, timing."""
     rep = report or {}
-    lines = [ln.strip() for ln in cli.adapt_summary_lines(rep) if not ln.strip().startswith('replaced units')]
+    lines = [ln.strip() for ln in cli.adapt_summary_lines({k: v for k, v in rep.items() if k != 'measured'})
+             if not ln.strip().startswith('replaced units')]
+    lines += measured_lines(rep)
+    bad = [r for r in rep.get('rerecord') or [] if isinstance(r, dict) and r.get('reason') == 'transcript']
+    if bad:
+        lines.append('Left out (they do not seem to say their transcript): %s.'
+                     % ', '.join(str(r.get('recording', '?')) for r in bad))
     rep_u = rep.get('replaced') if isinstance(rep.get('replaced'), dict) else None
     if rep_u:
         used = rep_u.get('units', rep_u.get('used'))
@@ -81,10 +117,28 @@ def summary_lines(report: Optional[dict]) -> List[str]:
                                                        _f(rep_u.get('blend'))))
     t = rep.get('timing')
     if isinstance(t, dict) and t:
-        total = sum(float(v) for v in t.values() if isinstance(v, (int, float)))
-        lines.append('Time: %.0f s (%s).' % (total, ', '.join('%s %.0f s' % (k, float(v)) for k, v in t.items()
-                                                              if isinstance(v, (int, float)) and float(v) >= 0.5)))
+        stages = {k: float(v) for k, v in t.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+        total = stages.pop('total', None)               # the encoder's own total: never add it to the stages
+        if total is None:
+            total = sum(stages.values())
+        parts = ', '.join('%s %.0f s' % (k, v) for k, v in stages.items() if v >= 0.5)
+        lines.append('Time: %.0f s%s.' % (total, ' (%s)' % parts if parts else ''))
     return lines
+
+
+#: extreme-mode ranges of the Adapt sliders the encoder does not describe itself. The encoder takes any
+#: strength and keeps the design it makes inside what the engine plays (and the per-sound shifts in order), so
+#: past 2 the voice turns into a caricature of you. Blend and the quality threshold are fractions (a mix and a
+#: score): they keep 0..1.
+EXTREME_RANGES: Dict[str, Tuple[float, float]] = {'strength': (0.0, 4.0)}
+
+
+def extreme_range(key: str, spec: Dict[str, Any]) -> Optional[Tuple[float, float]]:
+    """The extreme-mode range of an Adapt slider: the encoder's ``extreme_min`` / ``extreme_max`` when it gives
+    them, else :data:`EXTREME_RANGES`; None = the slider keeps its range."""
+    if spec.get('extreme_min') is not None and spec.get('extreme_max') is not None:
+        return float(spec['extreme_min']), float(spec['extreme_max'])
+    return EXTREME_RANGES.get(key)
 
 
 class AdaptPage(Page):
@@ -132,7 +186,7 @@ class AdaptPage(Page):
         left = ttk.Frame(body)
         left.grid(row=1, column=0, sticky='nsew', padx=(0, 16))
         left.columnconfigure(0, weight=1)
-        left.rowconfigure(2, weight=1)
+        left.rowconfigure(5, weight=1)                  # the sentence list takes the spare height
         ttk.Label(left, text='Sentences to record', style='Section.TLabel').grid(row=0, column=0, sticky='w')
         gs = FlowRow(left, gap=6)
         gs.grid(row=1, column=0, sticky='ew', pady=(4, 2))
@@ -145,11 +199,12 @@ class AdaptPage(Page):
         self.script_btn = gs.add(button(gs, 'Make guided script', self.make_script, 'Pick the sentences to record '
                                         'for the base voice: the ones that cover the sound units MS Agent text uses '
                                         'most. The first time for a voice it renders a few thousand sentences with the '
-                                        'engine (about half a minute), then it is cached.'))
+                                        'engine (one to two minutes, longer on a busy computer), then it is '
+                                        'cached and takes a second.'))
         gs.add(button(gs, 'Own sentence…', self.record_own, 'Record a sentence of your own (type exactly what you '
                       'say in the recorder).'), gap=12)
         self.script_label = wrap_label(ttk.Label(left, text='', style='Small.TLabel', justify='left'))
-        self.script_label.grid(row=3, column=0, sticky='ew')
+        self.script_label.grid(row=2, column=0, sticky='ew')
         self.tree = ttk.Treeview(left, columns=('take', 'text'), show='tree headings', selectmode='browse', height=9)
         self.tree.heading('#0', text='#')
         self.tree.heading('take', text='Take')
@@ -157,13 +212,14 @@ class AdaptPage(Page):
         self.tree.column('#0', width=58, minwidth=40, stretch=False)
         self.tree.column('take', width=70, minwidth=50, stretch=False, anchor='e')
         self.tree.column('text', width=220, minwidth=120, stretch=True)
-        self.tree.grid(row=2, column=0, sticky='nsew', pady=(4, 4))
+        self.tree.grid(row=5, column=0, sticky='nsew', pady=(6, 0))
         tip(self.tree, 'The sentences to read, with your take of each (seconds; a ⟳ marks takes the last adaptation '
                        'asks you to record again). Select one, then Record. 10 to 40 sentences of 2-6 s work well.')
         self.tree.bind('<<TreeviewSelect>>', lambda e: self._selected())
         self.tree.bind('<Double-1>', lambda e: self.record())
+        # Record and the transcript sit above the list, so they stay in view on a small window (round-3 review)
         bar = FlowRow(left, gap=4)
-        bar.grid(row=4, column=0, sticky='ew', pady=(4, 0))
+        bar.grid(row=3, column=0, sticky='ew', pady=(4, 0))
         self.rec_btn = bar.add(button(bar, '● Record…', self.record, 'Record the selected sentence with the microphone '
                                       '(a take that exists is replaced: re-record).', style='Accent.TButton'))
         bar.add(button(bar, '▶ Play take', self.play_selected, 'Play your take of the selected sentence.'))
@@ -176,13 +232,15 @@ class AdaptPage(Page):
         bar.add(button(bar, 'Save takes…', self.save_takes, 'Write every take as a WAV + .txt pair into a folder, so '
                        'you can come back to them later (Load folder).'))
         tf = ttk.Frame(left)
-        tf.grid(row=5, column=0, sticky='ew', pady=(8, 0))
+        tf.grid(row=4, column=0, sticky='ew', pady=(6, 0))
         tf.columnconfigure(1, weight=1)
         ttk.Label(tf, text='Transcript:').grid(row=0, column=0, sticky='w')
         self.transcript = tk.StringVar()
         te = entry(tf, self.transcript, 'Exactly the words spoken in the selected take. Press Enter or Set to store '
-                                        'it. A take whose words differ from its transcript can slip through the '
-                                        'per-unit check, so fix any slip here or record again.', width=16)
+                                        'it. With "Check the transcripts" ticked, Adapt leaves out a take that does '
+                                        'not say its transcript and lists it under Record again; the check misses '
+                                        'about one wrong take in five, so fix any slip here or record again.',
+                   width=16)
         te.grid(row=0, column=1, sticky='ew', padx=6)
         te.bind('<Return>', lambda e: self.set_transcript())
         button(tf, 'Set', self.set_transcript, 'Store the transcript for the selected sentence.').grid(row=0, column=2)
@@ -203,7 +261,8 @@ class AdaptPage(Page):
                                                               'more of them.')):
             spec = P[key]
             s = ParamSlider(right, spec['label'], float(spec['min']), float(spec['max']), float(spec['default']), 0.05,
-                            spec.get('unit', ''), spec['help'], rec=rec, example=example, label_width=14)
+                            spec.get('unit', ''), spec['help'], rec=rec, example=example, label_width=14,
+                            ext=extreme_range(key, spec))
             s.grid(row=r, column=0, sticky='ew')
             self.sliders[key] = s
             r += 1
@@ -211,7 +270,10 @@ class AdaptPage(Page):
         ff = FlowRow(right, gap=12)
         ff.grid(row=r, column=0, sticky='ew', pady=(4, 0))
         r += 1
-        for key in ('replace_units', 'per_class', 'adapt_speed', 'adapt_level', 'noise_gate', 'smooth_joins'):
+        for key in ('replace_units', 'per_class', 'adapt_speed', 'adapt_level', 'noise_gate', 'smooth_joins',
+                    'check_transcripts'):
+            if key not in P:                            # an older encoder without this option
+                continue
             spec = P[key]
             v = tk.BooleanVar(value=bool(spec['default']))
             self.flags[key] = v
@@ -294,20 +356,29 @@ class AdaptPage(Page):
         rf = ttk.Frame(self.results)
         rf.columnconfigure(0, weight=1)
         rf.rowconfigure(0, weight=1)
-        self.redo = ttk.Treeview(rf, columns=('score', 'text'), show='tree headings', selectmode='browse', height=6)
+        self.redo = ttk.Treeview(rf, columns=('score', 'why', 'text'), show='tree headings', selectmode='browse',
+                                 height=6)
         self.redo.heading('#0', text='Take')
         self.redo.heading('score', text='Worst')
+        self.redo.heading('why', text='Why')
         self.redo.heading('text', text='Sentence')
-        self.redo.column('#0', width=80, minwidth=50, stretch=False)
-        self.redo.column('score', width=50, minwidth=40, stretch=False, anchor='e')
-        self.redo.column('text', width=140, minwidth=80, stretch=True)
+        # the same total width as before the Why column (270 px), so the page needs no more room
+        self.redo.column('#0', width=70, minwidth=50, stretch=False)
+        self.redo.column('score', width=45, minwidth=40, stretch=False, anchor='e')
+        self.redo.column('why', width=90, minwidth=60, stretch=True)
+        self.redo.column('text', width=65, minwidth=50, stretch=True)
         self.redo.grid(row=0, column=0, sticky='nsew')
-        tip(self.redo, 'Takes whose units scored too low to be used, worst first. Select one and press Re-record.')
+        tip(self.redo, 'Takes to record again, worst first. Why says what went wrong: "does not say its transcript" '
+                       '(the take was left out because it seems to say other words; fix the transcript or record it '
+                       'again) or "units scored below the threshold" (noise, clipping, a mumbled sound). Select one '
+                       'and press Re-record; the reason of the selected take also shows below the list.')
+        self.redo.bind('<<TreeviewSelect>>', lambda e: self._redo_selected())
         self.redo.bind('<Double-1>', lambda e: self.rerecord())
         rb = FlowRow(rf, gap=4)
         rb.grid(row=1, column=0, sticky='ew', pady=(4, 0))
         rb.add(button(rb, '● Re-record…', self.rerecord, 'Record the selected take again (it replaces the old take); '
                       'then press Adapt.', style='Accent.TButton'))
+        self.redo_info = rb.add(ttk.Label(rb, text='', style='Small.TLabel'))
         self.results.add(rf, text='Record again')
         self.report_panel.set('How adaptation works\n', 'h')
         self.report_panel.append(
@@ -706,7 +777,10 @@ class AdaptPage(Page):
             self._job = None
             return
         self.progress.configure(value=job.fraction or 0.0)
-        self.stage.configure(text='%s (%.0f s)' % (job.message, job.elapsed))
+        if job.cancelled:                               # keep saying so until the engine step ends
+            self.stage.configure(text='cancelling… (the current engine step finishes first; nothing is changed)')
+        else:
+            self.stage.configure(text='%s (%.0f s)' % (job.message, job.elapsed))
         self.after(200, self._poll)
 
     def _job_finished(self) -> None:
@@ -785,7 +859,7 @@ class AdaptPage(Page):
             if row is not None:
                 row['redo'] = True
             self.redo.insert('', 'end', iid='x%d' % i, text=label, values=(_f(r.get('worst_score')),
-                                                                          r.get('text', '')))
+                                                                          rerecord_reason(r), r.get('text', '')))
         self._redo_list = redo
         self._name_rows = names
         self._fill_tree()
@@ -827,6 +901,15 @@ class AdaptPage(Page):
             return
         if b > a:
             self.app.play(row['pcm'][a:b], rate)
+
+    def _redo_selected(self) -> None:
+        sel = self.redo.selection()
+        try:
+            item = self._redo_list[int(sel[0][1:])] if sel else None
+        except (AttributeError, ValueError, IndexError):
+            item = None
+        self.redo_info.configure(text=('%s: %s.' % (item.get('recording', ''), rerecord_reason(item)))
+                                 if item else '')
 
     def rerecord(self) -> None:
         sel = self.redo.selection()

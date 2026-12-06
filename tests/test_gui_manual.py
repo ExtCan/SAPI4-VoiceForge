@@ -2,6 +2,7 @@
 (no display needed), and the rendering in the Tk Text: tables laid out as a grid, search highlights
 without empty blocks (:class:`TestRendering`, skips when Tk cannot open a display; its window is
 mapped but fully transparent)."""
+import gc
 import os
 import re
 import tkinter as tk
@@ -169,6 +170,8 @@ class TestRendering(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.root.destroy()
+        cls.root = cls.theme = cls.view = None          # free the window's Tk objects here, on the Tk thread
+        gc.collect()
 
     def setUp(self):
         self.text = self.view.text
@@ -344,6 +347,14 @@ class TestRendering(unittest.TestCase):
                 if name.startswith('space-'):
                     for a, b in zip(*[iter(self.text.tag_ranges(name))] * 2):
                         self.assertRegex(self.text.get(a, b), r'^\n+$', (topic.id, name))
+
+
+def tearDownModule():
+    """Wait for the job threads and free what is left of the windows here, on the Tk thread (a worker thread
+    must never free a Tk object: tests/test_gui_threads.py)."""
+    from voiceforge.gui import worker
+    worker.wait_for_workers(60)
+    gc.collect()
 
 
 if __name__ == '__main__':

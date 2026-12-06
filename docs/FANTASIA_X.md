@@ -95,6 +95,8 @@ cfg.add_mode({'kind': 'msttssyn', 'dll': r'C:\MyVoices\msttssyn.dll',
 ```
 
 The original engine scans its own folder, so your voice does not even have to be installed.
+A TruVoice engine copy made by VoiceForge works the same way (`'kind': 'truvoice'`, `'dll'` and the
+copy's own `'clsid'`). A relative `dll` is taken from the folder of the `FantasiaX.json`.
 
 ## 3. Listen before you install
 
@@ -145,6 +147,25 @@ write the script again.
 The script stops if Fantasia X's CLSID or engine name is registered for something else, checks
 the DLL's SHA-256 before and after copying, and prints the new voices with their TTSModeIDs.
 
+**Voices with their own engine copy (`dll`).** Every program on the computer that speaks with
+SAPI 4, including programs run as administrator, will load that DLL. So the install copies a base
+DLL that is not in the Windows or Program Files folders into the install folder
+(`...\FantasiaX\bases\<code>\`, together with the `.vce`/`.cfg` voices next to a private
+`msttssyn.dll`), checks each file's SHA-256 before and after copying, and writes the installed
+voice list so that it names the copies. Your own files stay where they are, and changing them later
+does not change the installed voice. A DLL already in the Windows or Program Files folders is used
+where it is (its SHA-256 is checked). A `'kind': 'clsid'` engine outside those folders is refused,
+because VoiceForge cannot know which other files it needs: install that engine first. The plan
+lists every copy. After changing a base DLL, write the script again.
+
+**Values that crash the original engine.** If a base engine copy holds settings known to crash
+the original engine (for example a TruVoice copy made in extreme mode with a very high F3), the
+plan reports an error and no script is written, because a crash inside MS Agent closes the whole
+program. Previews and WAV export still work. To install it anyway you must confirm twice:
+`fantasiax.plan_install(cfg, confirm_crash=2)` (also `write_scripts(..., confirm_crash=2)`), or
+`py -m voiceforge.fantasiax install-script --confirm-crash 2`. `fantasiax.crash_findings(cfg)`
+lists what was found. Effect values never crash an engine.
+
 **After the install, restart the programs that use SAPI 4 voices** (close every MS Agent program;
 the Agent server closes when the last one does).
 
@@ -187,8 +208,13 @@ the speech tags (`\Pit=`, `\Spd=`, `\Vol=`, `\Pau=`, `\Mrk=`) and Agent's Stop.
 
 Run `uninstall_fantasiax.ps1` as administrator (or write one any time with
 `fantasiax.write_uninstall_script(None, 'uninstall_fantasiax.ps1')`, which uses the install record).
-It removes the registry entries, the two files and the folder. The original voices are not
-touched. Close the programs that use speech first (a loaded DLL cannot be deleted).
+It first checks that no program has Fantasia X loaded and stops, without changing anything, if
+one does (close the programs that use speech and run it again). Then it deletes `FantasiaX.dll`,
+`FantasiaX.json` and the base-engine copies (`bases`), then the registry entries and the install
+record, and finally the folders the install made (`...\VoiceForge\FantasiaX`, and
+`...\VoiceForge` and `%ProgramData%\VoiceForge\installed` when they are empty). It deletes nothing
+outside the install folder, and it only reports what it actually removed. The original voices are
+not touched.
 
 ## 7. Troubleshooting
 
@@ -196,7 +222,7 @@ touched. Close the programs that use speech first (a loaded DLL cannot be delete
 |---|---|
 | A Fantasia X voice is missing from the voice list | Its base voice must be installed (a mode whose base cannot be loaded is hidden). Check the voice list with `fantasiax.load_config(path).problems()`. Restart the program. |
 | The voice speaks without the effects | `fantasiax.dll_info()['fxdsp']` must be True (the DLL must be built with the effect library `tools/fantasiax/fxdsp`). Write a log (below). |
-| "This voice cannot be used" / MS Agent stays silent | Run the install script again as administrator; restart all Agent programs. Write a log. |
+| "This voice cannot be used" / MS Agent stays silent | `fantasiax.agent_problem(mode)` says whether Fantasia X is installed at all and whether the installed `FantasiaX.json` lists the mode. Run the install script again as administrator; restart all Agent programs. Write a log. |
 | Something else | Set the environment variable `FANTASIAX_LOG` to a file path (and `FANTASIAX_TRACE=1` for detail) for the program, then try again: Fantasia X writes what it loaded, skipped and why. |
 
 ## 8. Good to know
@@ -207,7 +233,8 @@ touched. Close the programs that use speech first (a loaded DLL cannot be delete
   in Fantasia X, because the original engines only announce words while they play them. In
   VoiceForge's renders and WAV/LWV exports they follow the words exactly.
 * Extreme effect values are allowed in previews and exports. Values that are known to crash an
-  original engine concern the engines' own settings, not Fantasia X effects.
+  original engine concern the engines' own settings, not Fantasia X effects: they can only come
+  with a base engine copy (`dll`), and installing one needs two confirmations (section 4).
 * Voices that pick "the nearest octave" (Robot monotone in A, Ring-mod robot, Alien trio and the
   singers) decide it from the first 0.3 s of real voicing of each sentence, because a live effect
   cannot hear the rest of the sentence yet. Short "voiced" blips at the start of words such as

@@ -639,9 +639,10 @@ class DesignerPage(Page):
         key = json.dumps({'ref': ref, 'd': d}, sort_keys=True, default=str)
         return design, key, ref, [m for m in msgs if not m.startswith('error')]
 
-    def _apply_job(self, job, design, ref):
+    @staticmethod
+    def _apply_job(job, design, base):
+        """The design applied to ``base`` (a voice object) in a worker: plain values only, no page."""
         from ...ms import transform
-        base = self.app.session.voice_obj(ref)
         heavy = design.formant_shift != 1.0 or design.formant_warp or design.breathiness > 0 or design.excitation_eq
         job.progress(0.05, 'applying the design%s' % (' (formant / breath edits take about half a minute)' if heavy else ''))
         v, rep = transform.apply_design(base, design, return_report=True)
@@ -661,19 +662,22 @@ class DesignerPage(Page):
         base_src = self.app.session.voice_for(ref)
         base_key = json.dumps([ref, text, engine])
         cached_a = self._base_cache.get(base_key)
+        base_voice = self.app.session.voice_obj(ref) if cand is None else None
+        preset_mode = self.preset_mode                    # a job never captures Tk objects (worker.py)
+        apply_job = self._apply_job
 
         def work(job):
             from ...ms.pipeline import synthesize
             if cand is not None:
                 v, rep = cand[0], None
             else:
-                v, rep = self._apply_job(job, design, ref)
+                v, rep = apply_job(job, design, base_voice)
             names = [x.get('mode_name') for x in v.variants + v.embedded_variants if x.get('mode_name')]
             variant = None
             if variant_choice in names:
                 variant = variant_choice
-            elif self.preset_mode and self.preset_mode != 'voice':
-                cand_name = self.preset_mode.replace('{name}', v.name)
+            elif preset_mode and preset_mode != 'voice':
+                cand_name = preset_mode.replace('{name}', v.name)
                 if cand_name in names:
                     variant = cand_name
             job.progress(0.6, 'rendering the new voice')
@@ -745,7 +749,8 @@ class DesignerPage(Page):
             self.candidate = (v, key)
             self._show_report(v, rep, warnings, SimpleNamespace(notes=[]))
             then(v)
-        self.app.run_job('designing %s' % design.name, lambda job: self._apply_job(job, design, ref), done,
+        base_voice, apply_job = self.app.session.voice_obj(ref), self._apply_job
+        self.app.run_job('designing %s' % design.name, lambda job: apply_job(job, design, base_voice), done,
                          busy=[self.preview_btn, self.keep_btn, self.save_btn])
 
     def keep(self) -> None:

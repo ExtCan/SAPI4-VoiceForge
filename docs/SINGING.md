@@ -70,7 +70,9 @@ it for you.
 
 * Pronunciations come from the original Microsoft engine when it is available (the engine's own
   front end, through `sapi4render --dump-segments`). Otherwise they come from VoiceForge's
-  offline front end. Choose with `phones_source='auto' | 'engine' | 'python'`.
+  offline front end. Choose with `phones_source='auto' | 'engine' | 'python'`. The offline front
+  end reads data that VoiceForge builds on first run from your own engine (`voiceforge setup`);
+  until then the offline path raises a `FormatError` that says so.
 * Words are split into syllables by the maximal-onset rule (`T W IH1 NG | K AH0 L`).
 * `_` holds the previous syllable over the next note (a melisma). `%` leaves a note silent.
   `twin-kle` only changes how the word's syllables are labelled.

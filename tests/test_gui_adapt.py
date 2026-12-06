@@ -5,6 +5,7 @@ The adaptation itself (voiceforge.ms.encoder.adapt_voice) and the guided script
 does with them: what it passes in, how it shows the result, re-recording, saving and loading takes. One test
 makes a real guided script with the original engine (skipped with VOICEFORGE_FAST=1 or without the engine).
 """
+import gc
 import os
 import shutil
 import tempfile
@@ -79,6 +80,8 @@ class AdaptBase(unittest.TestCase):
         else:
             os.environ['VOICEFORGE_WORK'] = cls._old
         shutil.rmtree(cls.tmp, ignore_errors=True)
+        cls.app = cls.root = None          # free the window's Tk objects here, on the Tk thread
+        gc.collect()
 
     def setUp(self):
         self.app.errors.clear()
@@ -277,6 +280,81 @@ class TestAdaptPage(AdaptBase):
         self.assertEqual(self.app.errors, [])                        # a cancel is not an error dialog
         self.assertIn('Cancelled', p.stage.cget('text'))
         self.assertIn('disabled', p.cancel_btn.state())
+        # regression (round-3 review): the status bar said 'adapting Mike failed' next to 'Cancelled'
+        self.assertIn('cancelled', self.app.status_var.get())
+        self.assertNotIn('failed', self.app.status_var.get())
+
+    def test_transcript_check_option_and_reasons(self):
+        """Regression (round-3 review): the transcript check had no checkbox, and a take left out for its
+        transcript showed under Record again as score 0.00 with no reason."""
+        from voiceforge.gui.pages import adapt as A
+        from voiceforge.ms import encoder
+        p = self.page
+        self.assertIn('check_transcripts', p.flags)
+        self.assertEqual(bool(p.flags['check_transcripts'].get()),
+                         bool(encoder.ADAPT_PARAMS['check_transcripts']['default']))
+        p.flags['check_transcripts'].set(False)
+        self.assertFalse(p._settings()['check_transcripts'])
+        p.flags['check_transcripts'].set(True)
+        bad = {'recording': 'take_03.wav', 'text': 'The message is ready.', 'worst_score': 0.0, 'count': 0,
+               'reason': 'transcript', 'message': 'does not seem to say its transcript; none of its units were used'}
+        low = {'recording': 'take_04.wav', 'text': 'Another one.', 'worst_score': 0.3, 'count': 2, 'reason': 'score',
+               'message': '2 unit(s) scored below 0.70'}
+        self.assertIn('transcript', A.rerecord_reason(bad))
+        self.assertIn('scored below 0.70', A.rerecord_reason(low))
+        rep = {'rerecord': [bad, low], 'measured': [
+            {'text': 'The message is ready, so you can start over now.', 'recording': {'f0_median_hz': 217.6},
+             'base': {'f0_median_hz': 105.8}, 'adapted': {'f0_median_hz': 200.0}, 'cepstral_distance_base': 1.2,
+             'cepstral_distance_adapted': 0.9}]}
+        lines = A.summary_lines(rep)
+        self.assertTrue(any(ln.startswith('"The message is ready, so you can start over now.": ') for ln in lines),
+                        lines)
+        self.assertTrue(any('Left out' in ln and 'take_03.wav' in ln for ln in lines), lines)
+        p.report = rep
+        p._show_report(mock.Mock(name='v', guid='{0}'), {})
+        kids = p.redo.get_children()
+        self.assertEqual(len(kids), 2)
+        self.assertIn('transcript', p.redo.item(kids[0], 'values')[1])
+        p.redo.selection_set(kids[0])
+        self.root.update()
+        self.assertIn('take_03.wav', p.redo_info.cget('text'))
+
+    def test_summary_time_counts_the_total_once(self):
+        """Regression (round-3 release check): the encoder's own 'total' was added to its stages, so the Summary
+        said 'Time: 320 s (... total 160 s)', twice the real time."""
+        from voiceforge.gui.pages import adapt as A
+        lines = A.summary_lines({'timing': {'checks': 2.0, 'base_renders': 20.0, 'replace_units': 46.0,
+                                            'total': 160.0}})
+        self.assertEqual(lines[-1], 'Time: 160 s (checks 2 s, base_renders 20 s, replace_units 46 s).')
+        lines = A.summary_lines({'timing': {'render': 2.0, 'encode': 3.0}})      # no total: the stages add up
+        self.assertEqual(lines[-1], 'Time: 5 s (render 2 s, encode 3 s).')
+        self.assertEqual(A.summary_lines({'timing': {'total': 0.2}})[-1], 'Time: 0 s.')
+
+    def test_extreme_mode_widens_strength_only(self):
+        """Regression (round-3 release check): no Adapt slider followed extreme mode. Strength widens (the encoder
+        takes any strength and keeps the design inside what the engine plays); Blend and the quality threshold are
+        fractions and keep 0..1."""
+        from voiceforge.gui.pages import adapt as A
+        from voiceforge.ms import encoder
+        p = self.page
+        s = p.sliders['strength']
+        self.assertEqual((s.lo, s.hi), (0.0, 2.0))
+        self.app.set_extreme(True, persist=False)
+        try:
+            self.assertEqual((s.lo, s.hi), A.EXTREME_RANGES['strength'])
+            for key in ('blend', 'quality_threshold'):
+                self.assertEqual((p.sliders[key].lo, p.sliders[key].hi), (0.0, 1.0))
+            s.set(3.5)
+            self.assertEqual(s.badge_text(), 'EXTREME')
+            self.assertAlmostEqual(p._settings()['strength'], 3.5)
+        finally:
+            self.app.set_extreme(False, persist=False)
+        self.assertEqual((s.lo, s.hi), (0.0, 2.0))
+        self.assertLessEqual(s.value, 2.0)                                # clamped back
+        s.set(float(encoder.ADAPT_PARAMS['strength']['default']))
+        # a range the encoder gives itself wins
+        self.assertEqual(A.extreme_range('blend', {'extreme_min': -0.5, 'extreme_max': 1.5}), (-0.5, 1.5))
+        self.assertIsNone(A.extreme_range('blend', encoder.ADAPT_PARAMS['blend']))
 
 
 @unittest.skipIf(FAST, 'renders a corpus with the original engine')
@@ -294,6 +372,14 @@ class TestGuidedScriptEngine(AdaptBase):
         self.assertEqual(self.app.errors, [])
         self.assertEqual(len(p.rows), 5)
         self.assertTrue(all(r['text'] for r in p.rows))
+
+
+def tearDownModule():
+    """Wait for the job threads and free what is left of the windows here, on the Tk thread (a worker thread
+    must never free a Tk object: tests/test_gui_threads.py)."""
+    from voiceforge.gui import worker
+    worker.wait_for_workers(60)
+    gc.collect()
 
 
 if __name__ == '__main__':

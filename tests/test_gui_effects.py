@@ -9,12 +9,14 @@ temporary work folder; install scripts are written to a temporary folder and nev
 With VOICEFORGE_FAST unset, Sam is also previewed with the original engine, with VoiceForge's effects and
 through the real FantasiaX.dll, and the LWV of the result is checked.
 """
+import gc
 import json
 import os
 import shutil
 import tempfile
 import tkinter as tk
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
@@ -124,6 +126,18 @@ class TestHelpers(unittest.TestCase):
             t = E.preset_tooltip(name)
             self.assertIn(fx.PRESETS[name]['description'], t)
             self.assertIn('Effects:', t)
+
+    def test_fast_route_tooltip_names_the_event_presets(self):
+        """Regression (round-3 release check): the fast route's tooltip said it matches the live effects closely,
+        but the event-driven presets differ completely from what MS Agent plays (about 75 % of the samples of
+        Laughing). It names them and points to the Fantasia X DLL route for an exact preview."""
+        events = {name for name, p in fx.PRESETS.items() if p.get('events')}
+        self.assertEqual(set(E.EVENT_PRESETS), events)
+        tip = dict((k, t) for k, _, t in E.ROUTES)['numpy']
+        for name in ('Laughing', 'Hysterical', 'Crying', 'Spring', 'Deranged', 'Bell choir'):
+            self.assertIn(name, tip)
+        self.assertIn('Fantasia X DLL (exactly as live)', tip)
+        self.assertIn(dict((k, l) for k, l, _ in E.ROUTES)['fantasiax'], tip)
 
     def test_events_timeline_feeds_lwv(self):
         from voiceforge.agent import lwv
@@ -247,6 +261,8 @@ class PageBase(unittest.TestCase):
         else:
             os.environ['VOICEFORGE_WORK'] = cls._old_work
         shutil.rmtree(cls.tmp, ignore_errors=True)
+        cls.app = cls.root = cls.page = None          # free the window's Tk objects here, on the Tk thread
+        gc.collect()
 
     def setUp(self):
         self.app.errors.clear()
@@ -516,6 +532,114 @@ class TestPreview(PageBase):
         self.assertIn('problems', self.app.errors[-1]['message'])
 
 
+class TestStaleB(PageBase):
+    def test_b_is_marked_out_of_date_and_a_then_b_renders_again(self):
+        """Regression (round-3 review): after a preset change, A then B, B Play and B Save still used the
+        previous chain's render and the info box still named the old preset."""
+        p = self.page
+        p.load_preset('Laughing')
+        p.set_route('numpy')
+        p._dry_cache.clear()
+        dry = fake_dry()
+        with mock.patch.object(E, 'render_dry', return_value=dry), mock.patch.object(p.app, 'play') as play:
+            p.preview()
+            self.pump()
+            old_b = p.wet.copy()
+            self.assertIsNotNone(p.player_b.pcm)
+            self.assertNotIn('disabled', p.player_b.play_btn.state())
+            p.load_preset('Autotune pop')
+            self.assertTrue(p.is_stale())
+            self.assertIsNone(p.player_b.pcm)                                # B Play / Save are disabled
+            self.assertIn('disabled', p.player_b.save_btn.state())
+            self.assertIn('out of date', p.player_b.info.cget('text'))
+            self.assertIn('out of date', p.preview_info.get())
+            play.reset_mock()
+            p.play_ab()                                                      # renders B for the new chain first
+            self.pump()
+            self.assertFalse(p.is_stale())
+            ab = play.call_args[0][0]
+            b = ab[len(dry.pcm) + int(0.4 * dry.rate):]
+            self.assertFalse(np.array_equal(b, old_b))
+            self.assertTrue(np.array_equal(b, p.wet))
+            self.assertIsNotNone(p.player_b.pcm)
+            self.assertIn('Autotune pop', p.preview_info.get())
+            self.assertNotIn('out of date', p.preview_info.get())
+            # changing the variation also makes B out of date; going back restores it
+            p.seed_var.set('99')
+            self.assertIsNone(p.player_b.pcm)
+            p.seed_var.set('1')
+            self.assertIsNotNone(p.player_b.pcm)
+        self.assertNoErrors()
+
+
+class TestFantasiaXInAgent(PageBase):
+    def test_not_installed_says_so(self):
+        """Regression (round-3 review): with nothing installed, 'Test in MS Agent' blamed FantasiaX.json."""
+        p = self.page
+        p._load_config()
+        p.select_mode(p.cfg.modes[0].mode_guid)
+        with mock.patch.object(p, 'agent_state_now', return_value=(True, '')), \
+                mock.patch.object(E, 'FX_installed', return_value=None), \
+                mock.patch('voiceforge.agent.msagent.speak') as speak:
+            p.test_mode_in_agent()
+            self.pump()
+        speak.assert_not_called()                                            # nothing started to fail
+        msg = self.app.errors[-1]['message']
+        self.assertIn('not installed', msg)
+        self.assertIn('Write install scripts', msg)
+        self.assertNotIn('is it in the installed', msg)
+        self.app.errors.clear()
+        from voiceforge.agent.msagent import SpeakResult
+        bad = SpeakResult(ok=False, returncode=5, summary={'ok': False, 'error': 'SetTTSModeID failed'}, events=[],
+                          captures=[], stderr='x')
+        inst = {'dll': os.path.join('fx', 'FantasiaX.dll'), 'config': os.path.join('fx', 'FantasiaX.json'),
+                'engine_value': 'x'}
+        with mock.patch.object(p, 'agent_state_now', return_value=(True, '')), \
+                mock.patch.object(E, 'FX_installed', return_value=inst), \
+                mock.patch('voiceforge.agent.msagent.speak', return_value=bad):
+            p.test_mode_in_agent()
+            self.pump()
+        msg = self.app.errors[-1]['message']
+        self.assertIn('Fantasia X is installed', msg)
+        self.assertIn('FantasiaX.json', msg)
+        p.revert_config()
+
+
+class TestSmallWindowLayout(PageBase):
+    def test_new_voice_from_edited_chain_settles_at_1024x700(self):
+        """Regression (round-3 review, blocker): at 1024 x 700, '+ New from chain' with an edited chain made
+        the MS Agent script box's horizontal scroll bar appear and disappear forever; the window could
+        then not be closed (quit hung in update_idletasks)."""
+        from voiceforge.gui.app import run_idle_bounded
+        import _tkinter
+        p = self.page
+        self.root.deiconify()
+        self.root.geometry('1024x700+20+20')
+        try:
+            self.root.update()
+            p._load_config()
+            p.load_preset('Sheep')
+            sel = next(i for i, e in enumerate(p.chain) if e['effect'] == 'vibrato')
+            p.select(sel)
+            p.controls['depth'].slider.set(50, notify=True)
+            p.notebook.select(p.tab_modes)
+            self.root.update()
+            p.new_mode()
+            self.assertIn('Vibrato', p.mode_name_var.get())
+            settled = False
+            flags = _tkinter.ALL_EVENTS | _tkinter.DONT_WAIT
+            for _ in range(4000):
+                if not self.root.tk.dooneevent(flags):
+                    settled = True
+                    break
+            self.assertTrue(settled, 'the layout keeps changing (busy loop)')
+            self.assertLessEqual(p.snippet_panel.hsb_shown, 3)
+            self.assertLess(run_idle_bounded(self.root, limit=500), 500)     # what quit() runs: it returns
+            p.revert_config()
+        finally:
+            self.root.withdraw()
+
+
 class TestFantasiaXVoices(PageBase):
     def test_starter_set_and_crud(self):
         from voiceforge import fantasiax as FX
@@ -610,6 +734,66 @@ class TestFantasiaXVoices(PageBase):
         self.assertTrue(p.save_config())
         self.assertNoErrors()
 
+    def test_crash_tier_base_needs_two_confirmations(self):
+        """Regression (round-3 release check): a base voice with values known to crash the engine was always
+        refused with a developer message ('confirm_crash=2'). Now two explicit dialogs, as on Character Voices."""
+        from voiceforge import fantasiax as FX
+        p = self.page
+        p._load_config()
+        p.cfg_dirty = False
+        crash_msg = ('this Fantasia X voice uses values known to crash the original engine (tv: F1 +700 %); a crash '
+                     'inside MS Agent closes the whole program. Previews and WAV export are fine; to install it '
+                     'anyway confirm twice (confirm_crash=2)')
+        finding = 'Adult Male #2 (tv_enua.dll copy): F1 scale 700 % crashes the engine'
+        calls = []
+
+        def plan_install(cfg, extreme=False, confirm_crash=0, **kw):
+            calls.append(('plan', confirm_crash))
+            ok = confirm_crash == 2
+            return SimpleNamespace(ok=ok, errors=[] if ok else [crash_msg], describe=lambda: 'the plan')
+
+        def write_scripts(cfg, out_dir=None, extreme=False, confirm_crash=0, **kw):
+            calls.append(('write', confirm_crash))
+            return (os.path.join(out_dir, 'Install-FantasiaX.ps1'), os.path.join(out_dir, 'Uninstall-FantasiaX.ps1'),
+                    plan_install(cfg, extreme, confirm_crash))
+        out = os.path.join(self.tmp, 'crash_scripts')
+        with mock.patch.object(FX, 'dll_path', return_value='FantasiaX.dll'), \
+                mock.patch.object(FX, 'plan_install', side_effect=plan_install), \
+                mock.patch.object(FX, 'write_scripts', side_effect=write_scripts), \
+                mock.patch.object(FX, 'crash_findings', return_value=[finding]):
+            for answers in ([False], [True, False]):
+                calls.clear()
+                self.app.auto_answers['directory'] = out
+                with mock.patch.object(self.app, 'ask_yes_no', side_effect=list(answers)) as ask:
+                    p.write_scripts()
+                    self.pump()
+                self.assertEqual(ask.call_count, len(answers))
+                self.assertIn('Values that crash the engine (1 of 2)', ask.call_args_list[0][0][0])
+                self.assertIn(finding, ask.call_args_list[0][0][1])               # the finding, in plain words
+                self.assertNotIn('confirm_crash', ask.call_args_list[0][0][1])
+                self.assertEqual(calls, [('plan', 0)])                              # nothing written
+                self.assertIn('No script was written', p.plan_panel.get())
+                self.assertNoErrors()
+            calls.clear()
+            self.app.auto_answers['directory'] = out
+            with mock.patch.object(self.app, 'ask_yes_no', side_effect=[True, True]):
+                p.write_scripts()
+                self.pump()
+            self.assertEqual(calls[:3], [('plan', 0), ('plan', 2), ('write', 2)])
+            text = p.plan_panel.get()
+            self.assertIn('Written (not run)', text)
+            self.assertIn('confirmed twice', text)
+            self.assertNoErrors()
+            # any other planning error: a plain error dialog, nothing written
+            with mock.patch.object(FX, 'plan_install', return_value=SimpleNamespace(
+                    ok=False, errors=['the base voice tv_enua.dll was not found'], describe=lambda: '')):
+                self.app.auto_answers['directory'] = out
+                p.write_scripts()
+                self.pump()
+            self.assertEqual(len(self.app.errors), 1)
+            self.assertIn('cannot be planned: the base voice tv_enua.dll was not found', self.app.errors[0]['message'])
+            self.app.errors.clear()
+
     def test_write_install_scripts(self):
         from voiceforge import fantasiax as FX
         if not FX.dll_path(build=False):
@@ -672,6 +856,14 @@ class TestRealPreview(PageBase):
         p.export_lwv()
         self.assertEqual(lwv.validate_lwv(path), [])
         self.assertTrue(lwv.read_lwv(path).phones)
+
+
+def tearDownModule():
+    """Wait for the job threads and free what is left of the windows here, on the Tk thread (a worker thread
+    must never free a Tk object: tests/test_gui_threads.py)."""
+    from voiceforge.gui import worker
+    worker.wait_for_workers(60)
+    gc.collect()
 
 
 if __name__ == '__main__':

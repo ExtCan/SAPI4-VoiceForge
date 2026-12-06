@@ -14,6 +14,7 @@
 
 Skips (never fails) without a display, the pack, the engine or MS Agent. Files go to a temp folder.
 """
+import gc
 import json
 import os
 import shutil
@@ -43,6 +44,15 @@ def _have_stock():
         return True
     except (KeyError, FileNotFoundError, OSError):
         return False
+
+
+def _frontend_missing():
+    """True when the offline pronunciation data has not been built (a fresh clone: ``voiceforge setup``)."""
+    try:
+        from voiceforge import firstrun
+        return firstrun.needed()
+    except Exception:
+        return True
 
 
 def _have_engine():
@@ -222,6 +232,8 @@ class _App(unittest.TestCase):
         else:
             os.environ['VOICEFORGE_WORK'] = cls._old_work
         shutil.rmtree(cls.tmp, ignore_errors=True)
+        cls.app = cls.root = cls.page = None          # free the window's Tk objects here, on the Tk thread
+        gc.collect()
 
     def setUp(self):
         self.app.errors.clear()
@@ -306,6 +318,7 @@ class TestEditorPage(_App):
 
 
 @unittest.skipUnless(_have_stock(), 'needs the stock voices (pack)')
+@unittest.skipIf(_frontend_missing(), 'the offline pronunciation data is not built (run "voiceforge setup")')
 class TestEditorWithVoice(_App):
     def test_make_and_draw(self):
         tl = self.make()
@@ -775,6 +788,7 @@ class TestEditorLayout(unittest.TestCase):
         from voiceforge.gui.widgets import ParamSlider
         app = VoiceForgeApp(root, theme='light', settings=Settings(path=os.path.join(tmp, 's.json')), probe=False,
                             testing=True, synchronous_jobs=True)
+        self.addCleanup(gc.collect)                     # runs last: the closed window is freed on this thread
         self.addCleanup(lambda: app.quit(force=True))
         s = ui_scale(root)
         root.minsize(1, 1)
@@ -898,6 +912,14 @@ class TestEditorEngine(_App):
         self.pump()
         self.assertNoErrors()
         self.assertIn('Merlin said the line', p.agent_label.cget('text'))
+
+
+def tearDownModule():
+    """Wait for the job threads and free what is left of the windows here, on the Tk thread (a worker thread
+    must never free a Tk object: tests/test_gui_threads.py)."""
+    from voiceforge.gui import worker
+    worker.wait_for_workers(60)
+    gc.collect()
 
 
 if __name__ == '__main__':

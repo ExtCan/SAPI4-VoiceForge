@@ -90,12 +90,30 @@ class Word:
 # data files
 # =============================================================================================
 def _read_gz_text(name: str) -> str:
+    """The text of the data file ``name``. The error says what to do, in the user's words: the
+    first-run data (:data:`voiceforge.firstrun.BUILT_FILES`) is built by ``voiceforge setup``; the
+    folder it lives in is not shown (``--verbose`` shows the traceback with it)."""
     path = os.path.join(DATA_DIR, name)
     try:
         with gzip.open(path, 'rt', encoding='utf-8', newline='') as f:
             return f.read()
-    except OSError as e:
-        raise FormatError('front-end data file %s is missing or unreadable (%s)' % (path, e)) from e
+    except (OSError, EOFError, UnicodeDecodeError) as e:
+        try:
+            from .. import firstrun
+            built, hint = name in firstrun.BUILT_FILES, firstrun.MISSING_HINT
+        except Exception:                                  # pragma: no cover - a broken install
+            built, hint = False, ''
+        if isinstance(e, FileNotFoundError):
+            if built and hint:
+                raise FormatError(hint) from e
+            raise FormatError('the offline pronunciation data file %s is missing from this copy of VoiceForge; '
+                              'install VoiceForge again' % name) from e
+        why = getattr(e, 'strerror', None) or e.__class__.__name__
+        if built:
+            raise FormatError('the offline pronunciation data file %s is damaged (%s). Run "voiceforge setup" '
+                              'again to build it anew.' % (name, why)) from e
+        raise FormatError('the offline pronunciation data file %s is damaged (%s); install VoiceForge again'
+                          % (name, why)) from e
 
 
 class Lexicon:

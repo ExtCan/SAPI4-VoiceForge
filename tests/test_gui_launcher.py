@@ -7,6 +7,7 @@ They only ever close or kill the processes their own launcher started (its child
 other Python programs that happen to run at the same time.
 """
 import ctypes
+import gc
 import os
 import shutil
 import struct
@@ -243,6 +244,14 @@ class TestLaunch(unittest.TestCase):
         finally:
             if p.poll() is None:
                 p.kill()
+
+
+def tearDownModule():
+    """Wait for the job threads and free what is left of the windows here, on the Tk thread (a worker thread
+    must never free a Tk object: tests/test_gui_threads.py)."""
+    from voiceforge.gui import worker
+    worker.wait_for_workers(60)
+    gc.collect()
 
 
 if __name__ == '__main__':

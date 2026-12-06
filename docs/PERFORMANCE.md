@@ -197,8 +197,9 @@ measures:
 Extreme blends are what `limits.py` calls outside the recommended range. They load and play in
 the engine; the checker's renders and these show no crash and no NaN.
 
-Demo WAVs: `Decompiled/demo/P1-perform/morph_mary_mike_*.wav`; extreme blends in
-`Decompiled/demo/fix-perform/`.
+The demo renders behind these numbers (Mary-Mike blends and the extreme blends) are not part of
+the repository: they are made with the original voices, so each user makes their own (the Morph
+page, or `voiceforge.ms.morph.morph`).
 
 ## 2. Speech editor timeline (`voiceforge.perform.timeline`)
 
@@ -217,6 +218,14 @@ tl.to_json(); Timeline.from_json(s, voice=...)  # format voiceforge.timeline/1
 tl.to_events()                       # phones / words in samples (for LWV export)
 tl.to_tagged_text(); tl.measure_tagged()        # section 3
 ```
+
+**Without the engine.** `from_text(engine='auto')` falls back to the offline front end
+(`engine='python'`: close to the engine, not exact). That front end reads pronunciation data that
+VoiceForge builds on first run from your own copy of the engine (`voiceforge setup`, or the Home
+page), because it is never distributed. Until then the offline path raises
+`FrontEndDataMissing` (a `FormatError`) whose message is `firstrun.MISSING_HINT`; when 'auto'
+tried the engine and the engine failed, that engine error is raised instead. The engine path
+itself does not need the data. Lyrics (`voiceforge.sing.lyrics`) behave the same way.
 
 **Exactness.** `from_text` keeps the engine's segment dump (`sapi4render --dump-segments`) and
 its `WordPosition` events. An unedited timeline renders the **engine's PCM sample for sample**
@@ -260,7 +269,9 @@ the NEXT word. Assigning phones by event time therefore left "of" with no phones
 
 `from_render` now splits such a word off its neighbour where the front end's predicted
 pronunciations fit best ("out" = AW1 T, "of" = AH0 V). It does so only when the split explains
-the phones better than the neighbour alone. If a word still has no phones:
+the phones better than the neighbour alone. The predictions come from the offline front end,
+whose data is built on first run (`voiceforge setup`); before that the word is not split. If a
+word still has no phones:
 * `word_spans()` and `to_events()` give it an empty span at its place in the text;
 * pauses before or after it go there;
 * edits on it do nothing and record no undo step.
@@ -416,10 +427,10 @@ proxy and the noisy 16 kHz copy are the evidence so far. A real voice differs mo
 Mary does. Expect larger alignment errors on mumbled consonants. Long pauses and changes of speed
 are what this method handles well.
 
-Demo files in `Decompiled/demo/P1-perform/`:
-* `transfer_1_mary_speaker.wav`, `transfer_2_sam_plain.wav`, `transfer_3_sam_like_mary.wav`, and
-  the timeline JSON;
-* `editor_1_edited_exact.wav`, and `editor_2_tagged_live.wav` with its tagged text.
+The demo renders (Mary as the speaker, plain Sam, Sam speaking like Mary, an edited timeline and
+its tagged text played live) are not part of the repository, because they are made with the
+original voices. `tests/test_perform_transfer.py` (`TestMaryDrivesSam`) and
+`tests/test_perform_tags.py` (`TestEngine`) make the same renders on your computer and check them.
 
 ## 5. Notes for the GUI (Morph and Speech editor pages)
 

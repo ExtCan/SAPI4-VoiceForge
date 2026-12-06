@@ -9,7 +9,7 @@
 // The Agent server interfaces are declared below in vtable order. They were generated from the
 // type library embedded in C:\Windows\msagent\AgentSvr.exe (LoadTypeLibEx; IAgentEx
 // {48D12BA0-5B77-11D1-9EC1-00C04FD7081F}, IAgentCharacterEx {98BBE491-2EED-11D1-ACAC-00C04FD97575},
-// IAgentNotifySinkEx {08C75162-3C9C-11D1-91FE-00C04FD701A5}); see Decompiled/notes/msagent-lwv.md.
+// IAgentNotifySinkEx {08C75162-3C9C-11D1-91FE-00C04FD701A5}); see docs/formats/lwv.md.
 //
 // Safety: this program never writes the registry. The Agent server it starts may update its own
 // per-user settings, which is normal Agent behaviour.

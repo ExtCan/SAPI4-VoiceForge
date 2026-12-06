@@ -16,6 +16,7 @@ import numpy as np
 
 from voiceforge.ms import frontend as F
 from voiceforge.ms import pipeline as PL
+from tests import needs_frontend_data
 
 FAST = os.environ.get('VOICEFORGE_FAST') == '1'
 _V = {}
@@ -41,6 +42,7 @@ def engine_available() -> bool:
         return False
 
 
+@needs_frontend_data
 class TestPython(unittest.TestCase):
     def test_python_path_all_voices(self):
         for vn in ('sam', 'mary', 'mike'):

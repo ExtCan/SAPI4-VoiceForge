@@ -1,6 +1,7 @@
 """Desktop program building blocks: tooltips, plots, audio, theme images, settings, session, the CLI
 entry. Tk-dependent tests skip without a display; recording from a real microphone runs only with
 VOICEFORGE_TEST_MIC=1."""
+import gc
 import os
 import shutil
 import struct
@@ -36,6 +37,8 @@ class TkCase(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.root.destroy()
+        cls.root = None          # free the window's Tk objects here, on the Tk thread
+        gc.collect()
 
 
 class TestTooltip(TkCase):
@@ -152,6 +155,71 @@ class TestTheme(TkCase):
             self.assertIn(theme.windows_prefers_dark(), (True, False, None))
 
 
+def idle_settles(root, limit=3000):
+    """Run idle work and window events without waiting; True when the queue empties before ``limit``."""
+    import _tkinter
+    flags = _tkinter.ALL_EVENTS | _tkinter.DONT_WAIT
+    for _ in range(limit):
+        if not root.tk.dooneevent(flags):
+            return True
+    return False
+
+
+class TestTextPanel(TkCase):
+    def test_horizontal_bar_does_not_toggle_forever(self):
+        """Regression (round-3 review): in a box of fixed height the auto-hiding horizontal bar pushed the
+        one long line out of view, hid itself, brought the line back and showed itself again, forever; the
+        window then hung in update_idletasks() when it was closed."""
+        from voiceforge.gui import theme
+        from voiceforge.gui.widgets import TextPanel
+        from tkinter import ttk
+
+        class FakeApp:
+            pass
+        app = FakeApp()
+        app.theme = theme.ThemeManager(self.root, 'light')
+        self.root.deiconify()
+        self.root.geometry('420x300+40+40')
+        try:
+            for lines in range(2, 9):                        # the long line lands on each visible row in turn
+                box = ttk.Frame(self.root, width=300, height=150)
+                box.grid_propagate(False)
+                box.rowconfigure(0, weight=1)
+                box.columnconfigure(0, weight=1)
+                box.grid(row=0, column=0)
+                p = TextPanel(box, app, height=6, mono=True, wrap='none', width=20)
+                p.grid(row=0, column=0, sticky='nsew')
+                self.root.update_idletasks()
+                box.configure(height=p.winfo_reqheight())  # the bar can only appear by squeezing the text
+                p.set('\n'.join(['short'] * (lines - 1) + ['x' * 200] + ['short'] * 3))
+                self.assertTrue(idle_settles(self.root), 'layout never settles (long line on row %d)' % lines)
+                self.assertLessEqual(p.hsb_shown, 1)
+                # replacing the text with short lines hides the bar again
+                p.set('short\nlines')
+                self.assertTrue(idle_settles(self.root))
+                self.assertFalse(p.hsb.winfo_manager())
+                p.set('y' * 300)
+                self.assertTrue(idle_settles(self.root))
+                self.assertTrue(p.hsb.winfo_manager())
+                box.destroy()
+        finally:
+            self.root.withdraw()
+
+    def test_quit_idle_is_bounded(self):
+        from voiceforge.gui.app import run_idle_bounded
+        state = {'run': True}
+
+        def again():
+            if state['run']:
+                self.root.after_idle(again)                 # idle work that re-schedules itself "forever"
+        self.root.after_idle(again)
+        n = run_idle_bounded(self.root, limit=500, seconds=5.0)
+        self.assertEqual(n, 500)
+        state['run'] = False
+        run_idle_bounded(self.root)
+        self.assertEqual(run_idle_bounded(self.root), 0)    # nothing pending: returns at once
+
+
 class TestAudio(unittest.TestCase):
     def test_level(self):
         from voiceforge.gui.audio import level_dbfs
@@ -262,6 +330,17 @@ class TestCliEntry(unittest.TestCase):
         from voiceforge.gui import build_arg_parser
         self.assertEqual(build_arg_parser().parse_args(['--theme', 'light']).theme, 'light')
 
+    def test_page_help_lists_every_page(self):
+        """Round-3 review: --page help and the module docstring listed only the round-2 pages."""
+        import voiceforge.gui as G
+        from voiceforge.gui.pages import PAGES
+        self.assertEqual(list(G.PAGE_KEYS), [s.key for s in PAGES])
+        text = G.build_arg_parser().format_help()
+        for k in G.PAGE_KEYS:
+            self.assertIn(k, text)
+        for title in ('Effects & Fantasia X', 'Sing', 'Speech editor', 'Morph', 'Dictionary'):
+            self.assertIn(title, G.__doc__)
+
     def test_pages_import(self):
         from voiceforge.gui.pages import PAGE_MODULES, page_classes
         classes = page_classes()
@@ -269,6 +348,14 @@ class TestCliEntry(unittest.TestCase):
         for c in classes:
             self.assertTrue(c.nav_tip, c.__name__)
             self.assertFalse(c.__name__.startswith('Broken'), c.__name__)
+
+
+def tearDownModule():
+    """Wait for the job threads and free what is left of the windows here, on the Tk thread (a worker thread
+    must never free a Tk object: tests/test_gui_threads.py)."""
+    from voiceforge.gui import worker
+    worker.wait_for_workers(60)
+    gc.collect()
 
 
 if __name__ == '__main__':

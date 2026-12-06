@@ -206,12 +206,18 @@ class TestValidateHeader(unittest.TestCase):
 
 class TestEnumeration(unittest.TestCase):
     def stock_order(self):
+        # extracted_root() can name an empty folder: extracted_root(create=True), called by other tests,
+        # makes <pack>/Decompiled/extracted even when VOICEFORGE_PACK names a folder without the pack
+        # (round-3 release review: this errored instead of skipping), so check the files themselves
         ext = paths.extracted_root()
         if not ext:
             self.skipTest('extracted pack not found')
-        return [os.path.join(ext, d, f) for d, f in
-                (('vSamVoiceInstaller', 'sam.vce'), ('vMaryVoiceInstaller', 'female.vce'), ('vMikeVoiceInstaller', 'male.vce'),
-                 ('vMaryVoiceInstaller', 'female.cfg'), ('vMikeVoiceInstaller', 'male.cfg'), ('vSamVoiceInstaller', 'sam.cfg'))]
+        files = [os.path.join(ext, d, f) for d, f in
+                 (('vSamVoiceInstaller', 'sam.vce'), ('vMaryVoiceInstaller', 'female.vce'), ('vMikeVoiceInstaller', 'male.vce'),
+                  ('vMaryVoiceInstaller', 'female.cfg'), ('vMikeVoiceInstaller', 'male.cfg'), ('vSamVoiceInstaller', 'sam.cfg'))]
+        if not all(os.path.isfile(p) for p in files):
+            self.skipTest('the stock voices are not in %s (set VOICEFORGE_PACK)' % ext)
+        return files
 
     def test_matches_real_engine(self):
         """The real ITTSEnumW::Next output for the stock files (exFAT scan order) is reproduced."""

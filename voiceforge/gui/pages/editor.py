@@ -234,6 +234,10 @@ def _ext(d: dict) -> Tuple[float, float]:
 # =============================================================================================
 # the canvas
 # =============================================================================================
+#: the timeline's requested height in text lines (ruler, words, phones, pitch curve and waveform lanes)
+TIMELINE_LINES = 13
+
+
 class TimelineCanvas(tk.Canvas):
     """Ruler, word blocks, phone blocks, pitch curve with points, and the waveform of one timeline.
 
@@ -247,7 +251,10 @@ class TimelineCanvas(tk.Canvas):
         except (tk.TclError, RuntimeError):
             self.font = tkfont.Font(family='Segoe UI', size=9)
         ls = max(10, int(self.font.metrics('linespace')))
-        super().__init__(parent, height=ls * 17, width=320, highlightthickness=1, borderwidth=0, takefocus=1)
+        # the height it asks for; it grows with a taller window (the page gives it the spare height) and stays
+        # this small on a 700 px window, so the word controls under it need less scrolling (round-3 review)
+        super().__init__(parent, height=ls * TIMELINE_LINES, width=320, highlightthickness=1, borderwidth=0,
+                         takefocus=1)
         self._vf_role = 'plot'
         self.page = page
         self.ls = ls
@@ -255,7 +262,7 @@ class TimelineCanvas(tk.Canvas):
         self.pps = 200.0
         self.fit = True
         self.playhead: Optional[float] = None
-        self._h = ls * 17
+        self._h = ls * TIMELINE_LINES
         self._groups: List[dict] = []
         self._phones: List[Tuple[float, float]] = []
         self._points: List[Tuple[float, float, int, int]] = []
@@ -373,7 +380,10 @@ class TimelineCanvas(tk.Canvas):
         if clamp:
             return y_to_hz(y, lo, hi, a, b)
         f = (b - float(y)) / float(max(1e-9, b - a))
-        return math.exp(math.log(lo) + f * (math.log(hi) - math.log(lo)))
+        # far outside the area (a drag past the window edge) the scale would overflow: callers clamp to the
+        # mode's pitch limits anyway, so keep the exponent finite
+        e = math.log(lo) + f * (math.log(hi) - math.log(lo))
+        return math.exp(max(-60.0, min(60.0, e)))
 
     def y_of_hz(self, hz: float, clamp: bool = True) -> float:
         lo, hi = self._range

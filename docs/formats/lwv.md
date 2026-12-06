@@ -8,7 +8,8 @@ character this way, with correct mouth movement.
 
 VoiceForge modules: `voiceforge.agent.lwv` (read/write/validate, tests `tests/test_agent_lwv.py`),
 `voiceforge.agent.msagent` + `tools/agentspeak/` (play it in Agent, tests
-`tests/test_agent_msagent.py`). Reverse-engineering notes: `Decompiled/notes/msagent-lwv.md`.
+`tests/test_agent_msagent.py`). This page is the curated version of the reverse-engineering
+notes, which are kept outside the repository.
 
 Status legend: **[C]** confirmed in the installed MS Agent with real characters (and in the
 disassembly where an address is given); **[D]** disassembly only; **[H]** hypothesis.

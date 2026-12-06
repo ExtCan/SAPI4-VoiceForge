@@ -90,10 +90,12 @@ On **2 Preview & MS Agent**:
 1. Choose the **Voice**: Sam, Mary or Mike (stock), any Microsoft voice open in VoiceForge (use **Open .vce…** for a voice file you saved), one of the ten **TruVoice** speakers (Merlin, Genie, Peedy and Robby use TruVoice voices) or a **TTS3000** voice.
 2. Type the line in **What the voice says**.
 3. Choose where the effects run in **Effects run in**:
-   - **VoiceForge effects (fast)**: the effects run in VoiceForge on the engine's recording. Fast, and the default.
+   - **VoiceForge effects (fast)**: the effects run in VoiceForge on the engine's recording. Fast, and the default. The event-driven presets (Laughing, Hysterical, Crying, Spring, Deranged and the singing ones) sound different here than in MS Agent: here they follow the words of the recording, live they run on their own clock. Use **Fantasia X DLL** for an exact preview of those.
    - **fxdsp C library (the live code)**: the same effects in the C library that is built into Fantasia X.
    - **Fantasia X DLL (exactly as live)**: the real `FantasiaX.dll` speaks the line, with the original engine running underneath, exactly as MS Agent will hear it after the install. Nothing is installed for this. A Microsoft voice you designed is copied into a private folder for the preview.
 4. Press **▶ Preview**. **A** is the voice without effects, **B** with them; each has its own Play and Save… buttons and a spectrogram. **▶ A then B** plays both with a short pause between them.
+
+When you change the chain, the voice, the line or the variation afterwards, B no longer matches: its spectrogram says *B is out of date: press Preview* and its Play and Save… buttons are greyed out until the next Preview. **▶ A then B** renders B again first, so it always plays the chain you see.
 
 The box under the spectrograms says how the preview was made. The Microsoft engine and TruVoice report where every word and phone starts; TTS3000 and the offline python path do not, so word-driven effects use their own clock there.
 
@@ -173,6 +175,7 @@ With **View > Extreme values** on, the effect sliders reach past their recommend
 
 - Previews and exports (WAV, LWV) always play such values, even with the mode off.
 - **Save FantasiaX.json** and **Write install scripts…** accept them only while extreme values mode is on, and ask once. Effect values cannot crash an engine (the effect library keeps them within its hard limits), but a voice installed with them can clip or sound broken in every MS Agent program.
+- A **base voice** can crash its engine: a base from a private engine copy (a TruVoice copy, an L&H voice, or Microsoft voices next to their own engine file) made with values known to crash the original engine. **Write install scripts…** then asks twice, in two separate dialogs, and writes the scripts only after two yeses (as Character Voices and Build & Install do). Previews and WAV export of such a voice are always safe, because the engine runs in a separate process there.
 - Turning the mode off brings the sliders back to the normal range: the effect on screen gets the nearest allowed value, and any other effect with such a value shows a problem until you change it.
 
 ## When something goes wrong
@@ -181,4 +184,6 @@ With **View > Extreme values** on, the effect sliders reach past their recommend
 - **Fantasia X DLL previews fail with "FantasiaX.dll is missing"**: the DLL is built from `tools\fantasiax` with Visual Studio's C++ tools, the first time a preview or an install script needs it (about a minute).
 - **A TTS3000 voice under Fantasia X fails**: Fantasia X runs the installed TTS3000 engine; previews with the other two choices of **Effects run in** work without it.
 - **Speak in MS Agent is greyed out**: MS Agent 2.0 is not installed on this computer; **Export LWV…** still works.
+- **Test in MS Agent says Fantasia X is not installed**: MS Agent can only use a Fantasia X voice after the install. Press **Save FantasiaX.json**, then **Write install scripts…** and run `Install-FantasiaX.ps1` once as administrator. Previews never need the install.
+- **Test in MS Agent fails although Fantasia X is installed**: the voice is probably not in the installed `FantasiaX.json` yet (you added or renamed it after the install). Save, write the install scripts again and run the install once more.
 - More help: [Troubleshooting](troubleshooting).

@@ -72,6 +72,10 @@ def _read(path):
 # =============================================================================================
 # .cmd scripts
 # =============================================================================================
+#: Variables of the Microsoft scripts that hold paths (set once, % doubled, used only quoted).
+_MS_PATH_VARS = ('REAL', 'LEXDIR', 'STAGED', 'BDIR', 'NAME', 'RECORD', 'FIRST', 'DEPTHF', 'SERIALF')
+
+
 class TestScriptText(_TempRoot):
     """Every path is set once in a ``set "NAME=..."`` line, with % doubled, and used only quoted."""
 
@@ -83,7 +87,7 @@ class TestScriptText(_TempRoot):
                 mock.patch('voiceforge.paths.work_dir', return_value=self.tmp):
             L.add_word('microsoft', 'tomato', 'T AH0 M AA1 T OW0')
             out = []
-            for undo in (False, True):
+            for undo in (False, True, 'all'):
                 with open(L.install_script('microsoft', undo=undo), encoding='utf-8') as f:
                     out.append(f.read())
         return loc, out
@@ -92,24 +96,37 @@ class TestScriptText(_TempRoot):
         os.environ[common.ENV_ROOT] = os.path.join(self.tmp, SPECIAL, 'lex')
         real = os.path.join(self.tmp, SPECIAL, 'Program Files (x86)', 'TTS', 'Lex', 'us&er (1).lex')
         loc, scripts = self._ms_scripts(real)
+        self.assertEqual(len(set(scripts)), 3)                          # install, undo one, undo all
         for text in scripts:
             lines = text.splitlines()
             self.assertIn('setlocal EnableExtensions DisableDelayedExpansion', lines)
             self.assertIn('set "REAL=%s"' % real.replace('%', '%%'), lines)
             self.assertIn('set "STAGED=%s"' % loc.staged_path.replace('%', '%%'), lines)
             for ln in lines:
-                if ln.startswith('set "BNAME='):                        # %RANDOM%%RANDOM%-%NAME%: no path
+                m = re.match(r'set "(\w+)=', ln)
+                if m and m.group(1) in _MS_PATH_VARS:
+                    self.assertNotRegex(ln.replace('%%', ''), '%', ln)    # every literal % doubled
                     continue
-                if ln.startswith(('set "', 'rem ')):
-                    self.assertNotRegex(ln.replace('%%', ''), r'%(?!RANDOM%|NAME%)', ln)  # every literal % doubled
+                if ln.startswith('rem '):
                     continue
                 self.assertNotIn(SPECIAL, ln)                           # paths only through variables
+                self.assertNotIn('RANDOM', ln)                          # backups get sortable numbers
                 if '(' in ln and not ln.startswith('echo '):
                     self.assertTrue(ln.startswith('net session'), ln)  # the only ( ... ) block: no paths in it
 
     def test_quote_in_path_is_refused(self):
         with self.assertRaises(L.LexiconError):
             L._cmd_text('C:\\a"b')
+
+    def test_bad_undo_argument(self):
+        with self.assertRaises(L.LexiconError):
+            L._undo_mode('everything')
+
+
+def _no_window_run(runnable, cwd, env=None):
+    p = subprocess.run(['cmd', '/d', '/c', runnable], capture_output=True, stdin=subprocess.DEVNULL, timeout=60,
+                       creationflags=_NO_WINDOW, cwd=cwd, env=env)
+    return p.returncode, (p.stdout + p.stderr).decode('utf-8', 'replace')
 
 
 @unittest.skipUnless(os.name == 'nt', 'runs cmd.exe')
@@ -129,6 +146,7 @@ class TestScriptsRun(_TempRoot):
                         mock.patch('voiceforge.paths.work_dir', return_value=self.tmp)]
         for p in self.patches:
             p.start()
+        self.n = 0
 
     def tearDown(self):
         for p in self.patches:
@@ -146,12 +164,11 @@ class TestScriptsRun(_TempRoot):
         runnable = os.path.join(self.tmp, 'run.cmd')                   # plain path; admin check removed
         with open(runnable, 'w', encoding='utf-8', newline='\r\n') as f:
             f.write('\n'.join(ln for ln in text.splitlines() if not ln.startswith('net session')) + '\n')
-        p = subprocess.run(['cmd', '/d', '/c', runnable], capture_output=True, stdin=subprocess.DEVNULL,
-                           timeout=60, creationflags=_NO_WINDOW, cwd=self.tmp)
-        out = (p.stdout + p.stderr).decode('utf-8', 'replace')
+        rc, out = _no_window_run(runnable, self.tmp)
         self.assertNotIn('was unexpected at this time', out)
         self.assertNotIn('is not recognized', out)
-        return p.returncode, out
+        self.assertNotIn('syntax of the command is incorrect', out)
+        return rc, out
 
     def _install(self):
         return self._run(L.install_script('microsoft', os.path.join(self.tmp, 'install.cmd')))
@@ -159,115 +176,335 @@ class TestScriptsRun(_TempRoot):
     def _undo(self):
         return self._run(L.install_script('microsoft', os.path.join(self.tmp, 'undo.cmd'), undo=True))
 
-    def _record(self):
-        return _read(os.path.join(self.bdir, L.LAST_INSTALL_RECORD)).decode('utf-8')
+    def _undo_all(self):
+        return self._run(L.install_script('microsoft', os.path.join(self.tmp, 'undo-all.cmd'), undo='all'))
+
+    def _edit(self):
+        """Another batch of edits (a new word), staged; returns the staged bytes."""
+        self.n += 1
+        L.add_word('microsoft', 'zorbly' + 'x' * self.n, 'Z AO1 R B L IY0')
+        return _read(self.loc.staged_path)
+
+    def _theirs(self):
+        os.makedirs(os.path.dirname(self.real), exist_ok=True)
+        theirs = ms.serialize([L.LexEntry('ABBA', 'AE1 B AH0')])
+        with open(self.real, 'wb') as f:
+            f.write(theirs)
+        return theirs
+
+    def _ok(self, res):
+        rc, out = res
+        self.assertEqual(rc, 0, out)
+        return out
+
+    def _now(self):
+        return _read(self.real) if os.path.exists(self.real) else None
 
     def test_install_and_undo_round_trip(self):
-        L.add_word('microsoft', 'tomato', 'T AH0 M AA1 T OW0')
-        one = _read(self.loc.staged_path)
-        rc, out = self._install()
-        self.assertEqual(rc, 0, out)
-        self.assertEqual(_read(self.real), one)
-        self.assertEqual(self._record(), 'none')                       # there was no dictionary before
-        L.add_word('microsoft', 'zorbly', 'Z AO1 R B L IY0')
-        two = _read(self.loc.staged_path)
-        rc, out = self._install()
-        self.assertEqual(rc, 0, out)
-        self.assertEqual(_read(self.real), two)
-        rec = self._record()
-        self.assertTrue(rec.endswith('-us&er (1).lex'), rec)
-        self.assertEqual(_read(os.path.join(self.bdir, rec)), one)    # the replaced file, backed up
-        for _ in range(2):                                              # undo restores exactly that copy
-            rc, out = self._undo()
-            self.assertEqual(rc, 0, out)
-            self.assertEqual(_read(self.real), one)
-            self.assertIn('Restored', out)
+        one = self._edit()
+        self._ok(self._install())
+        self.assertEqual(self._now(), one)
+        self.assertEqual(L.install_state('microsoft')['records'], ['none'])   # there was no dictionary before
+        two = self._edit()
+        self._ok(self._install())
+        self.assertEqual(self._now(), two)
+        st = L.install_state('microsoft')
+        self.assertEqual((st['installs'], st['first']), (2, 'none'))
+        self.assertEqual(st['records'][1], '000001-us&er (1).lex')               # sortable, in install order
+        self.assertEqual(_read(os.path.join(self.bdir, st['records'][1])), one)  # the replaced file, backed up
+        self.assertIn('Restored', self._ok(self._undo()))                       # undo 1: back to edit one
+        self.assertEqual(self._now(), one)
+        self.assertEqual(L.install_state('microsoft')['installs'], 1)
+        self.assertIn('Removed', self._ok(self._undo()))                        # undo 2: no dictionary, as before
+        self.assertIsNone(self._now())
+        self.assertEqual(L.install_state('microsoft')['installs'], 0)
+        self.assertIsNone(L.install_state('microsoft')['first'])
+        self.assertIn('Nothing to undo', self._ok(self._undo()))                # undo 3: nothing left; still fine
+        self.assertIsNone(self._now())
 
-    def test_undo_removes_a_file_installed_onto_nothing(self):
-        L.add_word('microsoft', 'tomato', 'T AH0 M AA1 T OW0')
-        self.assertEqual(self._install()[0], 0)
-        rc, out = self._undo()
-        self.assertEqual(rc, 0, out)
-        self.assertFalse(os.path.exists(self.real))
-        self.assertEqual(self._undo()[0], 0)                            # nothing left to remove: still fine
+    def test_two_installs_over_a_previous_file_undo_twice(self):
+        theirs = self._theirs()
+        one = self._edit()
+        self._ok(self._install())
+        self._edit()
+        self._ok(self._install())
+        self._ok(self._undo())
+        self.assertEqual(self._now(), one)
+        out = self._ok(self._undo())
+        self.assertEqual(self._now(), theirs)                                   # the pre-VoiceForge file
+        self.assertIn('first install', out)
+        names = sorted(n for n in os.listdir(self.bdir) if n.endswith('.lex'))
+        self.assertEqual(names, ['000001-us&er (1).lex', '000002-us&er (1).lex'])
+        self.assertEqual([_read(os.path.join(self.bdir, n)) for n in names], [theirs, one])
+
+    def test_undo_all_returns_to_before_voiceforge(self):
+        theirs = self._theirs()
+        for _ in range(3):
+            self._edit()
+            self._ok(self._install())
+        self.assertEqual(L.install_state('microsoft')['installs'], 3)
+        self.assertIn('first install', self._ok(self._undo_all()))
+        self.assertEqual(self._now(), theirs)
+        st = L.install_state('microsoft')
+        self.assertEqual((st['installs'], st['first'], st['records']), (0, None, []))
+        self.assertIn('Nothing to undo', self._ok(self._undo()))
+        self.assertEqual(self._now(), theirs)
+        four = self._edit()                                                     # a fresh start after undo all
+        self._ok(self._install())
+        self.assertEqual(self._now(), four)
+        self._ok(self._undo_all())
+        self.assertEqual(self._now(), theirs)
+
+    def test_undo_all_removes_a_file_installed_onto_nothing(self):
+        for _ in range(2):
+            self._edit()
+            self._ok(self._install())
+        self._ok(self._undo_all())
+        self.assertIsNone(self._now())
+        self.assertEqual(self._ok(self._undo_all()).count('Nothing to undo'), 1)
+        self.assertIsNone(self._now())
+
+    def test_undo_after_undo_all_partially(self):
+        theirs = self._theirs()
+        one = self._edit()
+        self._ok(self._install())
+        self._edit()
+        self._ok(self._install())
+        self._ok(self._undo())                                                  # one step back, then all
+        self.assertEqual(self._now(), one)
+        self._ok(self._undo_all())
+        self.assertEqual(self._now(), theirs)
 
     def test_install_keeps_a_previous_file(self):
-        os.makedirs(os.path.dirname(self.real))
-        theirs = ms.serialize([L.LexEntry('ABBA', 'AE1 B AH0')])
-        with open(self.real, 'wb') as f:
-            f.write(theirs)
-        L.add_word('microsoft', 'tomato', 'T AH0 M AA1 T OW0')
-        self.assertEqual(self._install()[0], 0)
-        self.assertEqual(_read(os.path.join(self.bdir, self._record())), theirs)
-        self.assertEqual(self._undo()[0], 0)
-        self.assertEqual(_read(self.real), theirs)
+        theirs = self._theirs()
+        self._edit()
+        self._ok(self._install())
+        st = L.install_state('microsoft')
+        self.assertEqual(st['first'], st['records'][0])
+        self.assertEqual(_read(os.path.join(self.bdir, st['first'])), theirs)
+        self._ok(self._undo())
+        self.assertEqual(self._now(), theirs)
+
+    def test_record_of_an_older_script_is_used_once(self):
+        """last-install.txt (one record, written by the scripts before the install stack)."""
+        theirs = self._theirs()
+        one = self._edit()
+        os.makedirs(self.bdir)
+        old = '20261201-163111-213598682-us&er (1).lex'
+        shutil.copy(self.real, os.path.join(self.bdir, old))
+        shutil.copy(self.loc.staged_path, self.real)                             # as the older script left it
+        with open(os.path.join(self.bdir, L.LAST_INSTALL_RECORD), 'w', encoding='utf-8') as f:
+            f.write(old)
+        self.assertEqual(L.install_state('microsoft')['installs'], 1)
+        self._edit()
+        self._ok(self._install())                                               # the old record becomes install 1
+        self.assertFalse(os.path.exists(os.path.join(self.bdir, L.LAST_INSTALL_RECORD)))
+        self.assertEqual(L.install_state('microsoft')['records'], [old, '000001-us&er (1).lex'])
+        self._ok(self._undo())
+        self.assertEqual(self._now(), one)
+        self._ok(self._undo())
+        self.assertEqual(self._now(), theirs)
+
+    def test_older_record_alone_is_undone_once(self):
+        theirs = self._theirs()
+        self._edit()
+        os.makedirs(self.bdir)
+        old = '20261201-163111-213598682-us&er (1).lex'
+        shutil.copy(self.real, os.path.join(self.bdir, old))
+        shutil.copy(self.loc.staged_path, self.real)
+        with open(os.path.join(self.bdir, L.LAST_INSTALL_RECORD), 'w', encoding='utf-8') as f:
+            f.write(old)
+        self._ok(self._undo())
+        self.assertEqual(self._now(), theirs)
+        self.assertFalse(os.path.exists(os.path.join(self.bdir, L.LAST_INSTALL_RECORD)))
+        rc, out = self._undo()                                                  # no record left: changes nothing
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(self._now(), theirs)
 
     def test_undo_never_removes_a_file_it_did_not_install(self):
-        os.makedirs(os.path.dirname(self.real))
-        theirs = ms.serialize([L.LexEntry('ABBA', 'AE1 B AH0')])
-        with open(self.real, 'wb') as f:
-            f.write(theirs)
-        L.add_word('microsoft', 'tomato', 'T AH0 M AA1 T OW0')       # staged copy differs from theirs
-        rc, out = self._undo()
-        self.assertEqual(rc, 1, out)
-        self.assertEqual(_read(self.real), theirs)
+        theirs = self._theirs()
+        self._edit()                                                            # staged copy differs from theirs
+        for undo in (self._undo, self._undo_all):
+            rc, out = undo()
+            self.assertEqual(rc, 1, out)
+            self.assertEqual(self._now(), theirs)
 
     def test_undo_without_record_removes_only_voiceforge_copy(self):
-        L.add_word('microsoft', 'tomato', 'T AH0 M AA1 T OW0')
+        self._edit()
         os.makedirs(os.path.dirname(self.real))
-        shutil.copy(self.loc.staged_path, self.real)                    # as an older install script left it
-        rc, out = self._undo()
-        self.assertEqual(rc, 0, out)
-        self.assertFalse(os.path.exists(self.real))
+        shutil.copy(self.loc.staged_path, self.real)                            # as an older install script left it
+        self._ok(self._undo())
+        self.assertIsNone(self._now())
 
     def test_missing_staged_file(self):
-        L.add_word('microsoft', 'tomato', 'T AH0 M AA1 T OW0')
+        self._edit()
         script = L.install_script('microsoft', os.path.join(self.tmp, 'install.cmd'))
         os.remove(self.loc.staged_path)
         rc, out = self._run(script)
         self.assertEqual(rc, 1, out)
-        self.assertFalse(os.path.exists(self.real))
+        self.assertIsNone(self._now())
+        self.assertEqual(L.install_state('microsoft')['installs'], 0)
 
 
 @unittest.skipUnless(os.name == 'nt', 'runs cmd.exe')
 class TestTruVoiceScriptRuns(_TempRoot):
-    """The TruVoice scripts with ``reg`` replaced by a Python stand-in that records its arguments."""
+    """The TruVoice scripts with ``reg`` replaced by a Python stand-in that keeps a fake value in a
+    JSON file (``reg query`` prints it the way reg.exe does), so the registry is never touched."""
 
-    FAKE = 'import json, os, sys\nwith open(os.environ["VF_FAKE_REG_LOG"], "a", encoding="utf-8") as f:\n' \
-           '    f.write(json.dumps(sys.argv[1:]) + "\\n")\n'
+    FAKE = '\n'.join([
+        'import json, os, sys',
+        'state, log = os.environ["VF_FAKE_REG_STATE"], os.environ["VF_FAKE_REG_LOG"]',
+        'with open(log, "a", encoding="utf-8") as f:',
+        '    f.write(json.dumps(sys.argv[1:]) + "\\n")',
+        'with open(state, encoding="utf-8") as f:',
+        '    value = json.load(f)',
+        'op = sys.argv[1]',
+        'if op == "query":',
+        '    if value is None:',
+        '        sys.stderr.write("ERROR: The system was unable to find the specified registry key or value.\\n")',
+        '        sys.exit(1)',
+        '    out = "\\r\\n%s\\r\\n    ENGLISH    %s    %s\\r\\n\\r\\n" % (sys.argv[2], value[0], value[1])',
+        '    sys.stdout.buffer.write(out.encode("utf-8"))',
+        '    sys.exit(0)',
+        'if op == "add":',
+        '    a = sys.argv',
+        '    value = [a[a.index("/t") + 1], a[a.index("/d") + 1]]',
+        'elif op == "delete":',
+        '    value = None',
+        'with open(state, "w", encoding="utf-8") as f:',
+        '    json.dump(value, f)',
+        ''])
+
+    def setUp(self):
+        super().setUp()
+        os.environ[common.ENV_ROOT] = os.path.join(self.tmp, SPECIAL)
+        self.work = mock.patch('voiceforge.paths.work_dir', return_value=self.tmp)
+        self.work.start()
+        self.state = os.path.join(self.tmp, 'reg_state.json')
+        self.log_path = os.path.join(self.tmp, 'reg.log')
+        fake = os.path.join(self.tmp, 'fake_reg.py')
+        with open(fake, 'w', encoding='utf-8') as f:
+            f.write(self.FAKE)
+        # a .cmd wrapper without spaces in its path, for the "for /f ('reg query ...')" line
+        self.wrapper = os.path.join(self.tmp, 'fakereg.cmd')
+        with open(self.wrapper, 'w', encoding='utf-8', newline='\r\n') as f:
+            f.write('@"%s" -I "%s" %%*\n' % (sys.executable, fake))
+        self.wrapper_short = paths.short_path(self.wrapper)
+        self.set_value(None)
+
+    def tearDown(self):
+        self.work.stop()
+        super().tearDown()
+
+    def set_value(self, value):
+        with open(self.state, 'w', encoding='utf-8') as f:
+            json.dump(value, f)
+
+    def value(self):
+        with open(self.state, encoding='utf-8') as f:
+            return json.load(f)
 
     def _run(self, script):
         with open(script, encoding='utf-8') as f:
             text = f.read()
-        fake = os.path.join(self.tmp, 'fake_reg.py')
-        with open(fake, 'w', encoding='utf-8') as f:
-            f.write(self.FAKE)
-        stand_in = '"%s" -I "%s" ' % (sys.executable, fake)
+        if ' ' in self.wrapper_short:
+            self.skipTest('no space-free path for the reg stand-in')
+        stand_in = '"%s" -I "%s" ' % (sys.executable, os.path.join(self.tmp, 'fake_reg.py'))
         text = re.sub(r'(?m)^reg (add|delete) ', lambda m: stand_in + m.group(1) + ' ', text)
-        self.assertIsNone(re.search(r'(?im)(^|[&|(]\s*)reg(\.exe)?\s', text))   # the real reg.exe is never run
+        text = text.replace("('reg query ", "('%s query " % self.wrapper_short)
+        self.assertIsNone(re.search(r'(?i)(^|[&|(\'\s])reg(\.exe)?\s', text, re.M))   # the real reg.exe is never run
         runnable = os.path.join(self.tmp, 'run.cmd')
         with open(runnable, 'w', encoding='utf-8', newline='\r\n') as f:
             f.write(text)
-        log = os.path.join(self.tmp, 'reg.log')
-        p = subprocess.run(['cmd', '/d', '/c', runnable], capture_output=True, stdin=subprocess.DEVNULL, timeout=60,
-                           creationflags=_NO_WINDOW, cwd=self.tmp, env=dict(os.environ, VF_FAKE_REG_LOG=log))
-        out = (p.stdout + p.stderr).decode('utf-8', 'replace')
-        with open(log, encoding='utf-8') as f:
-            calls = [json.loads(ln) for ln in f]
-        return p.returncode, out, calls
+        if os.path.exists(self.log_path):
+            os.remove(self.log_path)
+        rc, out = _no_window_run(runnable, self.tmp,
+                                 env=dict(os.environ, VF_FAKE_REG_LOG=self.log_path, VF_FAKE_REG_STATE=self.state))
+        self.assertNotIn('was unexpected at this time', out)
+        calls = []
+        if os.path.exists(self.log_path):
+            with open(self.log_path, encoding='utf-8') as f:
+                calls = [json.loads(ln) for ln in f]
+        return rc, out, calls
 
-    def test_setup_and_undo(self):
-        os.environ[common.ENV_ROOT] = os.path.join(self.tmp, SPECIAL)
-        L.add_word('truvoice', 'zorbly', 'HeLO1')
+    def _dic(self):
         target = tv.own_file()
-        expect = os.path.join(paths.ansi_form(os.path.dirname(target)), os.path.basename(target))
-        with mock.patch('voiceforge.paths.work_dir', return_value=self.tmp):
-            rc, out, calls = self._run(L.install_script('truvoice'))
-            self.assertEqual(rc, 0, out)
-            self.assertEqual(calls, [['add', tv.REG_KEY, '/v', 'ENGLISH', '/t', 'REG_SZ', '/d', expect, '/f']])
-            rc, out, calls = self._run(L.install_script('truvoice', undo=True))
-            self.assertEqual(rc, 0, out)
-            self.assertEqual(calls[-1], ['delete', tv.REG_KEY, '/v', 'ENGLISH', '/f'])
+        return os.path.join(paths.ansi_form(os.path.dirname(target)), os.path.basename(target))
+
+    def _install(self):
+        return self._run(L.install_script('truvoice', os.path.join(self.tmp, 'install.cmd')))
+
+    def _undo(self, undo=True):
+        return self._run(L.install_script('truvoice', os.path.join(self.tmp, 'undo.cmd'), undo=undo))
+
+    def _saved(self):
+        return L.install_state('truvoice')['saved']
+
+    def test_setup_and_undo_without_a_previous_setting(self):
+        L.add_word('truvoice', 'zorbly', 'HeLO1')
+        rc, out, calls = self._install()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(calls[-1], ['add', tv.REG_KEY, '/v', 'ENGLISH', '/t', 'REG_SZ', '/d', self._dic(), '/f'])
+        self.assertEqual(self.value(), ['REG_SZ', self._dic()])
+        self.assertEqual(self._saved(), 'none')
+        rc, out, calls = self._install()                                       # again: keeps the saved "none"
+        self.assertEqual((rc, self._saved()), (0, 'none'), out)
+        rc, out, calls = self._undo()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(calls[-1], ['delete', tv.REG_KEY, '/v', 'ENGLISH', '/f'])
+        self.assertIsNone(self.value())
+        self.assertIsNone(self._saved())
+        rc, out, calls = self._undo()                                          # nothing set: nothing to do
+        self.assertEqual(rc, 0, out)
+        self.assertEqual([c[0] for c in calls], ['query'])
+
+    def test_previous_setting_is_saved_and_restored(self):
+        L.add_word('truvoice', 'zorbly', 'HeLO1')
+        mine = 'C:\\Users\\someone\\Dict (old) & more\\my words.dic'
+        self.set_value(['REG_SZ', mine])
+        rc, out, calls = self._install()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.value(), ['REG_SZ', self._dic()])
+        self.assertEqual(self._saved(), 'sz:' + mine)
+        self.assertIn('undo script switches it back', out)
+        rc, out, calls = self._install()                                       # re-run: the saved value stays
+        self.assertEqual(self._saved(), 'sz:' + mine)
+        rc, out, calls = self._undo('all')
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.value(), ['REG_SZ', mine])                       # put back, not deleted
+        self.assertIsNone(self._saved())
+
+    def test_expandable_setting_keeps_its_type(self):
+        L.add_word('truvoice', 'zorbly', 'HeLO1')
+        self.set_value(['REG_EXPAND_SZ', '%USERPROFILE%\\english.dic'])
+        self.assertEqual(self._install()[0], 0)
+        self.assertEqual(self._saved(), 'ex:%USERPROFILE%\\english.dic')
+        self.assertEqual(self._undo()[0], 0)
+        self.assertEqual(self.value(), ['REG_EXPAND_SZ', '%USERPROFILE%\\english.dic'])
+
+    def test_undo_leaves_a_setting_that_is_not_voiceforges(self):
+        L.add_word('truvoice', 'zorbly', 'HeLO1')
+        self.assertEqual(self._install()[0], 0)
+        other = 'D:\\elsewhere\\english.dic'
+        self.set_value(['REG_SZ', other])                                      # changed since, by someone else
+        rc, out, calls = self._undo()
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(self.value(), ['REG_SZ', other])
+        self.assertEqual([c[0] for c in calls], ['query'])
+
+    def test_install_is_refused_when_truvoice_reads_a_users_own_file(self):
+        L.add_word('truvoice', 'zorbly', 'HeLO1')
+        mine = os.path.join(self.tmp, 'mine', 'english.dic')
+        with mock.patch.dict(os.environ, {common.ENV_ROOT: ''}), \
+                mock.patch.object(tv, 'registry_path', return_value=mine), \
+                mock.patch.object(common, 'is_virtualized_location', return_value=False):
+            os.environ.pop(common.ENV_ROOT, None)
+            with self.assertRaises(L.LexiconError) as cm:
+                L.install_script('truvoice', os.path.join(self.tmp, 'install.cmd'))
+            self.assertIn('your own dictionary', str(cm.exception))
+            L.install_script('truvoice', os.path.join(self.tmp, 'undo.cmd'), undo=True)   # undo is always written
+        with mock.patch.object(tv, 'registry_path', return_value=tv.own_file()):
+            self.assertIsNone(L._tv_user_file((tv.own_file(),)))
 
 
 # =============================================================================================
@@ -561,6 +798,69 @@ class TestCLISafety(_TempRoot):
         with open(bad, 'wb') as f:
             f.write(b'RIFF\x00\x00')
         self.assertEqual(self._main('restore', 'tv', bad)[0], 2)
+
+    def test_install_script_undo_all(self):
+        L.add_word('truvoice', 'zorbly', 'HeLO1')
+        with mock.patch('voiceforge.paths.work_dir', return_value=self.tmp):
+            rc, out = self._main('install-script', 'tv', '--undo-all', '--out', os.path.join(self.tmp, 'u.cmd'))
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp, 'u.cmd')))
+        with self.assertRaises(SystemExit):                                    # --undo and --undo-all exclude each other
+            with contextlib.redirect_stderr(io.StringIO()):
+                self._main('install-script', 'tv', '--undo', '--undo-all')
+
+
+# =============================================================================================
+# UAC virtualization probe and messages
+# =============================================================================================
+@unittest.skipUnless(os.name == 'nt', 'Windows folders')
+class TestVirtualizationProbe(unittest.TestCase):
+    def _folders(self):
+        out = []
+        for var in ('CommonProgramFiles(x86)', 'CommonProgramFiles'):
+            v = os.environ.get(var)
+            if v:
+                out.append(os.path.join(v, 'microsoft shared', 'SpeechEngines', 'TTS'))
+        win = os.environ.get('SystemRoot') or os.environ.get('WINDIR')
+        if win:
+            out.append(os.path.join(win, 'msagent'))
+        return out
+
+    def test_never_virtualized_folders_are_not_probed(self):
+        """Windows never virtualizes these (measured): no probe file or VirtualStore folder is made."""
+        folders = self._folders()
+        self.assertTrue(folders)
+        common._VCACHE.clear()
+        with mock.patch('subprocess.run', side_effect=AssertionError('probe ran')), \
+                mock.patch.object(common.os, 'makedirs', side_effect=AssertionError('folder created')):
+            for d in folders:
+                self.assertTrue(common.is_virtualized_location(d), d)
+                self.assertTrue(common.never_virtualized(d), d)
+                self.assertIs(common.virtualization_active(d), False)
+
+    def test_lhsp_is_still_probed(self):
+        win = os.environ.get('SystemRoot') or os.environ.get('WINDIR') or 'C:\\Windows'
+        d = os.path.join(win, 'lhsp', 'tv')
+        self.assertFalse(common.never_virtualized(d))
+        self.assertFalse(common.never_virtualized(os.path.join(win, 'msagentx')))   # a boundary, not a prefix
+        self.assertFalse(common.never_virtualized(os.path.join(self._folders()[0], '..', '..', '..', 'Other')))
+
+
+class TestMessages(unittest.TestCase):
+    def test_bad_phones_named_once_with_one_phone_list(self):
+        probs = ms.phone_problems('Q Q9 ZZ Q')
+        self.assertEqual(len(probs), 1, probs)
+        msg = probs[0]
+        self.assertIn("'Q', 'Q9', 'ZZ' are not phones", msg)
+        self.assertEqual(msg.count('ZH'), 1)                                   # the phone list once
+        self.assertEqual(msg.count("'Q'"), 1)
+        self.assertIn("'Q' is not a phone", ms.phone_problems('Q')[0])
+        self.assertEqual(ms.phone_problems('T AH0 M AA1 T OW0'), [])
+
+    def test_help_has_no_api_wording(self):
+        for key in ('pron', 'replace'):
+            self.assertNotIn('ipa=True', L.PARAM_HELP[key])
+            self.assertNotIn('needs confirm', L.PARAM_HELP[key])
 
 
 if __name__ == '__main__':

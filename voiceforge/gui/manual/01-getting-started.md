@@ -9,6 +9,16 @@ There are two families of voices:
 
 > **Tip:** Hover over any button, slider or box for a moment: every control has a tooltip that says what it does, its range and a typical value. The **?** button in the top right corner of each page opens the part of this manual that belongs to it (F1 does the same).
 
+## One-time setup
+
+VoiceForge does not ship anything taken from the original engines. The *offline pronunciation data* (how the Microsoft engine reads English words, numbers and abbreviations) is therefore built once, on your computer, from your own copy of the Microsoft engine. It takes one to three minutes and installs nothing.
+
+While the data is missing, the [Home](page:home) page shows a **One-time setup** box at the top and the *Offline python path* line under *On this computer* has a ✗. Press **Build now**: the progress bar shows each stage and **Cancel** stops it without writing anything. When it is done the box disappears.
+
+What needs the data: the offline (python) speaking path, the lyrics of the [Sing](singing) page with *Pronunciations from: python*, the [Speech editor](speech-editor)'s offline mode and the guided sentences of [Adapt](adapting). Everything that uses the original engines works without it.
+
+On the command line the same step is `voiceforge setup` (`voiceforge setup --status` only reports what is there).
+
 ## Your first ten minutes
 
 1. Look at the **Home** page: the list *On this computer* shows which engines VoiceForge found. A tick next to *Microsoft engine* means previews are made by the original 1999 engine and sound exactly like MS Agent will.

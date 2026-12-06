@@ -72,6 +72,24 @@ def _local_lags_ms(events: dict, dry: np.ndarray, wet: np.ndarray, sr: int) -> l
     return out
 
 
+_PS_PARSE = ("$e = $null; $t = $null; foreach ($p in @(%s)) { "
+             "[void][System.Management.Automation.Language.Parser]::ParseFile($p, [ref]$t, [ref]$e); "
+             "foreach ($x in $e) { Write-Output ($p + ':' + $x.Extent.StartLineNumber + ': ' + $x.Message) } }; "
+             "Write-Output 'parsed'")
+
+
+def _assert_ps_parses(test: unittest.TestCase, *scripts: str) -> None:
+    """The generated scripts parse in Windows PowerShell (the parser only: nothing is run). Skipped
+    silently off Windows or without powershell.exe."""
+    exe = shutil.which('powershell') if os.name == 'nt' else None
+    if not exe:
+        return
+    cmd = _PS_PARSE % ', '.join("'%s'" % s.replace("'", "''") for s in scripts)
+    p = subprocess.run([exe, '-NoProfile', '-NonInteractive', '-Command', cmd],
+                       capture_output=True, text=True, timeout=120, creationflags=0x08000000)
+    test.assertEqual(p.stdout.strip(), 'parsed', 'PowerShell parse errors')
+
+
 def _starter_problems() -> list:
     """Differences between tools/fantasiax/FantasiaX.json and starter_config() (melody notes of the
     sing presets excluded: they come from voiceforge.sing.melodies)."""
@@ -384,6 +402,7 @@ class TestInstallPlans(unittest.TestCase):
         self.assertIn("Remove-Key 'Classes\\CLSID\\%s'" % fxx.CLSID, ut)
         self.assertIn(os.path.join(target, 'FantasiaX.json'), ut)
         self.assertNotIn('Copy-Item', ut)
+        _assert_ps_parses(self, s, u)
 
     def test_config_here_string_safe(self):
         self.cfg.update_mode("Sam's (Fantasia X: Gain)", description="line1\n'@ evil")
@@ -440,9 +459,362 @@ class TestInstallPlans(unittest.TestCase):
         plan = fxx.plan_uninstall()
         self.assertEqual(plan.target_dir, os.path.join(self.tmp, 'Recorded'))
         self.assertEqual(plan.modes, [{'name': 'A', 'guid': '{X}'}])
-        self.assertEqual([s.action for s in plan.steps], ['delete', 'delete', 'delete-manifest'])
+        self.assertEqual([s.action for s in plan.steps],
+                         ['delete', 'delete', fxx.TREE_STEP, fxx.ENGINE_VALUE_STEP, fxx.KEY_STEP, fxx.KEY_STEP,
+                          'delete-manifest', fxx.EMPTY_DIR_STEP, fxx.EMPTY_DIR_STEP])
         p = fxx.write_uninstall_script(None, os.path.join(self.tmp, 'u.ps1'))
         self.assertTrue(os.path.isfile(p))
+
+    def test_uninstall_order_and_cleanup(self):
+        """review3: files are deleted (after an in-use check) before the registry is touched; the engine
+        message is printed only when the value existed; empty folders the install made are removed."""
+        state = os.path.join(self.tmp, 'ProgramData', 'VoiceForge')
+        with mock.patch.object(paths, 'install_state_dir', return_value=state):
+            target = os.path.join(self.tmp, 'Program Files (x86)', 'VoiceForge', 'FantasiaX')
+            plan = fxx.plan_install(self.cfg, target_dir=target, dll=self.dll)
+            u = fxx.write_uninstall_script(plan, os.path.join(self.tmp, 'u.ps1'))
+        with open(u, encoding='utf-8-sig') as f:
+            text = f.read()
+        lines = text.splitlines()
+
+        def first(pattern):
+            hits = [i for i, l in enumerate(lines) if pattern in l and not l.lstrip().startswith('#')]
+            self.assertTrue(hits, pattern)
+            return hits[0]
+        busy = first('if ($busy.Count -gt 0) { throw')
+        del_dll = first("Remove-Item -LiteralPath '%s'" % os.path.join(target, 'FantasiaX.dll'))
+        value = first("Remove-ItemProperty -LiteralPath $k -Name '%s'" % fxx.ENGINE_NAME)
+        key = first("Remove-Key 'Classes\\CLSID\\%s'" % fxx.CLSID)
+        record = first("Remove-Item -LiteralPath '%s'" % os.path.join(state, 'installed', 'fantasiax.json'))
+        self.assertLess(busy, del_dll)
+        self.assertLess(del_dll, value)
+        self.assertLess(value, key)
+        self.assertLess(key, record)
+        self.assertNotIn('SilentlyContinue', lines[value])
+        self.assertIn("($null -ne (Get-Item -LiteralPath $k).GetValue('%s'))" % fxx.ENGINE_NAME, lines[value])
+        for d in (target, os.path.dirname(target), os.path.join(state, 'installed'), state):
+            self.assertIn("Remove-EmptyDir '%s'" % d, text)
+        self.assertGreater(first("Remove-EmptyDir '%s'" % os.path.dirname(target)), first("Remove-EmptyDir '%s'" % target))
+        self.assertIn("Remove-Item -LiteralPath '%s' -Recurse -Force" % os.path.join(target, fxx.BASES_DIR), text)
+        _assert_ps_parses(self, u)
+
+    def test_uninstall_record_cannot_delete_outside_the_target(self):
+        rec_dir = os.path.join(self.state, 'installed')
+        os.makedirs(rec_dir)
+        target = os.path.join(self.tmp, 'Recorded')
+        outside = os.path.join(self.tmp, 'precious.dll')
+        inside = os.path.join(target, 'bases', 'ABC', 'tv_x.dll')
+        with open(os.path.join(rec_dir, 'fantasiax.json'), 'w', encoding='utf-8') as f:
+            json.dump({'target_dir': target, 'files': [{'path': outside}, {'path': inside}, {'path': target},
+                                                       {'path': 'relative.dll'}]}, f)
+        plan = fxx.plan_uninstall()
+        deleted = [s.dst for s in plan.steps if s.action == 'delete']
+        self.assertIn(inside, deleted)
+        self.assertNotIn(outside, deleted)
+        self.assertNotIn(target, deleted)
+        self.assertNotIn('relative.dll', deleted)
+
+
+class TestBaseEnginesAndCrashGate(unittest.TestCase):
+    """review3 findings: a private base engine (base.dll) is copied into the install folder and
+    SHA-256 checked, and base engines with crash-tier values need confirm_crash=2 on every install path
+    (library, scripts, CLI). The crash check itself is voiceforge.install.crash_findings; here it is
+    replaced by a stand-in that flags files named *crash*, so these tests run without the engines."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.dll = os.path.join(self.tmp, 'build', 'FantasiaX.dll')
+        os.makedirs(os.path.dirname(self.dll))
+        with open(self.dll, 'wb') as f:
+            f.write(b'MZ fake FantasiaX-backends: builtin')
+        self.state = os.path.join(self.tmp, 'state')
+        self.target = os.path.join(self.tmp, 'Program Files', 'VoiceForge', 'FantasiaX')
+        self.work = os.path.join(self.tmp, 'work')
+        os.makedirs(self.work)
+        from voiceforge import install
+        self.install = install
+
+        def fake(arg):
+            files = [s.src for s in arg.steps if s.action == 'copy'] if isinstance(arg, install.InstallPlan) else list(arg)
+            return ['%s: slot 1: f3_scale 60 crashes' % os.path.basename(f) for f in files
+                    if f and 'crash' in os.path.basename(f).lower()]
+        self.patches = [mock.patch.object(paths, 'install_state_dir', return_value=self.state),
+                        mock.patch.object(install, 'crash_findings', side_effect=fake),
+                        mock.patch.object(fxx, 'protected_roots', return_value=[os.path.join(self.tmp, 'Windows')])]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _file(self, *parts, data=b'MZ engine copy'):
+        p = os.path.join(self.tmp, *parts)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'wb') as f:
+            f.write(data)
+        return p
+
+    def _tv_config(self, name='tv_crash.dll'):
+        dll = self._file('work', name)
+        cfg = fxx.FantasiaXConfig()
+        cfg.add_mode({'kind': 'truvoice', 'mode_guid': '{062B2E5A-E7DA-4CBF-9E23-3955D330C401}', 'dll': dll,
+                      'clsid': '{062B2E5A-E7DA-4CBF-9E23-3955D330C4FF}'},
+                     chain=[{'effect': 'gain', 'db': -3}], name='Crashy (Fantasia X: Gain)')
+        return cfg, dll
+
+    def test_crash_tier_base_needs_two_confirmations(self):
+        cfg, dll = self._tv_config()
+        self.assertTrue(fxx.crash_findings(cfg))
+        for cc in (0, 1, True, 2.0, '2'):
+            plan = fxx.plan_install(cfg, target_dir=self.target, dll=self.dll, confirm_crash=cc)
+            self.assertTrue(any('crash' in e for e in plan.errors), cc)
+            with self.assertRaises(InstallError):
+                plan.write_script(os.path.join(self.tmp, 'x.ps1'))
+            with self.assertRaises(InstallError):
+                self.install.write_install_script(plan, os.path.join(self.tmp, 'x.ps1'))
+        with self.assertRaises(InstallError):
+            fxx.write_scripts(cfg, out_dir=os.path.join(self.tmp, 's'), target_dir=self.target, dll=self.dll)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, 's', 'Install-FantasiaX.ps1')))
+        # confirmed twice: allowed, with a warning
+        with self.assertLogs('voiceforge.limits', 'WARNING'):
+            plan = fxx.plan_install(cfg, target_dir=self.target, dll=self.dll, confirm_crash=2)
+            self.assertEqual(plan.errors, [])
+            self.assertTrue(any('crash' in w for w in plan.warnings))
+            inst, uninst, plan = fxx.write_scripts(cfg, out_dir=os.path.join(self.tmp, 's'), target_dir=self.target,
+                                                   dll=self.dll, confirm_crash=2)
+        self.assertTrue(os.path.isfile(inst))
+        self.assertFalse(os.path.exists(self.target), 'writing scripts must not install anything')
+
+    def test_cleared_errors_cannot_bypass_the_gate(self):
+        cfg, dll = self._tv_config()
+        plan = fxx.plan_install(cfg, target_dir=self.target, dll=self.dll)
+        self.assertTrue(plan.errors)
+        plan.errors = []
+        for write in (lambda: plan.write_script(os.path.join(self.tmp, 'a.ps1')),
+                      lambda: fxx.write_install_script(plan, os.path.join(self.tmp, 'b.ps1')),
+                      lambda: self.install.write_install_script(plan, os.path.join(self.tmp, 'c.ps1')),
+                      lambda: self.install.write_install_script(plan, os.path.join(self.tmp, 'd.ps1'), confirm_crash=1)):
+            with self.assertRaises(InstallError):
+                write()
+        self.assertEqual([f for f in os.listdir(self.tmp) if f.endswith('.ps1')], [])
+        self.assertTrue(os.path.isfile(fxx.write_install_script(plan, os.path.join(self.tmp, 'e.ps1'), confirm_crash=2)))
+        # a base engine used in place (protected folder) is checked too, not only copies
+        win = self._file('Windows', 'lhsp', 'tv', 'vf_crash.dll')
+        cfg.update_mode('Crashy (Fantasia X: Gain)', base=dict(cfg.modes[0].base.to_dict(), dll=win))
+        plan = fxx.plan_install(cfg, target_dir=self.target, dll=self.dll)
+        self.assertTrue(any('crash' in e for e in plan.errors))
+        self.assertIn(fxx.VERIFY_STEP, [s.action for s in plan.steps])
+        plan.errors = []
+        with self.assertRaises(InstallError):
+            fxx.write_install_script(plan, os.path.join(self.tmp, 'f.ps1'))
+
+    def test_cli_install_script_needs_confirm_crash(self):
+        cfg, dll = self._tv_config()
+        cfg_path = fxx.save_config(cfg, os.path.join(self.work, 'FantasiaX.json'))
+        out = os.path.join(self.tmp, 'cli')
+        args = ['install-script', '--config', cfg_path, '--out-dir', out, '--target', self.target]
+        quiet = (mock.patch.dict(os.environ, {'FANTASIAX_DLL': self.dll}), mock.patch('logging.basicConfig'),
+                 mock.patch('sys.stdout'), mock.patch('sys.stderr'))
+        with quiet[0], quiet[1], quiet[2], quiet[3]:
+            with self.assertLogs('voiceforge.fantasiax', 'ERROR') as logs:
+                self.assertEqual(fxx.main(args), 1)
+                self.assertEqual(fxx.main(args + ['--confirm-crash', '1']), 1)
+            self.assertTrue(all('crash' in r for r in logs.output))
+            self.assertFalse(os.path.exists(os.path.join(out, 'Install-FantasiaX.ps1')))
+            with self.assertLogs('voiceforge', 'INFO'):
+                self.assertEqual(fxx.main(args + ['--confirm-crash', '2']), 0)
+        self.assertTrue(os.path.isfile(os.path.join(out, 'Install-FantasiaX.ps1')))
+
+    def test_voiceforge_cli_install_script_double_confirmation(self):
+        """Round-3 release review: 'voiceforge fantasiax install-script' had no way to confirm a crash-tier
+        base and refused with the library's 'confirm_crash=2'. It now takes --confirm-crash twice."""
+        import contextlib
+        import io
+        from voiceforge import cli
+        cfg, dll = self._tv_config()
+        cfg_path = fxx.save_config(cfg, os.path.join(self.work, 'FantasiaX.json'))
+        out = os.path.join(self.tmp, 'cli2')
+        args = ['fantasiax', 'install-script', '--config', cfg_path, '--out-dir', out, '--target', self.target]
+
+        def run(*extra):
+            o, e = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e):
+                rc = cli.main(args + list(extra))
+            return rc, o.getvalue(), e.getvalue()
+        with mock.patch.dict(os.environ, {'FANTASIAX_DLL': self.dll}):
+            for extra in ((), ('--confirm-crash',)):
+                rc, o, e = run(*extra)
+                self.assertEqual(rc, 1, o + e)
+                self.assertIn('known to crash', e)
+                self.assertIn('--confirm-crash --confirm-crash', e)
+                self.assertNotIn('confirm_crash', o + e)
+                self.assertFalse(os.path.exists(os.path.join(out, 'Install-FantasiaX.ps1')))
+            self.assertIn('given only once', e)
+            rc, o, e = run('--confirm-crash', '--confirm-crash')
+            self.assertEqual(rc, 0, o + e)
+            self.assertIn('WARNING: you confirmed twice', e)
+            self.assertIn('Uninstall-FantasiaX.ps1', e)
+            self.assertIn('known to crash', o)                               # the plan's warning line
+        self.assertTrue(os.path.isfile(os.path.join(out, 'Install-FantasiaX.ps1')))
+        self.assertFalse(os.path.exists(self.target), 'writing scripts must not install anything')
+
+    def test_base_dll_is_copied_hashed_and_listed(self):
+        cfg, dll = self._tv_config('tv_peter.dll')
+        plan = fxx.plan_install(cfg, target_dir=self.target, dll=self.dll)
+        self.assertEqual(plan.errors, [])
+        copies = [s for s in plan.steps if s.action == 'copy' and s.src == dll]
+        self.assertEqual(len(copies), 1)
+        dst = copies[0].dst
+        self.assertEqual(os.path.dirname(os.path.dirname(dst)), os.path.join(self.target, fxx.BASES_DIR))
+        self.assertEqual(os.path.basename(dst), 'tv_peter.dll')
+        self.assertEqual(copies[0].sha256, fxx._sha256(dll))
+        installed_cfg = json.loads(plan.config_text)
+        self.assertEqual(installed_cfg['modes'][0]['base']['dll'], dst, 'the installed FantasiaX.json names the copy')
+        self.assertEqual(cfg.modes[0].base.dll, dll, 'the working configuration is not changed')
+        self.assertIn(dst, [f['path'] for f in plan.manifest['files']])
+        self.assertEqual(plan.bases[0]['installed'], dst)
+        self.assertTrue(plan.bases[0]['copied'])
+        text = plan.describe()
+        self.assertIn(dll, text)
+        self.assertIn(dst, text)
+        s = plan.write_script(os.path.join(self.tmp, 'i.ps1'))
+        u = fxx.write_uninstall_script(plan, os.path.join(self.tmp, 'u.ps1'))
+        with open(s, encoding='utf-8-sig') as f:
+            it = f.read()
+        self.assertIn("Copy-Item -LiteralPath '%s' -Destination '%s'" % (dll, dst), it)
+        self.assertIn("Assert-Sha256 '%s' '%s'" % (dst, copies[0].sha256), it)
+        self.assertLess(it.index("Copy-Item -LiteralPath '%s'" % dll), it.index('$config = '))
+        with open(u, encoding='utf-8-sig') as f:
+            ut = f.read()
+        self.assertIn("Remove-Item -LiteralPath '%s' -Force" % dst, ut)
+        self.assertFalse(os.path.exists(self.target))
+        _assert_ps_parses(self, s, u)
+        # two modes on the same engine copy share one copy
+        cfg.add_mode(dict(cfg.modes[0].base.to_dict()), chain=[], name='Peter dry (Fantasia X)')
+        plan = fxx.plan_install(cfg, target_dir=self.target, dll=self.dll)
+        self.assertEqual(len([s for s in plan.steps if s.action == 'copy' and s.src == dll]), 1)
+        self.assertEqual(plan.bases[0]['modes'], ['Crashy (Fantasia X: Gain)', 'Peter dry (Fantasia X)'])
+        self.assertEqual({m['base']['dll'] for m in json.loads(plan.config_text)['modes']}, {dst})
+
+    def test_msttssyn_copy_brings_its_voices(self):
+        d = os.path.join(self.work, 'myvoices')
+        ms = self._file('work', 'myvoices', 'msttssyn.dll')
+        for n in ('Robo.vce', 'robo.cfg', 'notes.txt', 'Robo.vce.bak'):
+            self._file('work', 'myvoices', n, data=n.encode())
+        cfg = fxx.FantasiaXConfig()
+        cfg.add_mode({'kind': 'msttssyn', 'mode_guid': '{3B5B1CE1-5C44-4A0E-9C55-3A7E9C3B0A11}', 'dll': ms},
+                     chain=[], name='Robo (Fantasia X)')
+        self.assertEqual([os.path.basename(f) for f in fxx.base_files(cfg.modes[0].base)],
+                         ['msttssyn.dll', 'robo.cfg', 'Robo.vce'])
+        plan = fxx.plan_install(cfg, target_dir=self.target, dll=self.dll)
+        self.assertEqual(plan.errors, [])
+        copied = {os.path.basename(s.src) for s in plan.steps if s.action == 'copy' and s.src.startswith(d)}
+        self.assertEqual(copied, {'msttssyn.dll', 'robo.cfg', 'Robo.vce'})
+        dsts = {os.path.dirname(s.dst) for s in plan.steps if s.action == 'copy' and s.src.startswith(d)}
+        self.assertEqual(len(dsts), 1, 'the engine copy and its voices share one folder')
+        # a crash-tier voice next to the engine copy blocks the install
+        self._file('work', 'myvoices', 'crash.vce')
+        plan = fxx.plan_install(cfg, target_dir=self.target, dll=self.dll)
+        self.assertTrue(any('crash.vce' in e for e in plan.errors))
+
+    def test_protected_base_is_used_in_place(self):
+        win = self._file('Windows', 'lhsp', 'tv', 'vf_peter.dll')
+        cfg = fxx.FantasiaXConfig()
+        cfg.add_mode({'kind': 'truvoice', 'mode_guid': '{062B2E5A-E7DA-4CBF-9E23-3955D330C401}', 'dll': win,
+                      'clsid': '{062B2E5A-E7DA-4CBF-9E23-3955D330C4FF}'}, chain=[], name='Peter (Fantasia X)')
+        plan = fxx.plan_install(cfg, target_dir=self.target, dll=self.dll)
+        self.assertEqual(plan.errors, [])
+        self.assertFalse([s for s in plan.steps if s.action == 'copy' and s.src == win])
+        ver = [s for s in plan.steps if s.action == fxx.VERIFY_STEP]
+        self.assertEqual([(s.src, s.sha256) for s in ver], [(win, fxx._sha256(win))])
+        self.assertEqual(json.loads(plan.config_text)['modes'][0]['base']['dll'], win)
+        s = plan.write_script(os.path.join(self.tmp, 'i.ps1'))
+        with open(s, encoding='utf-8-sig') as f:
+            self.assertIn("Assert-Sha256 '%s'" % win, f.read())
+        self.assertNotIn(win, [x.dst for x in fxx.plan_uninstall(self.target, _from_plan=plan).steps])
+
+    def test_clsid_base_outside_protected_folders_is_refused(self):
+        eng = self._file('work', 'other', 'engine.dll')
+        cfg = fxx.FantasiaXConfig()
+        cfg.add_mode({'kind': 'clsid', 'clsid': '{11111111-2222-3333-4444-555555555555}',
+                      'mode_guid': '{11111111-2222-3333-4444-555555555556}', 'dll': eng}, chain=[], name='Other (Fantasia X)')
+        plan = fxx.plan_install(cfg, target_dir=self.target, dll=self.dll)
+        self.assertTrue(any('administrator' in e and eng in e for e in plan.errors), plan.errors)
+        cfg.update_mode('Other (Fantasia X)', base=dict(cfg.modes[0].base.to_dict(), dll=self._file('Windows', 'x', 'engine.dll')))
+        self.assertEqual(fxx.plan_install(cfg, target_dir=self.target, dll=self.dll).errors, [])
+
+    def test_relative_base_dll_is_taken_from_the_config_folder(self):
+        self._file('work', 'engines', 'tv_rel.dll')
+        cfg = fxx.FantasiaXConfig()
+        cfg.add_mode({'kind': 'truvoice', 'mode_guid': '{062B2E5A-E7DA-4CBF-9E23-3955D330C401}',
+                      'dll': os.path.join('engines', 'tv_rel.dll'), 'clsid': '{062B2E5A-E7DA-4CBF-9E23-3955D330C4FF}'},
+                     chain=[], name='Rel (Fantasia X)')
+        path = fxx.save_config(cfg, os.path.join(self.work, 'FantasiaX.json'))
+        loaded = fxx.load_config(path)
+        self.assertEqual(loaded.problems(check_files=True), [])
+        plan = fxx.plan_install(loaded, target_dir=self.target, dll=self.dll)
+        self.assertEqual(plan.errors, [])
+        self.assertEqual([os.path.basename(s.src) for s in plan.steps if s.action == 'copy'], ['FantasiaX.dll', 'tv_rel.dll'])
+        self.assertTrue(os.path.isabs(json.loads(plan.config_text)['modes'][0]['base']['dll']))
+
+    def test_agent_problem(self):
+        cfg = fxx.FantasiaXConfig()
+        m = cfg.add_mode('sam', chain=[{'effect': 'gain', 'db': -3}], name='Sam (Fantasia X: Quiet)')
+        with mock.patch.object(fxx, 'installed', return_value=None):
+            msg = fxx.agent_problem(m)
+            self.assertIn('not installed', msg)
+            self.assertNotIn('installed FantasiaX.json', msg)
+        inst_dir = os.path.join(self.tmp, 'inst')
+        cfg_path = os.path.join(inst_dir, 'FantasiaX.json')
+        info = {'dll': os.path.join(inst_dir, 'FantasiaX.dll'), 'config': cfg_path, 'engine_value': fxx.CLSID}
+        with mock.patch.object(fxx, 'installed', return_value=info):
+            self.assertIn('FantasiaX.json', fxx.agent_problem(m))
+            fxx.save_config(cfg, cfg_path)
+            self.assertEqual(fxx.agent_problem(m), '')
+            self.assertEqual(fxx.agent_problem(m.mode_guid), '')
+            self.assertIn('is not in the installed', fxx.agent_problem('{11111111-2222-3333-4444-555555555555}'))
+        with mock.patch.object(fxx, 'installed', return_value=dict(info, engine_value=None)):
+            self.assertIn(fxx.ENGINE_NAME, fxx.agent_problem(m))
+
+
+class TestCrashGateWithTruVoice(unittest.TestCase):
+    """The review3 scenario with a real crash-tier TruVoice engine copy (needs the user's tv_enua.dll)."""
+
+    def test_real_crash_tier_engine_copy(self):
+        import voiceforge.tv as tv
+        if not tv.stock_dll():
+            self.skipTest('L&H TruVoice (stock tv_enua.dll) not available')
+        from voiceforge.tv import engine as E
+        tmp = tempfile.mkdtemp()
+        try:
+            d = E.TruVoiceDLL.load(tv.stock_dll())
+            d.extreme = True
+            d.set_param(1, 'f3_scale', 60)
+            d.new_identity()
+            dll = os.path.join(tmp, 'tv_hot.dll')
+            d.save(dll, extreme=True)
+            cfg = fxx.FantasiaXConfig()
+            cfg.add_mode({'kind': 'truvoice', 'mode_guid': d.modes[1].guid, 'dll': dll, 'clsid': d.engine_clsid},
+                         chain=[{'effect': 'gain', 'db': -3}], name='Hot (Fantasia X: Gain)')
+            self.assertTrue(fxx.crash_findings(cfg))
+            fake = os.path.join(tmp, 'FantasiaX.dll')
+            with open(fake, 'wb') as f:
+                f.write(b'MZ fake')
+            with mock.patch.object(paths, 'install_state_dir', return_value=os.path.join(tmp, 'state')):
+                target = os.path.join(tmp, 'target')
+                plan = fxx.plan_install(cfg, target_dir=target, dll=fake)
+                self.assertTrue(any('crash' in e for e in plan.errors))
+                plan.errors = []
+                with self.assertRaises(InstallError):
+                    fxx.write_install_script(plan, os.path.join(tmp, 'i.ps1'))
+                with self.assertLogs('voiceforge.limits', 'WARNING'):
+                    ok = fxx.plan_install(cfg, target_dir=target, dll=fake, confirm_crash=2)
+                self.assertEqual(ok.errors, [])
+                self.assertTrue(any(s.action == 'copy' and s.src == dll for s in ok.steps))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 # =============================================================================================

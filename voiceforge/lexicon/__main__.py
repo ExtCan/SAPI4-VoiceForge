@@ -10,7 +10,7 @@
     python -m voiceforge.lexicon import ENGINE words.csv [--replace [--yes]] [--dry-run]
     python -m voiceforge.lexicon check ENGINE | repair ENGINE
     python -m voiceforge.lexicon backups ENGINE | restore ENGINE BACKUP [--repair]
-    python -m voiceforge.lexicon install-script ENGINE [--undo]   the one step for protected folders
+    python -m voiceforge.lexicon install-script ENGINE [--undo | --undo-all]   the one step for protected folders
 
 ENGINE: microsoft | truvoice | tts3000. Help on the notation: ``... notation ENGINE``.
 Exit codes: 0 done, 1 nothing changed (word not found, check found problems, confirmation needed),
@@ -78,7 +78,11 @@ def _parser() -> argparse.ArgumentParser:
     i.add_argument('--dry-run', action='store_true', help=PARAM_HELP['dry_run'])
     s = sub.add_parser('install-script', help='write the .cmd that makes the engine use your edits')
     s.add_argument('engine', help=PARAM_HELP['engine'])
-    s.add_argument('--undo', action='store_true', help='write the script that reverts it instead')
+    g = s.add_mutually_exclusive_group()
+    g.add_argument('--undo', action='store_true',
+                   help='write the script that reverses the newest install instead (run it again to go further back)')
+    g.add_argument('--undo-all', action='store_true',
+                   help="write the script that goes back to before VoiceForge's first install instead")
     s.add_argument('--out', help='where to write the .cmd')
     return ap
 
@@ -170,7 +174,7 @@ def main(argv=None) -> int:
             if args.dry_run and (rep['refused'] or rep['needs_confirm']):
                 print(rep['refused'] or 'a real import would need --yes (rows were skipped)')
         elif args.cmd == 'install-script':
-            print(install_script(args.engine, args.out, location=f, undo=args.undo))
+            print(install_script(args.engine, args.out, location=f, undo='all' if args.undo_all else args.undo))
     except (VoiceForgeError, ValueError, OSError) as e:
         print('error: %s' % e, file=sys.stderr)
         return 2

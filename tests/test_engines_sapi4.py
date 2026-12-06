@@ -359,5 +359,100 @@ class TestEngine(unittest.TestCase):
         self.assertEqual(int(np.sum(mine != r.pcm)), 0)
 
 
+class TestWindowsTempOverlay(unittest.TestCase):
+    """L&H TTS3000 rewrites C:\\Windows\\Temp\\~LHSAPI.DCT when a voice starts: every sapi4render call
+    that can start an engine sends that folder to VoiceForge's scratch folder (review of round 3)."""
+
+    def _args(self, call):
+        seen = []
+
+        def fake_run(args, timeout):
+            seen.append(list(args))
+            if args[0] == 'render':
+                out = args[args.index('--out') + 1]
+                with wave.open(out, 'wb') as w:
+                    w.setnchannels(1)
+                    w.setsampwidth(2)
+                    w.setframerate(11025)
+                    w.writeframes(b'\0\0' * 10)
+                return 0, '{"status": "done"}\n', ''
+            return 0, '{}', ''
+        with mock.patch.object(sapi4, '_run', side_effect=fake_run), \
+                mock.patch.object(sapi4, 'runtime_installed', return_value=True):
+            call()
+        self.assertEqual(len(seen), 1)
+        return seen[0]
+
+    def test_every_engine_command_gets_the_overlay(self):
+        for name, call in (('render', lambda: sapi4.render('Hello.', voice='Adult Female #1 Dutch (L&H)')),
+                           ('attrs', lambda: sapi4.attributes('Adult Female #1 Dutch (L&H)')),
+                           ('phonemes', lambda: sapi4.phonemes('Adult Female #1 Dutch (L&H)', 'Hello.'))):
+            with self.subTest(command=name):
+                args = self._args(call)
+                self.assertEqual(args[0], name)
+                i = args.index('--overlay')
+                frm, to = args[i + 1].split('=', 1)
+                self.assertEqual(os.path.normcase(frm), os.path.normcase(sapi4.windows_temp()))
+                self.assertTrue(os.path.normcase(os.path.abspath(to)).startswith(
+                    os.path.normcase(os.path.abspath(paths.work_dir()))) or 'VoiceForge' in to, to)
+                self.assertFalse(os.path.exists(to), 'the scratch folder is removed after the call')
+
+    def test_lh_sapi_route_gets_the_overlay(self):
+        from voiceforge.engines import lhharness
+        tmp = tempfile.mkdtemp(prefix='vf_wt_')
+        self.addCleanup(shutil.rmtree, tmp, True)
+        dll = os.path.join(tmp, 'Engvm160.dll')
+        with open(dll, 'wb') as f:
+            f.write(b'MZ')
+        seen = []
+
+        def fake_run(cmd, **kw):
+            seen.append(list(cmd))
+            with wave.open(cmd[cmd.index('--out') + 1], 'wb') as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(11025)
+                w.writeframes(b'\0\0' * 10)
+            return mock.Mock(returncode=0, stdout=b'', stderr=b'')
+        with mock.patch.object(paths, 'tool_exe', return_value='sapi4render.exe'), \
+                mock.patch.object(lhharness, 'harness_exe', return_value=None), \
+                mock.patch.object(lhharness, '_check_voice_loaded'), \
+                mock.patch.object(lhharness.subprocess, 'run', side_effect=fake_run):
+            lhharness.render_text_sapi(dll, 'Hello.', clsid='{00000000-0000-0000-0000-000000000000}')
+        cmd = seen[0]
+        frm = cmd[cmd.index('--overlay') + 1].split('=', 1)[0]
+        self.assertEqual(os.path.normcase(frm), os.path.normcase(sapi4.windows_temp()))
+
+    def test_overlay_folder_is_in_work(self):
+        tmp = tempfile.mkdtemp(prefix='vf_wt_')
+        self.addCleanup(shutil.rmtree, tmp, True)
+        a = sapi4.windows_temp_overlay(tmp)
+        self.assertEqual(a[0], '--overlay')
+        self.assertTrue(os.path.isdir(os.path.join(tmp, 'wintemp')))
+        self.assertTrue(a[1].lower().endswith('=' + paths.ansi_form(os.path.join(tmp, 'wintemp')).lower()))
+
+    @unittest.skipIf(FAST, 'slow (VOICEFORGE_FAST=1)')
+    @unittest.skipUnless(os.name == 'nt' and sapi4.available(), 'needs Windows and sapi4render.exe')
+    def test_tts3000_render_leaves_the_system_temp_dictionary_alone(self):
+        try:
+            lh = [m['name'] for m in sapi4.list_modes() if m['engine'] == 'tts3000']
+        except EngineError as e:
+            self.skipTest('no SAPI 4 modes: %s' % e)
+        if not lh:
+            self.skipTest('L&H TTS3000 is not installed')
+        dct = os.path.join(sapi4.windows_temp(), '~LHSAPI.DCT')
+
+        def stamp():
+            try:
+                st = os.stat(dct)
+                return st.st_size, st.st_mtime_ns
+            except OSError:
+                return None
+        before = stamp()
+        r = sapi4.render('Hello there, check the settings.', voice=lh[0])
+        self.assertGreater(len(r.pcm), 1000)
+        self.assertEqual(stamp(), before, '%s was rewritten by a render' % dct)
+
+
 if __name__ == '__main__':
     unittest.main()

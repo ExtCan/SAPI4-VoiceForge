@@ -269,10 +269,13 @@ class TestWholeMorph(unittest.TestCase):
         for i in range(0, len(sv), 101):
             lo, hi = sorted((sa[i].dur_mean, sb[i].dur_mean))
             self.assertTrue(lo - 1e-3 <= sv[i].dur_mean <= hi + 1e-3)
-        # the morph is a valid python-path voice too
-        from voiceforge.ms.pipeline import speak
-        pcm, sr = speak(v, 'Hello there.', engine='python')
-        self.assertGreater(np.abs(pcm).max(), 1000)
+        # the morph is a valid python-path voice too (that path needs the first-run front-end
+        # data, which a clean clone does not have)
+        from voiceforge import firstrun
+        if not firstrun.needed():
+            from voiceforge.ms.pipeline import speak
+            pcm, sr = speak(v, 'Hello there.', engine='python')
+            self.assertGreater(np.abs(pcm).max(), 1000)
 
 
 @unittest.skipUnless(engine_available(), 'needs Windows + sapi4render + msttssyn.dll (and not VOICEFORGE_FAST)')

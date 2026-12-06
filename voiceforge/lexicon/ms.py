@@ -92,13 +92,14 @@ def phone_problems(pron: str, strict: bool = True) -> list[str]:
     """Why the engine would reject ``pron`` (empty list = fine). ``strict``: also refuse the
     loader-only phones AX/DX and an empty pronunciation (VoiceForge never writes those)."""
     out = []
+    unknown: list[str] = []
     toks = tokens(pron)
     if not toks and strict:
         out.append('empty pronunciation')
     for t in toks:
         m = _TOKEN_RE.match(t)
         if not m:
-            out.append('%r is not an ARPAbet phone' % t)
+            unknown.append(t)
             continue
         base, digit = m.groups()
         if base in VOWELS or (not strict and base == 'AX'):
@@ -110,7 +111,12 @@ def phone_problems(pron: str, strict: bool = True) -> list[str]:
             if digit:
                 out.append('%s: consonants take no stress digit' % t)
         else:
-            out.append('%r is not a phone of this engine (%s)' % (t, ' '.join(VOWELS + CONSONANTS)))
+            unknown.append(t)
+    if unknown:                                      # one message: each bad token once, the phone list once
+        names = list(dict.fromkeys(unknown))
+        out.append('%s %s of this engine (%s)'
+                   % (', '.join('%r' % t for t in names), 'is not a phone' if len(names) == 1 else 'are not phones',
+                      ' '.join(VOWELS + CONSONANTS)))
     return out
 
 

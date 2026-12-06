@@ -270,6 +270,27 @@ def _voice_scratch() -> Optional[str]:
     return tempfile.mkdtemp(prefix='v', dir=root) if root else None
 
 
+def windows_temp() -> str:
+    """``%WINDIR%\\TEMP``, the system folder the L&H TTS3000 SAPI engine writes its temporary files to."""
+    return os.path.join(os.environ.get('WINDIR') or os.environ.get('SystemRoot') or r'C:\WINDOWS', 'TEMP')
+
+
+def windows_temp_overlay(work: str) -> list[str]:
+    """sapi4render options that send the engine DLLs' file calls on ``%WINDIR%\\TEMP`` to a folder in
+    ``work`` (``<work>\\wintemp``, created; an ANSI-representable form when ``work`` has other characters).
+
+    The L&H TTS3000 engine (lhsapi30.dll) rewrites ``C:\\Windows\\Temp\\~LHSAPI.DCT`` whenever one of
+    its voices starts. With this overlay, which every :func:`render`, :func:`attributes` and
+    :func:`phonemes` call adds, that write lands in VoiceForge's scratch folder: nothing outside the
+    work folders changes. Reads of a file that is not in the scratch copy still see the real folder.
+    Other callers of sapi4render (Fantasia X previews, L&H renders with another voice DLL) add the
+    same options."""
+    d = os.path.join(work, 'wintemp')
+    os.makedirs(d, exist_ok=True)
+    d = paths.ansi_form(os.path.abspath(d)) or d
+    return ['--overlay', '%s=%s' % (windows_temp(), d)]
+
+
 def _unchanged_source(voice: Any) -> Optional[str]:
     """The ``.vce`` an in-memory voice was loaded from, as a path the engine can open, when that
     file (and its same-stem ``.cfg``) still hold exactly the streams the voice would save and no
@@ -394,8 +415,13 @@ def _resolve_offline(voice: str) -> tuple[str, str, str]:
 def attributes(voice: str, engine_dll: Optional[PathLike] = None, voice_dir: Optional[PathLike] = None,
                voice_file: Optional[PathLike] = None, timeout: float = 60.0) -> dict:
     """``ITTSAttributes`` defaults and the clamped pitch/speed/volume ranges of a mode."""
-    args = ['attrs', '--voice', voice] + _engine_args(engine_dll, voice_dir, voice_file, False)
-    rc, out, err = _run(args, timeout)
+    work = _scratch()
+    try:
+        args = (['attrs', '--voice', voice] + _engine_args(engine_dll, voice_dir, voice_file, False)
+                + windows_temp_overlay(work))
+        rc, out, err = _run(args, timeout)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     if rc != 0:
         raise _fail('attrs', rc, out, err)
     return json.loads(out)
@@ -404,7 +430,11 @@ def attributes(voice: str, engine_dll: Optional[PathLike] = None, voice_dir: Opt
 def phonemes(voice: str, text: str, timeout: float = 60.0) -> dict:
     """``ITTSCentral::Phoneme`` (text -> IPA and engine phoneme strings). The L&H engines implement
     it; the Microsoft engine returns E_NOTIMPL (use ``render(..., dump_segments=True)`` there)."""
-    rc, out, err = _run(['phonemes', '--voice', voice, '--text', text], timeout)
+    work = _scratch()
+    try:
+        rc, out, err = _run(['phonemes', '--voice', voice, '--text', text] + windows_temp_overlay(work), timeout)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     if rc != 0:
         raise _fail('phonemes', rc, out, err)
     return json.loads(out)
@@ -505,6 +535,7 @@ def render(text: str, out_wav: Optional[PathLike] = None, voice: Optional[str] =
             _warn_lh_overlay_mismatch(clsid, dll)
             args += ['--lh-voice-dll', '%s=%s' % (clsid, os.path.abspath(os.fspath(dll)))]
         args += _engine_args(engine_dll, voice_dir, voice_file, isolated)
+        args += windows_temp_overlay(work)           # TTS3000's ~LHSAPI.DCT: never in C:\Windows\Temp
         rc, out, err = _run(args, timeout + 60.0)
         summary: dict = {}
         lines = out.strip().splitlines()

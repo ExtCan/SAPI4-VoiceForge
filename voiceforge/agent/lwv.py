@@ -4,8 +4,7 @@ MS Agent 2.0 plays a sound file with ``Character.Speak(text, url)``. For a ``.lw
 character's mouth follows the phonemes stored in the file. The format was reverse-engineered from
 the player, ``C:\\Windows\\msagent\\mslwvtts.dll`` ("Microsoft Labelled Wave File TTS Engine",
 CLSID {D45FD31C-5C6E-11D1-9EC1-00C04FD7081F}), and from the mouth table that
-``AgentDPv.dll`` builds; the full notes are in ``docs/formats/lwv.md`` and
-``Decompiled/notes/msagent-lwv.md``. Summary:
+``AgentDPv.dll`` builds; the full notes are in ``docs/formats/lwv.md``. Summary:
 
 * An LWV file is an ordinary ``RIFF``/``WAVE`` file (``fmt `` + ``data``) **followed by** a
   top-level ``LIST`` chunk of type ``WPMK``. The RIFF size covers only the WAVE part, so any WAV
@@ -88,7 +87,7 @@ SILENCE_CODE = 0x5F
 MOUTH_NAMES = ('closed', 'wide1', 'wide2', 'wide3', 'wide4', 'medium', 'narrow')
 
 # IPA code point -> mouth index, as AgentDPv.dll 0x67faa24f builds it (116 entries, extracted by
-# emulating the init code; Decompiled/notes/msagent-lwv.md section 3).
+# emulating the init code; docs/formats/lwv.md section 5).
 _MOUTH_GROUPS = {
     0: '\x00 _bmpɓɸʘβ',
     1: 'finvɨɩɪɯɱʇʋ',

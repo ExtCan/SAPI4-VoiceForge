@@ -3,4 +3,85 @@ tests that drive the original engines), or one module with ``python -m unittest 
 
 Environment: VOICEFORGE_FAST=1 skips engine-heavy tests; VOICEFORGE_PACK / VOICEFORGE_EXTRACTED point
 at the pack when VoiceForge does not sit inside it. Tests never install anything.
+
+Work folder: the tests never use your real VoiceForge work folder (``%LOCALAPPDATA%\\VoiceForge``,
+where your settings, dictionaries and install records live). Importing this package points
+VOICEFORGE_WORK at a new temporary folder (:data:`TEST_WORK_DIR`), removed when the process ends:
+in the system temp folder, or inside the folder VOICEFORGE_WORK already names (kept for paths the
+original engines can open). ``run_tests.py`` makes one for the whole run and hands it to the module
+subprocesses of ``--isolate`` (:data:`TEST_WORK_ENV`).
+
+Tests that need the offline pronunciation data (``voiceforge/ms/data``: built once on each PC by the
+first-run step, ``py -m voiceforge setup``, and not part of a fresh clone) are marked with
+:data:`needs_frontend_data`: they SKIP until that data exists, as tests that need the pack or the
+engines do.
 """
+import atexit as _atexit
+import os as _os
+import shutil as _shutil
+import tempfile as _tempfile
+import unittest as _unittest
+
+#: Set to the test work folder by whoever made it (this package or run_tests.py); a process that
+#: finds it equal to VOICEFORGE_WORK uses that folder and leaves the clean-up to its maker.
+TEST_WORK_ENV = 'VOICEFORGE_TEST_WORK'
+
+
+def make_test_work_dir(prefix: str = 'vf_tests_') -> str:
+    """A new temporary work folder for a test run: inside the folder VOICEFORGE_WORK names when that is
+    set (so a work folder chosen for the engines' sake is kept), else in the system temp folder."""
+    base = _os.environ.get('VOICEFORGE_WORK')
+    if base:
+        try:
+            _os.makedirs(base, exist_ok=True)
+            return _tempfile.mkdtemp(prefix=prefix, dir=base)
+        except OSError:
+            pass
+    return _tempfile.mkdtemp(prefix=prefix)
+
+
+def _test_work_dir() -> str:
+    cur = _os.environ.get('VOICEFORGE_WORK')
+    if cur and _os.environ.get(TEST_WORK_ENV) == cur:
+        return cur                                       # made by run_tests.py or a parent test process
+    d = make_test_work_dir()
+    _os.environ['VOICEFORGE_WORK'] = d
+    _os.environ[TEST_WORK_ENV] = d
+    _atexit.register(_shutil.rmtree, d, True)
+    return d
+
+
+#: The work folder (VOICEFORGE_WORK) of this test process.
+TEST_WORK_DIR = _test_work_dir()
+
+
+def frontend_data_missing() -> bool:
+    """True when the first-run step has not built the offline pronunciation data yet."""
+    try:
+        from voiceforge import firstrun
+        return bool(firstrun.needed())
+    except Exception:                                   # pragma: no cover - a broken import fails elsewhere
+        return False
+
+
+#: Why :data:`needs_frontend_data` skips.
+NO_FRONTEND_DATA_REASON = ('the offline pronunciation data is not built yet (fresh clone): run '
+                           '"py -m voiceforge setup" once')
+
+#: Class or method decorator: skip when the offline pronunciation data is missing.
+needs_frontend_data = _unittest.skipIf(frontend_data_missing(), NO_FRONTEND_DATA_REASON)
+
+
+def pack_missing() -> bool:
+    """True when the MS Agent voice pack cannot be found (CI, a clone outside the pack, or
+    VOICEFORGE_PACK naming a folder without the pack's 'MS Voices' folder)."""
+    try:
+        from voiceforge import paths
+        root = paths.pack_root()
+        return root is None or not _os.path.isdir(_os.path.join(root, 'MS Voices'))
+    except Exception:                                   # pragma: no cover
+        return True
+
+
+#: Class or method decorator: skip when the pack is missing.
+needs_pack = _unittest.skipIf(pack_missing(), 'needs the MS Agent voice pack (VOICEFORGE_PACK)')

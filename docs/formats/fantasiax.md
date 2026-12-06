@@ -70,7 +70,8 @@ UTF-8, an optional BOM is skipped.
   `{5FB67320-BF4B-11D1-AF19-444553540000}`); with `dll`, through that DLL's `DllGetClassObject`.
 * A private copy of `msttssyn.dll` as `base.dll` speaks the `.vce` voices of its own folder
   (the engine scans its DLL's folder, notes/sapi4-oracle.md section 8.1): custom Microsoft voices
-  work under Fantasia X without being installed into the system voice folder.
+  work under Fantasia X without being installed into the system voice folder. The install copies
+  such a DLL with those voices into the install folder (section 4.3).
 * Built-in test effects (the DLL runs a chain itself when it only contains these, otherwise the
   whole chain goes to fxdsp; they cannot be mixed): `passthrough`; `latency_test {samples}`
   (delays by N samples and reports latency N, so after compensation the output must equal the
@@ -260,9 +261,38 @@ Loading a character's voice (0x41526e):
 | `Voice\TextToSpeech\Engine\{813483B3-…}` | | removed if present (no mode cache) |
 
 plus `FantasiaX.dll` (SHA-256 checked) and `FantasiaX.json` in the target folder and the install
-record `%ProgramData%\VoiceForge\installed\fantasiax.json`. The uninstall removes the engine value,
-both keys, the two files (and the folder when empty) and the record. The original engines are
-never touched.
+record `%ProgramData%\VoiceForge\installed\fantasiax.json`. The original engines are never touched.
+
+**Private base engines (`base.dll`).** Every SAPI 4 client on the machine, elevated ones included,
+loads `base.dll` through Fantasia X, so the install does not leave it in a folder users can change:
+
+* a `base.dll` outside `%SystemRoot%` and the Program Files folders (`kind` `truvoice` or
+  `msttssyn`) is copied to `<target>\bases\<16 hex>\` (the first 16 hex digits of a SHA-256 over
+  the file names and hashes, so equal sets share a folder). A private `msttssyn.dll` brings the
+  `*.vce` and `*.cfg` files of its folder, because it scans its own folder. Every copy is
+  `Assert-Sha256` checked before and after copying and listed in the install record's `files`;
+* the installed `FantasiaX.json` names the copies (absolute paths); the user's working file is not
+  changed;
+* a `base.dll` already inside `%SystemRoot%`, a Program Files folder or the target folder is used
+  in place; the script checks its SHA-256 (step `verify`);
+* `kind` `clsid` with a `base.dll` outside those folders is a plan error: the files such an engine
+  needs next to it are unknown.
+
+**Crash tier (ROADMAP D.3).** `plan_install` reads every base file it copies or verifies with
+`voiceforge.install.crash_findings` (the modes of a TruVoice engine copy, the `.vce`/`.cfg` of an
+msttssyn copy, the speaker presets of an L&H voice DLL). Findings are a plan error unless
+`confirm_crash=2`; then they are a warning and `plan.confirm_crash` is 2. Every script writer
+(`FantasiaXPlan.write_script`, `fantasiax.write_install_script`, `install.write_install_script`)
+reads the files again, so clearing `plan.errors` does not get past the check. The CLI flag is
+`--confirm-crash 2`. Previews and WAV renders are not gated.
+
+**Uninstall order.** The script first opens every file it will delete (`FantasiaX.dll`,
+`FantasiaX.json`, the recorded copies and everything under `bases`) for writing with no sharing; a
+DLL some process has mapped fails that test, and the script stops before changing anything. Then
+it deletes the files and `bases`, then the engine value (and reports it only when it existed),
+both keys and the record, and finally removes the target folder, a parent named `VoiceForge` and
+the record folder (and its `VoiceForge` parent) when they are empty. Files the record lists outside
+the target folder are never deleted.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -315,6 +345,10 @@ through speech.dll instead).
   original engines produces another format).
 * A mode is hidden when its base engine is not installed; re-enumerating (restarting the client)
   picks up FantasiaX.json changes.
+* A `base.dll` used in place because it lies in a Windows or Program Files folder is trusted to be
+  admin-only; a folder there whose permissions were loosened by another program is not detected.
+  Files whose extension is not exactly `.vce`/`.cfg` are not copied with a private msttssyn.dll,
+  although its `*.vce` scan also matches 8.3 short names (keep such folders clean, ms-header.md 6.2).
 * speech.dll writes registry values only into an engine's cache key, and Fantasia X has none, so
   neither a client nor UAC registry virtualisation (which stores what a legacy process writes) can
   keep a stale copy of Fantasia X's mode list [D].

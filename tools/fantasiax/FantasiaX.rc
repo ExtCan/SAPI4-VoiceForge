@@ -18,7 +18,7 @@ BEGIN
             VALUE "FileDescription", "Fantasia X live-effects SAPI 4 text-to-speech engine"
             VALUE "FileVersion", "1.1.0"
             VALUE "InternalName", "FantasiaX"
-            VALUE "LegalCopyright", "MIT License, VoiceForge contributors"
+            VALUE "LegalCopyright", "Copyright (c) 2026 ExtCan. MIT License."
             VALUE "OriginalFilename", "FantasiaX.dll"
             VALUE "ProductName", "VoiceForge Fantasia X"
             VALUE "ProductVersion", "1.1.0"

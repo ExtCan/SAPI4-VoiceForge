@@ -26,6 +26,7 @@ import sys
 from typing import Any
 
 from . import character as C
+from .cli import add_confirm_crash_option, cli_wording, crash_confirmed_warning, expand_confirm_crash
 from .errors import ValidationError, VoiceForgeError
 
 _FIELDS = {'pitch': 'pitch_semitones', 'speed': 'speed', 'formant': 'formant_shift', 'breathiness': 'breathiness'}
@@ -326,7 +327,7 @@ def _load_built(path: str) -> tuple[C.CharacterVoice, dict]:
 def cmd_install(args) -> int:
     from . import install
     cv, built = _load_built(args.source)
-    plan = C.install_plan(cv, built)
+    plan = C.install_plan(cv, built, confirm_crash=getattr(args, 'confirm_crash', 0) or 0)
     if plan is None:
         ag = built.get('agent') or C.agent_settings(cv, built)
         if getattr(args, 'json', False):
@@ -336,13 +337,17 @@ def cmd_install(args) -> int:
             _out(args, '  TTSModeID %s, Pitch %s, Speed %s' % (ag.get('TTSModeID'), ag.get('Pitch'), ag.get('Speed')))
         return 0
     if plan.errors:
-        raise ValidationError('cannot install %s: %s' % (cv.name, '; '.join(plan.errors)), list(plan.errors))
+        errs = [cli_wording(e, args) for e in plan.errors]
+        raise ValidationError('cannot install %s: %s' % (cv.name, '; '.join(errs)), errs)
     # a TruVoice character installed as a new engine also needs registry entries, which only its own
     # script writer knows (voiceforge.tv.install); the generic writer and apply() handle files only
     engine_plan = callable(getattr(plan, 'write_script', None))
     if args.apply and engine_plan:
         raise VoiceForgeError('%s is installed as a new TruVoice engine, which also creates registry entries: '
                               'write the script (without --apply) and run it as administrator' % cv.name)
+    warn = crash_confirmed_warning(args, plan)
+    if warn and not getattr(args, 'quiet', False):
+        print(warn, file=sys.stderr)
     if args.apply:
         done = install.apply(plan, confirm=True)
         if getattr(args, 'json', False):
@@ -495,6 +500,7 @@ def register(subparsers) -> argparse.ArgumentParser:
     s.add_argument('source', help='a build folder (from "character build") or a .vfchar file (built first)')
     s.add_argument('-o', '--output', metavar='PS1', help='script to write (default install_<name>.ps1)')
     s.add_argument('--apply', action='store_true', help='install now instead (needs an elevated prompt)')
+    add_confirm_crash_option(s)                   # counted: give it twice, as "voiceforge install" takes it
 
     s = cmd('agent', cmd_agent, 'MS Agent settings and example code for a character')
     s.add_argument('file', help='.vfchar file')
@@ -510,7 +516,7 @@ def main(argv=None) -> int:
     """Stand-alone entry (``python -m voiceforge.cli_character ...``) for testing without cli.py."""
     parser = argparse.ArgumentParser(prog='voiceforge')
     register(parser.add_subparsers(dest='command'))
-    args = parser.parse_args(argv)
+    args = parser.parse_args(expand_confirm_crash(sys.argv[1:] if argv is None else argv))
     func = getattr(args, 'func', None)
     if func is None:
         parser.print_help()
@@ -518,7 +524,7 @@ def main(argv=None) -> int:
     try:
         return int(func(args) or 0)
     except VoiceForgeError as e:
-        print('error: %s' % e, file=sys.stderr)
+        print('error: %s' % cli_wording(e, args), file=sys.stderr)
         return 1
 
 

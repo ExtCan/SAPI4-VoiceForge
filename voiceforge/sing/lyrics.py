@@ -5,7 +5,9 @@ Phones come from the Microsoft engine's own front end when it is available (``sa
 ``\\Wrd=<offset>\\`` control record - a byte offset into the UTF-16 text, i.e. twice the character
 index - so every phone is tied to the text word it came from),
 otherwise from the offline front end :func:`voiceforge.ms.frontend.text_to_phones`. Phones are
-PhoneFile names with stress digits (``T W IH1 NG K AH0 L``).
+PhoneFile names with stress digits (``T W IH1 NG K AH0 L``). The offline front end reads data built
+on first run from the user's own engine (:mod:`voiceforge.firstrun`); until then the offline path
+raises :class:`voiceforge.errors.FormatError` with :data:`voiceforge.firstrun.MISSING_HINT`.
 
 Syllables (:func:`syllabify`) use the maximal-onset principle: every vowel is a nucleus, word-initial
 consonants are the first onset, word-final consonants the last coda, and the consonants between two
@@ -205,8 +207,17 @@ def _clean_word(tok: str) -> str:
 
 
 def _python_phones(word: str) -> List[List[str]]:
+    """The offline front end's phone groups of one word. A missing first-run data file becomes a
+    FormatError that says how to build it (not the path of the file)."""
     from ..ms import frontend
-    return [w.phones for w in frontend.text_to_phones(word) if w.phones]
+    try:
+        fw = frontend.text_to_phones(word)
+    except FormatError as e:
+        from .. import firstrun
+        if not firstrun.needed():
+            raise
+        raise FormatError(firstrun.MISSING_HINT) from e
+    return [w.phones for w in fw if w.phones]
 
 
 def _engine_phones(words: Sequence[str]) -> Optional[List[List[List[str]]]]:

@@ -1,15 +1,28 @@
-"""Home: where to start, which engines this computer has, recent voices."""
+"""Home: where to start, which engines this computer has, recent voices, and the first-run step.
+
+A release of VoiceForge ships no data taken from the original engines. The offline pronunciation data
+(:mod:`voiceforge.firstrun`) is built once on the user's computer from their own Microsoft engine: while
+it is missing, a "One-time setup" box at the top of this page says so and builds it in a worker (progress
+and Cancel), the same as ``voiceforge setup`` on the command line.
+"""
 from __future__ import annotations
 
 import os
 from tkinter import ttk
+from typing import Any, Optional
 
 from ... import limits
 from ..tooltip import tip
 from ..widgets import ExtremeBadge, button, wrap_label
 from .base import Page
 
-__all__ = ['HomePage']
+__all__ = ['HomePage', 'SETUP_TEXT']
+
+#: what the first-run box explains (the first sentence comes from firstrun.status().summary)
+SETUP_TEXT = ('VoiceForge does not ship anything taken from the original engines, so it builds its offline '
+              'pronunciation data once, on this computer, from your own Microsoft engine (1-3 minutes). The '
+              'offline speaking path, singing lyrics, the speech editor\'s offline mode and the guided adapt script '
+              'need it. Nothing is installed and nothing leaves your computer.')
 
 TILES = [
     ('Design a new voice\nPresets, sliders, A/B preview', 'designer',
@@ -52,7 +65,9 @@ ENGINE_ROWS = [
      'tv_enua.dll, the engine behind Genie, Merlin, Peedy and Robby. Installed with MS Agent, not part of the pack.'),
     ('sapi4_runtime', 'SAPI 4 runtime',
      'Needed by MS Agent itself to list installed voices. VoiceForge previews work without it.'),
-    ('python', 'Offline python path', 'Always available: VoiceForge\'s own front end and the bit-exact back end.'),
+    ('python', 'Offline python path', 'VoiceForge\'s own front end and the bit-exact back end. It needs the one-time '
+               'setup (the offline pronunciation data, built from your Microsoft engine); a ✗ here means the setup '
+               'box at the top of this page has not been run yet.'),
     ('microphone', 'Microphone', 'For recording sounds (Units), adaptation sentences (Adapt) and lines whose '
                                  'melody a voice copies (Speech editor).'),
     ('msagent', 'MS Agent (test with a character)',
@@ -74,10 +89,12 @@ class HomePage(Page):
     def build(self, body: ttk.Frame) -> None:
         body.columnconfigure(0, weight=3)
         body.columnconfigure(1, weight=2)
-        body.rowconfigure(1, weight=1)
+        body.rowconfigure(2, weight=1)
+        self.setup_job: Any = None
+        self._build_setup(body)
         # ---- quick actions
         left = ttk.Frame(body)
-        left.grid(row=0, column=0, sticky='nsew', padx=(0, 18))
+        left.grid(row=1, column=0, sticky='nsew', padx=(0, 18))
         ttk.Label(left, text='What do you want to do?', style='Section.TLabel').grid(row=0, column=0, columnspan=2,
                                                                                     sticky='w', pady=(0, 8))
         for i, (text, target, tip_text) in enumerate(TILES):
@@ -87,7 +104,7 @@ class HomePage(Page):
         left.columnconfigure(1, weight=1, uniform='tiles')
         # ---- engines
         right = ttk.Frame(body)
-        right.grid(row=0, column=1, sticky='nsew')
+        right.grid(row=1, column=1, sticky='nsew')
         ttk.Label(right, text='On this computer', style='Section.TLabel').grid(row=0, column=0, columnspan=2,
                                                                               sticky='w', pady=(0, 8))
         self.engine_marks = {}
@@ -117,7 +134,7 @@ class HomePage(Page):
         self.on_extreme(limits.extreme())
         # ---- recent
         rec = ttk.Frame(body)
-        rec.grid(row=1, column=0, sticky='nsew', pady=(18, 0), padx=(0, 18))
+        rec.grid(row=2, column=0, sticky='nsew', pady=(18, 0), padx=(0, 18))
         rec.columnconfigure(0, weight=1)
         rec.rowconfigure(1, weight=1)
         ttk.Label(rec, text='Recent voices', style='Section.TLabel').grid(row=0, column=0, sticky='w', pady=(0, 6))
@@ -141,7 +158,7 @@ class HomePage(Page):
                'Open a VoiceForge project folder (*.vfvoice).').pack(side='left')
         # ---- how it works
         how = ttk.Frame(body)
-        how.grid(row=1, column=1, sticky='nsew', pady=(18, 0))
+        how.grid(row=2, column=1, sticky='nsew', pady=(18, 0))
         how.columnconfigure(0, weight=1)
         ttk.Label(how, text='How it works', style='Section.TLabel').grid(row=0, column=0, sticky='w', pady=(0, 6))
         steps = ('1.  Start from a stock voice (Sam, Mary, Mike) or one of yours.',
@@ -155,6 +172,130 @@ class HomePage(Page):
         wrap_label(ttk.Label(how, text='Every control has a tooltip; the ? button on each page opens its manual '
                                        'section.', style='Sub.TLabel', justify='left')).grid(row=7, column=0, sticky='ew',
                                                                                             pady=(10, 0))
+
+    # ------------------------------------------------------------------ first-run setup
+    def _build_setup(self, body: ttk.Frame) -> None:
+        box = self.setup_box = ttk.LabelFrame(body, text='One-time setup', padding=(12, 8))
+        box.grid(row=0, column=0, columnspan=2, sticky='ew', pady=(0, 14))
+        box.columnconfigure(0, weight=1)
+        self.setup_summary = wrap_label(ttk.Label(box, text='The offline pronunciation data has not been built yet.',
+                                                  style='Warn.TLabel', justify='left'))
+        self.setup_summary.grid(row=0, column=0, sticky='ew')
+        wrap_label(ttk.Label(box, text=SETUP_TEXT, style='Small.TLabel', justify='left')).grid(
+            row=1, column=0, sticky='ew', pady=(2, 6))
+        bar = ttk.Frame(box)
+        bar.grid(row=2, column=0, sticky='ew')
+        bar.columnconfigure(3, weight=1)
+        self.setup_btn = button(bar, 'Build now', self.build_setup, 'Build the offline pronunciation data from your '
+                                'Microsoft engine (1-3 minutes, in the background). Cancel stops it and writes '
+                                'nothing; the same as "voiceforge setup" on the command line.', style='Accent.TButton')
+        self.setup_btn.grid(row=0, column=0, sticky='w')
+        self.setup_cancel = button(bar, 'Cancel', self.cancel_setup, 'Stop building; nothing is written.')
+        self.setup_cancel.grid(row=0, column=1, sticky='w', padx=(6, 0))
+        self.setup_cancel.state(['disabled'])
+        button(bar, 'Why?', lambda: self.app.open_manual('getting-started', 'one-time-setup'),
+               'Open the manual: what the one-time setup builds and why VoiceForge does not ship it.').grid(
+            row=0, column=2, sticky='w', padx=(6, 0))
+        self.setup_progress = ttk.Progressbar(bar, mode='determinate', maximum=1.0, length=160)
+        self.setup_progress.grid(row=0, column=3, sticky='ew', padx=(12, 0))
+        tip(self.setup_progress, 'Progress of the one-time setup.')
+        self.setup_stage = wrap_label(ttk.Label(box, text='', style='Small.TLabel', justify='left'))
+        self.setup_stage.grid(row=3, column=0, sticky='ew', pady=(4, 0))
+        self.refresh_setup()
+
+    def setup_needed(self) -> bool:
+        try:
+            from ... import firstrun
+            return firstrun.needed()
+        except Exception:                                # noqa: BLE001 - offer the step rather than hide it
+            return True
+
+    def refresh_setup(self) -> None:
+        """Show the setup box while the data is missing (a quick file check), with the library's summary."""
+        if self.setup_job is not None:
+            return
+        if not self.setup_needed():
+            self.setup_box.grid_remove()
+            return
+        self.setup_box.grid()
+
+        def work(job) -> Any:
+            from ... import firstrun
+            return firstrun.status()
+
+        def done(st) -> None:
+            self.setup_summary.configure(text=st.summary, style='Warn.TLabel')
+            self.setup_btn.state(['!disabled'] if st.buildable else ['disabled'])
+            if not st.buildable:
+                self.setup_stage.configure(text='It cannot be built here. Everything that uses the original engines '
+                                                'still works; the offline path, singing lyrics and the guided adapt '
+                                                'script need the data.')
+        self.app.run_job('checking the offline data', work, done, on_error=lambda job: None, cancellable=False)
+
+    def build_setup(self) -> Optional[Any]:
+        """Build the offline pronunciation data in a worker (progress here and in the status bar; Cancel)."""
+        if self.setup_job is not None:
+            return None
+
+        def work(job) -> Any:
+            from ... import firstrun
+            job.progress(0.0, 'collecting words')
+            return firstrun.build(progress=job.progress, cancel=lambda: job.cancelled, force=True)
+
+        def done(rep: dict) -> None:
+            self._setup_finished()
+            self.setup_progress.configure(value=1.0)
+            self.setup_box.grid_remove()
+            self.app.engines['python'] = True
+            self.on_engines(self.app.engines)
+            show = getattr(self.app, '_show_engines', None)
+            if callable(show):
+                show()
+            self.app.set_status('Offline pronunciation data built in %.0f s: %s words.'
+                                % (float(rep.get('seconds', 0) or 0), rep.get('lexicon_words', '?')))
+
+        def failed(job) -> None:
+            from ... import firstrun
+            self._setup_finished()
+            if job.cancelled or isinstance(job.error, firstrun.SetupCancelled):
+                self.setup_stage.configure(text='Cancelled: nothing was written.')
+                return
+            self.setup_stage.configure(text='The setup stopped: %s' % job.error)
+            self.app.show_job_error(job)
+
+        self.setup_btn.state(['disabled'])
+        self.setup_cancel.state(['!disabled'])
+        self.setup_progress.configure(value=0.0)
+        self.setup_stage.configure(text='starting…')
+        self.setup_job = self.app.run_job('building the offline pronunciation data', work, done, on_error=failed)
+        self._poll_setup()
+        return self.setup_job
+
+    def _poll_setup(self) -> None:
+        job = self.setup_job
+        if job is None:
+            return
+        if job.status != 'running':
+            if job.status == 'cancelled':
+                self._setup_finished()
+                self.setup_stage.configure(text='Cancelled: nothing was written.')
+            return
+        self.setup_progress.configure(value=job.fraction or 0.0)
+        self.setup_stage.configure(text='cancelling…' if job.cancelled else
+                                   '%s (%.0f s)' % (job.message or 'working', job.elapsed))
+        self.after(250, self._poll_setup)
+
+    def _setup_finished(self) -> None:
+        self.setup_job = None
+        self.setup_cancel.state(['disabled'])
+        self.setup_btn.state(['!disabled'])
+        self.setup_progress.configure(value=0.0)
+
+    def cancel_setup(self) -> None:
+        job = self.setup_job
+        if job is not None:
+            job.cancel()
+            self.setup_stage.configure(text='cancelling…')
 
     def on_extreme(self, on: bool) -> None:
         """Show or hide the extreme-mode line (the main window calls this when View > Extreme values changes)."""
@@ -176,6 +317,7 @@ class HomePage(Page):
 
     def on_show(self) -> None:
         self._fill_recent()
+        self.refresh_setup()
         if self.app.engines:
             self.on_engines(self.app.engines)
 

@@ -2,7 +2,8 @@
 
 * fast (numpy, stock voices, python front end): features, the phone-constrained aligner on
   synthetic data, the pitch tracker wrapper, a self-transfer (a voice's own edited render as the
-  "speaker") that recovers the edited timing and the raised word, errors;
+  "speaker") that recovers the edited timing and the raised word, errors (the self-transfer
+  skips until ``py -m voiceforge setup`` has built the front end's data);
 * engine (Windows + sapi4render; VOICEFORGE_FAST=1 skips): Mary renders with other timing and
   intonation (tags) drive Sam; phone boundaries and F0 contour follow Mary (measured against her
   segment dump), also from a 16 kHz noisy copy.
@@ -103,12 +104,21 @@ class TestPieces(unittest.TestCase):
             self.assertTrue(spec.get('help'), k)
 
 
+def need_frontend():
+    """Skip unless the offline front end's data is there. It is built on first run from the user's
+    own engine (``py -m voiceforge setup``) and never distributed, so a clean clone has none."""
+    from voiceforge import firstrun
+    if firstrun.needed():
+        raise unittest.SkipTest('offline front-end data not built yet (py -m voiceforge setup)')
+
+
 class TestSelfTransfer(unittest.TestCase):
     """The voice's own edited render plays the speaker (python front end, no engine needed)."""
 
     @classmethod
     def setUpClass(cls):
         from voiceforge.perform.timeline import Timeline
+        need_frontend()
         cls.base = Timeline.from_text(stock('mary'), TEXT, engine='python')
         u = cls.base.copy()
         u.stretch(1.6, word=1)

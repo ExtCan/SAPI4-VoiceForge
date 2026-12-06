@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import datetime
 import os
+import re
 import tkinter as tk
 from tkinter import ttk
 from typing import Any, Dict, List, Optional
@@ -32,7 +33,7 @@ from ..widgets import ClipPlayer, ExtremeBadge, FlowRow, TextPanel, button, chec
 from .base import Page
 
 __all__ = ['DictionaryPage', 'ENGINE_TABS', 'storage_summary', 'palette_items', 'csv_preview', 'backup_label',
-           'VOICES']
+           'VOICES', 'pron_error_text', 'TIPS']
 
 #: (engine id, tab title)
 ENGINE_TABS = [('microsoft', 'Microsoft (Sam, Mary, Mike)'), ('truvoice', 'L&H TruVoice'), ('tts3000', 'L&H TTS3000')]
@@ -45,22 +46,70 @@ VOICES: Dict[str, List[str]] = {
     'tts3000': ['Adult Male #1 British English (L&H)', 'Adult Female #1 British English (L&H)'],
 }
 
-#: the longest Microsoft word the engine still uses in speech (longer ones are saved but dropped)
-MS_LONGEST_SPOKEN = 64
+def _ms_longest_spoken() -> int:
+    try:
+        from ...lexicon import ms
+        return int(ms.MAX_SPOKEN_WORD)
+    except (ImportError, AttributeError, ValueError):
+        return 593
+
+
+#: the longest Microsoft word the engine still uses in speech (measured: 593 letters; longer ones are saved
+#: but spelled out or dropped). The Add button asks :func:`voiceforge.lexicon.word_warnings`, which knows
+#: this limit and the other words the engine skips.
+MS_LONGEST_SPOKEN = _ms_longest_spoken()
+
+#: tooltips written for this page (the library's PARAM_HELP is worded for programmers: "ipa=True", "confirm")
+TIPS = {
+    'pron': 'How to say the word: in the engine\'s own notation (pick symbols from the Symbols list; the line below '
+            'shows the rules), or in IPA with "this is IPA" ticked.',
+    'ipa': 'Tick this when "Say it as" is written in IPA (for example təˈmɑːtoʊ): VoiceForge converts it to the '
+           'engine\'s notation.',
+    'import': 'Add the words of a CSV file (word, pronunciation, IPA). Rows exported from another engine come in '
+              'through their IPA column. With "replace all words" ticked the file\'s words replace the whole '
+              'dictionary: VoiceForge shows what would be removed and skipped and asks first, and refuses a file with '
+              'no usable row.',
+}
+
+#: notes of the library's location report that the page already says in its own words (or in API words)
+_REPEATED_NOTES = ('Only an administrator can change', 'One file per Windows user', 'The engine reads it once',
+                   'Uninstalling a Microsoft voice', 'TruVoice reads the dictionary once', 'At most ', 'Explicit file:')
+
+_NOT_A_PHONE = re.compile(r"'([^']*)' is not a phone of this engine \(([^)]*)\)")
+
+
+def pron_error_text(message: str) -> str:
+    """A pronunciation error as people read it: the Microsoft library names every bad token with the whole
+    list of 39 phones after each one; say which tokens are wrong once and point to the Symbols list."""
+    text = str(message)
+    bad = _NOT_A_PHONE.findall(text)
+    if not bad:
+        return text
+    rest = [p.strip() for p in _NOT_A_PHONE.sub('', text).split(';') if p.strip(' ;')]
+    toks = list(dict.fromkeys(t for t, _ in bad))
+    quoted = ', '.join("'%s'" % t for t in toks)
+    head = ('%s is not a phone of this engine' % quoted if len(toks) == 1 else
+            '%s are not phones of this engine' % quoted)
+    out = '%s. Its phones: %s (also in the Symbols list).' % (head, bad[0][1])
+    return '; '.join(rest + [out]) if rest else out
 
 
 def storage_summary(engine: str, loc: Any) -> List[str]:
     """Plain sentences about where ``engine`` keeps the words and what a user must know (``loc``: a
     :class:`voiceforge.lexicon.common.LexiconLocation`, or a dict of one)."""
     get = (lambda k, d=None: loc.get(k, d)) if isinstance(loc, dict) else (lambda k, d=None: getattr(loc, k, d))
+    test = bool(get('override'))
+    # in the test folder the location report names the test file as the "real" one: describe the engine's own
+    # place in words then, so the box does not say the engine reads the test file
     real = get('real_path') or get('path') or '?'
     staged = get('staged_path') or ''
     out: List[str] = []
-    if get('override'):
+    if test:
         out.append('Test folder in use (VOICEFORGE_LEXICON_DIR): the words are kept in %s, not where the engine '
                    'looks.' % (get('path') or '?'))
     if engine == 'microsoft':
-        out.append('The Microsoft engine keeps your words per Windows user in %s.' % real)
+        out.append('The Microsoft engine keeps your words per Windows user in %s.'
+                   % ('its Lex folder (the test folder is not that place)' if test else real))
         if staged:
             out.append('That folder needs administrator rights. VoiceForge keeps your edits in %s; the engine (and '
                        'MS Agent) uses them only after you run the install script as administrator, after every '
@@ -70,8 +119,8 @@ def storage_summary(engine: str, loc: Any) -> List[str]:
                    'your words first.')
     elif engine == 'truvoice':
         out.append('TruVoice reads one dictionary file (english.dic) for the whole computer, from %s or the file '
-                   'named in the registry.' % real)
-        if staged or get('path'):
+                   'named in the registry.' % ('its own folder' if test else real))
+        if (staged or get('path')) and not test:
             out.append('VoiceForge keeps your words in %s. Run the install script once (no administrator rights '
                        'needed) so TruVoice reads that file for your Windows user.' % (staged or get('path')))
         out.append('Words: letters only, under 40 characters, at most 5000. Close MS Agent programs to hear '
@@ -82,8 +131,9 @@ def storage_summary(engine: str, loc: Any) -> List[str]:
                    % (get('path') or real))
     for n in get('notes') or []:
         n = ' '.join(str(n).split())
-        if n and n not in out:
-            out.append(n)
+        if not n or n in out or n.startswith(_REPEATED_NOTES) or 'install_script' in n:
+            continue
+        out.append(n)
     return out
 
 
@@ -153,6 +203,7 @@ class _EngineTab(ttk.Frame):
         self.loc: Any = None
         self.words: List[Any] = []
         self.loaded = False
+        self._silent: Optional[tuple] = None            # (word, pron, ipa) of the last Test that said nothing
         self.columnconfigure(0, weight=3)
         self.columnconfigure(1, weight=2)
         self.rowconfigure(1, weight=1)
@@ -225,8 +276,7 @@ class _EngineTab(ttk.Frame):
                                          '(backed up first).'))
         bar.add(button(bar, 'Export CSV…', self.export_csv, 'Save every word to a CSV file (word, pronunciation, '
                        'IPA). Do this before uninstalling a Microsoft voice: that deletes its dictionary.'), gap=12)
-        bar.add(button(bar, 'Import CSV…', self.import_csv, 'Add the words of a CSV file. Rows from another engine '
-                       'come in through their IPA column. %s' % H.get('replace', '')))
+        bar.add(button(bar, 'Import CSV…', self.import_csv, TIPS['import']))
         self.replace = tk.BooleanVar(value=False)
         bar.add(check(bar, 'replace all words', self.replace, 'Import: drop the current words first (asks before, '
                       'and refuses a file with no usable row).'))
@@ -247,13 +297,13 @@ class _EngineTab(ttk.Frame):
         r += 1
         ttk.Label(right, text='Say it as').grid(row=r, column=0, sticky='w', pady=2)
         self.pron = tk.StringVar()
-        self.pron_entry = entry(right, self.pron, H.get('pron', 'How to say it.'), width=18)
+        self.pron_entry = entry(right, self.pron, TIPS['pron'], width=18)
         self.pron_entry.grid(row=r, column=1, columnspan=2, sticky='ew', pady=2)
         r += 1
         opts = FlowRow(right, gap=10)
         opts.grid(row=r, column=1, columnspan=2, sticky='ew')
         self.ipa = tk.BooleanVar(value=False)
-        opts.add(check(opts, 'this is IPA', self.ipa, H.get('ipa', 'The pronunciation is IPA.')
+        opts.add(check(opts, 'this is IPA', self.ipa, TIPS['ipa']
                        + ('' if engine != 'tts3000' else ' TTS3000 has no IPA conversion: use its own codes.')))
         self.pos = tk.StringVar(value='')
         if engine == 'tts3000':
@@ -337,9 +387,11 @@ class _EngineTab(ttk.Frame):
             self.admin_badge.show()
         else:
             self.admin_badge.hide()
-        self.agent_label.configure(text='MS Agent uses these words' if info.get('agent') else
-                                   'MS Agent does not see these words',
-                                   style='Ok.TLabel' if info.get('agent') else 'Warn.TLabel')
+        agent = bool(info.get('agent')) and not self._test_folder()
+        self.agent_label.configure(text='MS Agent uses these words' if agent else
+                                   ('MS Agent does not see these words (test folder)' if self._test_folder() else
+                                    'MS Agent does not see these words'),
+                                   style='Ok.TLabel' if agent else 'Warn.TLabel')
         lines = storage_summary(self.engine, loc) if loc is not None else [str((info.get('location') or {})
                                                                                 .get('error', '?'))]
         if not info.get('available'):
@@ -350,6 +402,10 @@ class _EngineTab(ttk.Frame):
             b.state(['!disabled'] if info.get('available') else ['disabled'])
         self.loaded = True
         self.refresh()
+
+    def _test_folder(self) -> bool:
+        """True when the words are kept in a test folder (VOICEFORGE_LEXICON_DIR), not where the engine looks."""
+        return bool(getattr(self.loc, 'override', False))
 
     def refresh(self) -> None:
         """Read the words, the health and the backups again (file I/O only)."""
@@ -377,6 +433,12 @@ class _EngineTab(ttk.Frame):
             self.pending_label.configure(text='Cannot tell whether the engine uses the words: %s' % e)
             return
         staged = bool(getattr(self.loc, 'staged_path', ''))
+        if self._test_folder():
+            self.pending_label.configure(text='Test folder: edits stay there; the engine does not read it.',
+                                         style='Small.TLabel')
+            for b in (self.install_btn, self.undo_btn):
+                b.state(['disabled'])
+            return
         if pend:
             self.pending_label.configure(text='⚠ The engine does not use your latest edits yet.', style='Warn.TLabel')
         elif staged:
@@ -473,15 +535,30 @@ class _EngineTab(ttk.Frame):
             self.app.show_error('Type how to say "%s" (or press Look up to start from how the engine says it now).'
                                 % w)
             return
-        if self.engine == 'microsoft' and len(w) > MS_LONGEST_SPOKEN:
-            if not self.app.ask_yes_no('Very long word', 'The Microsoft engine saves words longer than %d letters but '
-                                       'does not use them when it speaks. Save "%s…" anyway?'
-                                       % (MS_LONGEST_SPOKEN, w[:20])):
+        try:
+            lexicon.to_native(self.engine, pron, bool(self.ipa.get()))
+        except (VoiceForgeError, ValueError) as ex:
+            self.app.show_error('"%s" was not added: %s' % (w, pron_error_text(ex)))
+            return
+        try:
+            warn = list(lexicon.word_warnings(self.engine, w))
+        except (VoiceForgeError, ValueError, AttributeError):
+            warn = []
+        if warn:
+            shown = w if len(w) <= 40 else w[:20] + '…'
+            if not self.app.ask_yes_no('The engine will not use this word', '%s.\n\nThe word is saved, but the '
+                                       'engine does not use it when it speaks. Save "%s" anyway?'
+                                       % ('.\n'.join(x[:1].upper() + x[1:] for x in warn), shown)):
+                return
+        if self._silent == (w.lower(), pron, bool(self.ipa.get())):
+            if not self.app.ask_yes_no('The engine said nothing', 'The last Test of "%s" with this pronunciation was '
+                                       'silent: the engine skips the whole sentence when it meets a code it does not '
+                                       'know. Save it anyway?' % w):
                 return
         try:
             e = lexicon.add_word(self.engine, w, pron, ipa=bool(self.ipa.get()), pos=self.pos.get() or None)
         except (VoiceForgeError, ValueError) as ex:
-            self.app.show_exception(ex, 'adding %s' % w)
+            self.app.show_error('"%s" was not added: %s' % (w, pron_error_text(ex)))
             return
         self.refresh()
         self._select_word(e.word)
@@ -542,36 +619,54 @@ class _EngineTab(ttk.Frame):
         if not path:
             return
         replace = bool(self.replace.get())
+        name = os.path.basename(path)
         try:
-            pre = csv_preview(self.engine, path)
+            # what the library would do, without changing anything: the question below shows exactly that
+            dry = lexicon.import_csv(self.engine, path, replace=replace, dry_run=True)
         except (VoiceForgeError, OSError, ValueError, UnicodeDecodeError) as ex:
-            self.app.show_exception(ex, 'reading %s' % os.path.basename(path))
+            self.app.show_exception(ex, 'reading %s' % name)
             return
-        if not pre['usable']:
-            why = ['%s: %s' % (w or '(empty)', r) for w, r in pre['skipped'][:8]]
-            self.app.show_error('%s has no row this dictionary can use (%d row(s) read), so nothing was imported%s.'
-                                % (os.path.basename(path), pre['rows'],
-                                   ' and the current words were kept' if replace else ''), problems=why)
+        skipped = dry.get('skipped') or []
+        usable = int(dry.get('added', 0)) + int(dry.get('replaced', 0))
+        if dry.get('refused') or not usable:
+            why = ['%s: %s' % (w or '(empty)', pron_error_text(r)) for w, r in skipped[:8]]
+            self.app.show_error('%s has no row this dictionary can use (%d row(s) skipped), so nothing was imported%s.'
+                                % (name, len(skipped), ' and the current words were kept' if replace else ''),
+                                problems=why)
             return
-        if replace and not self.app.ask_yes_no(
-                'Replace all words', 'Replace all %d word(s) of the %s dictionary with the %d usable row(s) of %s?%s\n\n'
-                'The current dictionary is backed up first.'
-                % (len(self.words), self.title, pre['usable'], os.path.basename(path),
-                   ' %d row(s) cannot be used and will be left out.' % len(pre['skipped']) if pre['skipped'] else '')):
-            return
+        if replace:
+            removed = list(dry.get('removed') or [])
+            parts = ['Replace the %d word(s) of the %s dictionary with the %d usable row(s) of %s?'
+                     % (len(self.words), self.title, usable, name)]
+            if removed:
+                parts.append('%d word(s) that are not in the file will be removed: %s%s.'
+                             % (len(removed), ', '.join(removed[:8]), ' …' if len(removed) > 8 else ''))
+            if skipped:
+                parts.append('%d row(s) cannot be used and will be left out: %s%s.'
+                             % (len(skipped), ', '.join(str(w or '(empty)') for w, _ in skipped[:8]),
+                                ' …' if len(skipped) > 8 else ''))
+            parts.append('The current dictionary is backed up first.')
+            if not self.app.ask_yes_no('Replace all words', '\n\n'.join(parts)):
+                return
         try:
-            rep = lexicon.import_csv(self.engine, path, replace=replace)
+            # the user has just said yes to exactly this report: confirm=True lets the library go ahead
+            rep = lexicon.import_csv(self.engine, path, replace=replace, confirm=replace)
+        except lexicon.ConfirmationRequired as ex:          # the file changed between the question and now
+            self.app.show_error('%s changed while you were deciding, so nothing was imported. Import it again to '
+                                'see what it holds now.' % name, details=str(ex))
+            return
         except (VoiceForgeError, OSError, ValueError) as ex:
-            self.app.show_exception(ex, 'importing %s' % os.path.basename(path))
+            self.app.show_exception(ex, 'importing %s' % name)
             return
         self.refresh()
         skipped = rep.get('skipped') or []
         msg = 'imported %s: %d added, %d replaced, %d skipped; %d words now' % (
             os.path.basename(path), rep.get('added', 0), rep.get('replaced', 0), len(skipped), rep.get('total', 0))
         self.app.set_status(msg + self._pending_note())
-        if skipped:
+        if skipped and not replace:                         # a replace showed them in its question already
             self.app.show_error('Some rows of %s were skipped.' % os.path.basename(path),
-                                problems=['%s: %s' % (w or '(empty)', r) for w, r in skipped], title='Import')
+                                problems=['%s: %s' % (w or '(empty)', pron_error_text(r)) for w, r in skipped],
+                                title='Import')
 
     def check(self) -> None:
         from ... import lexicon
@@ -615,20 +710,46 @@ class _EngineTab(ttk.Frame):
         except (VoiceForgeError, OSError, ValueError) as ex:
             self.app.show_exception(ex, 'reading the backup')
             return
+        repair = False
         if probs:
-            self.app.show_error('This backup has entries the engine would reject, so it was not restored.',
-                                problems=list(probs), title='Restore')
-            return
-        if not self.app.ask_yes_no('Restore backup', 'Put back the dictionary saved %s (%d word(s))? The current one '
-                                   'is backed up first.' % (backup_label(path), len(entries))):
+            readable = self._readable_count(entries)
+            if not readable:
+                self.app.show_error('This backup has entries the engine would reject and none it can read, so it was '
+                                    'not restored.', problems=list(probs), title='Restore')
+                return
+            listed = '\n'.join('• ' + pron_error_text(x) for x in list(probs)[:5]) + \
+                ('\n• …' if len(probs) > 5 else '')
+            if not self.app.ask_yes_no('Restore readable entries', 'This backup (saved %s) has %d entr(ies) the engine '
+                                       'would reject:\n%s\n\nRestoring it as it is could make the engine ignore the '
+                                       'whole dictionary. Restore only the %d entr(ies) the engine can read? The '
+                                       'current dictionary is backed up first.'
+                                       % (backup_label(path), len(probs), listed, readable)):
+                self.app.set_status('The backup was not restored.')
+                return
+            repair = True
+        elif not self.app.ask_yes_no('Restore backup', 'Put back the dictionary saved %s (%d word(s))? The current '
+                                     'one is backed up first.' % (backup_label(path), len(entries))):
             return
         try:
-            lexicon.restore(self.engine, path)
+            lexicon.restore(self.engine, path, repair=repair)
         except (VoiceForgeError, OSError) as ex:
             self.app.show_exception(ex, 'restoring the backup')
             return
         self.refresh()
-        self.app.set_status('restored the backup of %s%s' % (backup_label(path), self._pending_note()))
+        self.app.set_status('restored %sthe backup of %s%s' % ('the readable entries of ' if repair else '',
+                                                               backup_label(path), self._pending_note()))
+
+    def _readable_count(self, entries: List[Any]) -> int:
+        """How many entries of a backup the engine can read (what ``restore(repair=True)`` keeps)."""
+        from ... import lexicon
+        split = getattr(lexicon, '_readable', None)
+        if callable(split):
+            try:
+                from ...lexicon import tts3000
+                return len(split(self.engine, list(entries), tts3000.DEFAULT_LANGUAGE)[0])
+            except Exception:                           # noqa: BLE001 - count every entry then
+                pass
+        return len(entries)
 
     def open_backups(self) -> None:
         files = getattr(self, '_backup_files', [])
@@ -662,13 +783,14 @@ class _EngineTab(ttk.Frame):
         if w is None:
             return
         voice = self.voice.get() or None
+        engine = self.engine                              # a job never captures Tk objects (worker.py)
 
         def done(e) -> None:
             self.pron.set(e.pron)
             self.ipa.set(False)
             self.result.configure(text='The engine says "%s" as %s (IPA %s).' % (w, e.pron, e.ipa or '?'),
                                   style='Small.TLabel')
-        self.app.run_job('looking up %s' % w, lambda job: lexicon.lookup(self.engine, w, voice=voice), done,
+        self.app.run_job('looking up %s' % w, lambda job: lexicon.lookup(engine, w, voice=voice), done,
                          busy=[self.lookup_btn, self.test_btn], on_error=self._engine_failed)
 
     def test(self) -> None:
@@ -684,11 +806,13 @@ class _EngineTab(ttk.Frame):
             try:
                 lexicon.to_native(self.engine, pron, ipa)
             except (VoiceForgeError, ValueError) as ex:
-                self.app.show_exception(ex, 'reading the pronunciation')
+                self.app.show_error('"%s" cannot be tested with this pronunciation: %s' % (w, pron_error_text(ex)))
                 return
 
+        engine = self.engine
+
         def work(job):
-            return lexicon.test(self.engine, w, pron, ipa=ipa, voice=voice, text=text)
+            return lexicon.test(engine, w, pron, ipa=ipa, voice=voice, text=text)
 
         def done(r) -> None:
             pcm = np.asarray(r.pcm, np.int16)
@@ -700,6 +824,7 @@ class _EngineTab(ttk.Frame):
                 lines.append('The engine spoke: %s' % r.spoken)
             lines += list(r.warnings or [])
             silent = len(pcm) == 0 or float(np.max(np.abs(pcm.astype(np.int32)))) < 50
+            self._silent = (w.lower(), pron or '', ipa) if silent else None
             if silent:
                 lines.append('⚠ The engine said nothing: this pronunciation silences the sentence (the engine does '
                              'not check its codes). Change it before adding the word.')

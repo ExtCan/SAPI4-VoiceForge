@@ -66,13 +66,29 @@ class Page(ttk.Frame):
         self.help_button.grid(row=0, column=1, rowspan=2, sticky='ne')
         tip(self.help_button, 'Open the manual at the section about the %s page (F1).' % self.title)
         ttk.Separator(self, orient='horizontal').grid(row=1, column=0, sticky='ew', pady=(0, 10))
-        # the body fills the window; on a small window it keeps the size it needs and scrolls instead
-        self.viewport = ScrollFrame(self, fit=True)
+        # the body fills the window (up to a readable width on very wide screens); on a small window it keeps
+        # the size it needs and scrolls instead
+        self.viewport = ScrollFrame(self, fit=True, max_width=self.MAX_BODY_INCHES)
         self.viewport.grid(row=2, column=0, sticky='nsew')
         self.body = self.viewport.inner
+        self._action_bar: Optional[ttk.Frame] = None
         self.rowconfigure(2, weight=1)
         self.columnconfigure(0, weight=1)
         self.build(self.body)
+
+    #: the body grows with the window up to this width (inches; 16 = 1536 px at 100 %), so rows of controls
+    #: do not stretch across a 3440 px screen
+    MAX_BODY_INCHES = 16.0
+
+    def action_bar(self) -> ttk.Frame:
+        """A bar under the scrolling body that always stays in view: for the page's main actions (Sing, Cancel,
+        progress) when the page is taller than a small window. Created on first use."""
+        if self._action_bar is None:
+            ttk.Separator(self, orient='horizontal').grid(row=3, column=0, sticky='ew', pady=(6, 0))
+            self._action_bar = ttk.Frame(self, padding=(0, 6, 0, 0))
+            self._action_bar.grid(row=4, column=0, sticky='ew')
+            self._action_bar.columnconfigure(0, weight=1)
+        return self._action_bar
 
     # ------------------------------------------------------------------ hooks
     def build(self, body: ttk.Frame) -> None:

@@ -74,6 +74,16 @@ _STEPS = {'vibrato_cents': 1.0, 'vibrato_rate': 0.1, 'vibrato_delay': 0.05, 'gli
           'volume': 0.05, 'lead_in': 0.05, 'tail': 0.05, 'a4': 1.0}
 
 
+def extreme_range(spec: Dict[str, Any]) -> Optional[Tuple[float, float]]:
+    """The extreme-mode range of a singing slider: the singer's own ``extreme_min`` / ``extreme_max`` (in
+    :data:`voiceforge.sing.PARAMS`). None = the slider keeps its range, because the singer checks its parameters
+    against its ranges and would refuse a value past them."""
+    lo, hi = spec.get('extreme_min'), spec.get('extreme_max')
+    if lo is None or hi is None:
+        return None
+    return float(lo), float(hi)
+
+
 def _sing():
     from ... import sing
     return sing
@@ -769,11 +779,13 @@ class SingPage(Page):
             p = specs[k]
             unit = {'semitones': 'st', 'x': '×'}.get(p['unit'], p['unit'])
             s = ParamSlider(sf, p['label'], float(p['min']), float(p['max']), float(p['default']), _STEPS.get(k, 0.01),
-                            unit=unit, help=p['help'], label_width=16)
+                            unit=unit, help=p['help'], label_width=16, ext=extreme_range(p))
             s.grid(row=r, column=0, sticky='ew', pady=1)
             self.sliders[k] = s
-        act = FlowRow(f, gap=6)
-        act.grid(row=5, column=0, sticky='ew', pady=(10, 0))
+        # Sing, Cancel and the progress stay in view under the page on every tab (round-3 review: at 1024 x 700
+        # the button was below the sliders of this tab)
+        act = FlowRow(self.action_bar(), gap=6)
+        act.grid(row=0, column=0, sticky='ew')
         self.sing_btn = act.add(button(act, '♪ Sing', self.render, 'Render the song with the singer (in the '
                                        'background; the bar shows the progress, Cancel stops it) and play it. A 20-35 '
                                        's song takes about 2-12 s.', style='Accent.TButton'))

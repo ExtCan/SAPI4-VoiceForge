@@ -99,4 +99,6 @@ sapi4render.
 
 Only through the elevated PowerShell scripts that `voiceforge.fantasiax.plan_install()` /
 `write_install_script()` write (registry layout: `docs/formats/fantasiax.md` section 4.3).
-VoiceForge never runs them.
+VoiceForge never runs them. Private base engines (`base.dll`) outside the Windows and Program Files
+folders are copied into `<target>\bases\`, and base engines with values known to crash the original
+engine need `confirm_crash=2` (same section).

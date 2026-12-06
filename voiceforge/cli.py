@@ -47,6 +47,96 @@ class CLIError(VoiceForgeError):
 
 
 # =============================================================================================
+# installing values known to crash an engine: the double confirmation on the command line
+# =============================================================================================
+#: the option; giving it twice is the double confirmation (``confirm_crash=2`` in the library)
+CONFIRM_CRASH_OPTION = '--confirm-crash'
+#: what to type
+CONFIRM_CRASH_TWICE = ' '.join([CONFIRM_CRASH_OPTION] * limits.CRASH_CONFIRMATIONS)
+#: the warning printed when an install with such values goes ahead
+CRASH_CONFIRMED_WARNING = ('WARNING: you confirmed twice (%s) that values known to crash the original engine may be '
+                           'installed. If the engine crashes while an MS Agent character speaks, the whole program '
+                           'that speaks closes, and unsaved work in it is lost.' % CONFIRM_CRASH_TWICE)
+
+
+def add_confirm_crash_option(p: argparse.ArgumentParser) -> None:
+    """``--confirm-crash`` on an install command: counted, so giving it twice is the double confirmation
+    (ROADMAP.md D.3). The older ``--confirm-crash 2`` is read as the option given twice
+    (:func:`expand_confirm_crash`)."""
+    p.add_argument(CONFIRM_CRASH_OPTION, action='count', default=0, dest='confirm_crash',
+                   help='install values known to crash the original engine anyway: give this option twice to '
+                        'confirm twice (%s). A crash inside MS Agent closes the whole program that speaks; '
+                        'previews and WAV export need no confirmation' % CONFIRM_CRASH_TWICE)
+
+
+def expand_confirm_crash(argv: Sequence[str]) -> List[str]:
+    """The command line with the older ``--confirm-crash N`` / ``--confirm-crash=N`` written as the option
+    given N times (at most :data:`voiceforge.limits.CRASH_CONFIRMATIONS`), so ``--confirm-crash 2`` and
+    ``--confirm-crash --confirm-crash`` mean the same. Words after ``--`` are left alone."""
+    out: List[str] = []
+    argv = list(argv)
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == '--':
+            out += argv[i:]
+            break
+        n = None
+        if a.startswith(CONFIRM_CRASH_OPTION + '=') and a.split('=', 1)[1].isdigit():
+            n, step = int(a.split('=', 1)[1]), 1
+        elif a == CONFIRM_CRASH_OPTION and i + 1 < len(argv) and re.fullmatch(r'[0-9]{1,3}', argv[i + 1]):
+            n, step = int(argv[i + 1]), 2
+        if n is None:
+            out.append(a)
+            i += 1
+            continue
+        out += [CONFIRM_CRASH_OPTION] * min(n, limits.CRASH_CONFIRMATIONS)
+        i += step
+    return out
+
+
+_CRASH_HOW = re.compile(r'confirm twice \(confirm_crash=\d+\)')
+_CRASH_ARG = re.compile(r'\bconfirm_crash=\d+')
+
+
+def cli_wording(text: Any, args: Any = None) -> str:
+    """A library message in command-line words: the Python arguments it names (``confirm_crash=2``,
+    ``replace=True``, ``force=True``, ``target_dir``, ``apply()``) become the options that set them.
+    ``args`` (the parsed command line) says how often ``--confirm-crash`` was given and which command
+    runs."""
+    s = str(text)
+    if 'confirm_crash' in s:
+        given = int(getattr(args, 'confirm_crash', 0) or 0) if args is not None else 0
+        how = 'confirm twice by giving %s two times (%s)' % (CONFIRM_CRASH_OPTION, CONFIRM_CRASH_TWICE)
+        if given == 1:
+            how += '; it was given only once'
+        s = _CRASH_HOW.sub(how, s)
+        s = _CRASH_ARG.sub(CONFIRM_CRASH_TWICE, s)
+    target = '--target' if hasattr(args, 'target') and not hasattr(args, 'target_dir') else '--target-dir'
+    for old, new in (('pass replace=True', 'add --replace'), ('pass force=True', 'add --force'),
+                     ('installed anyway: force=True', 'installed anyway: --force'),
+                     ('; pass target_dir', '; give the install folder with %s' % target),
+                     ('apply() needs an elevated (administrator) process', '--apply needs an elevated (administrator) '
+                                                                           'prompt')):
+        s = s.replace(old, new)
+    return s
+
+
+def crash_confirmed_warning(args: Any, plan: Any, undo: Optional[str] = None) -> Optional[str]:
+    """The warning to print when ``plan`` installs values known to crash the engine because
+    ``--confirm-crash`` was given twice (None otherwise)."""
+    if not limits.confirm_crash_ok(int(getattr(args, 'confirm_crash', 0) or 0)):
+        return None
+    found = [w for w in (getattr(plan, 'warnings', None) or []) if 'known to crash' in str(w)]
+    if not found:
+        return None
+    msg = CRASH_CONFIRMED_WARNING
+    if undo:
+        msg += ' To take it out again, run %s as administrator.' % undo
+    return msg
+
+
+# =============================================================================================
 # shared helpers (also used by the Studio)
 # =============================================================================================
 def slug(name: str, default: str = 'voice') -> str:
@@ -93,6 +183,10 @@ def lh_dll_path(spec: Any) -> str:
         if gender is None:
             raise CLIError('unknown gender %r in %r (use male or female)' % (parts[1], s))
     voices = lh_voices()
+    known = getattr(paths, '_LH_LANGS', {})
+    if not voices and known and code not in known:      # a typo is a typo, pack or no pack
+        raise CLIError('unknown L&H language %r; the L&H languages are: %s' % (
+            code, ', '.join('%s (%s)' % (c, n) for c, n in sorted(known.items()))))
     if not voices:
         raise CLIError('no L&H voices found: the pack ("Character Voices (Run These First)") is not '
                        'unpacked (run "voiceforge unpack") or set VOICEFORGE_PACK')
@@ -1450,6 +1544,21 @@ def cmd_replace_unit(args) -> int:
     return 0
 
 
+#: the default of ``voiceforge adapt --quality-threshold`` (= ``encoder.ADAPT_PARAMS['quality_threshold']``;
+#: a test keeps them equal, so the CLI does not import the encoder just to build its parser)
+ADAPT_QUALITY_THRESHOLD = 0.7
+
+
+def rerecord_reason(r: dict) -> str:
+    """Why a take of an adaptation report's ``rerecord`` list should be recorded again, in words."""
+    why = r.get('reason')
+    if why == 'transcript':
+        return r.get('message') or 'it does not seem to say its transcript; none of its units were used'
+    if why == 'score' and r.get('message'):
+        return '%s; worst %s' % (r['message'], _fmt(r.get('worst_score')))
+    return 'worst unit score %s' % _fmt(r.get('worst_score'))
+
+
 def adapt_summary_lines(report: dict) -> List[str]:
     """Readable lines from an :func:`voiceforge.ms.encoder.adapt_voice` report (tolerant of missing keys)."""
     lines = []
@@ -1467,9 +1576,10 @@ def adapt_summary_lines(report: dict) -> List[str]:
         if not isinstance(m, dict):
             continue
         cb, ca = m.get('cepstral_distance_base'), m.get('cepstral_distance_adapted')
-        lines.append('  %-42s F0 recording %s / base %s / adapted %s Hz; cepstral distance %s -> %s'
-                     % ((m.get('text') or '')[:42], f0(m.get('recording')), f0(m.get('base')), f0(m.get('adapted')),
-                        _fmt(cb), _fmt(ca)))
+        t = ' '.join(str(m.get('text') or '').split()) or 'recording'
+        t = t if len(t) <= 42 else t[:39].rstrip() + '...'          # never run the sentence into the figures
+        lines.append('  %s: F0 recording %s / base %s / adapted %s Hz; cepstral distance %s -> %s'
+                     % (t, f0(m.get('recording')), f0(m.get('base')), f0(m.get('adapted')), _fmt(cb), _fmt(ca)))
     if isinstance(report.get('replaced'), dict):
         lines.append('  replaced units: %s' % _fmt(report['replaced']))
     return lines
@@ -1499,6 +1609,7 @@ def cmd_adapt(args) -> int:
     if hasattr(args, 'blend'):
         extra = {'blend': args.blend, 'quality_threshold': args.quality_threshold,
                  'noise_gate': not args.no_noise_gate, 'smooth_joins': not args.no_smooth_joins,
+                 'check_transcripts': not getattr(args, 'no_check_transcripts', False),
                  'workers': workers or None}
 
     def progress(frac, msg=None):
@@ -1519,8 +1630,7 @@ def cmd_adapt(args) -> int:
     for line in adapt_summary_lines(report):
         out(line)
     for r in (report.get('rerecord') or [])[:10]:
-        out('  record again: %s (worst unit score %s): %s' % (r.get('recording'), _fmt(r.get('worst_score')),
-                                                              r.get('text', '')))
+        out('  record again: %s (%s): %s' % (r.get('recording'), rerecord_reason(r), r.get('text', '')))
     out('adapted voice %s %s -> %s' % (v.name, v.guid, ', '.join(files)))
     return 0
 
@@ -1838,11 +1948,14 @@ def _finish_plan(args, plan, out: Out, script: str, undo: Optional[str]) -> int:
     if out.json:
         out.data(plan.to_dict())
     else:
-        out(plan.describe())
+        out(cli_wording(plan.describe(), args))
     if not plan.ok:
         what = {'ms-install': 'install', 'ms-uninstall': 'uninstall', 'lh-install': 'install',
                 'lh-restore': 'restore'}.get(getattr(plan, 'kind', ''), 'install')
         raise InstallError('the %s plan has %d error(s); nothing was written' % (what, len(plan.errors)))
+    warn = crash_confirmed_warning(args, plan, undo)
+    if warn and not getattr(args, 'quiet', False):
+        print(warn, file=sys.stderr)
     for p in (script, undo):
         if p:
             os.makedirs(os.path.dirname(os.path.abspath(p)), exist_ok=True)
@@ -2076,22 +2189,29 @@ def cmd_gui(args) -> int:
     return run_from_args(args)
 
 
+#: commands that live in their own modules: (module, what they are, for the warning)
+OPTIONAL_COMMAND_MODULES = (('cli_setup', 'first-run setup'), ('cli_character', 'character'))
+
+
 def _register_optional_commands(sub) -> None:
-    """Commands that live in optional modules (``voiceforge.cli_character``); the CLI works without them."""
+    """Commands that live in their own modules (``voiceforge setup`` in :mod:`voiceforge.cli_setup`,
+    ``voiceforge character ...`` in :mod:`voiceforge.cli_character`); the CLI works without them."""
+    import importlib
     import importlib.util
-    try:
-        if importlib.util.find_spec(__package__ + '.cli_character') is None:
-            return
-        from . import cli_character
-    except Exception as e:                       # a broken optional module must not break the CLI
-        log.warning('the character commands are unavailable: %s', e)
-        return
-    register = getattr(cli_character, 'register', None)
-    if callable(register):
+    for name, what in OPTIONAL_COMMAND_MODULES:
         try:
-            register(sub)
-        except Exception as e:
-            log.warning('the character commands could not be registered: %s', e)
+            if importlib.util.find_spec(__package__ + '.' + name) is None:
+                continue
+            mod = importlib.import_module(__package__ + '.' + name)
+        except Exception as e:                   # a broken optional module must not break the CLI
+            log.warning('the %s commands are unavailable: %s', what, e)
+            continue
+        register = getattr(mod, 'register', None)
+        if callable(register):
+            try:
+                register(sub)
+            except Exception as e:
+                log.warning('the %s commands could not be registered: %s', what, e)
 
 
 def cmd_engines(args) -> int:
@@ -2320,12 +2440,18 @@ def cmd_fantasiax(args) -> int:
             play_wav(args.output)
         return 0
     if args.xcmd == 'install-script':
+        # base engines with values known to crash the original engine need --confirm-crash twice
+        # (ROADMAP.md D.3); write_scripts refuses them otherwise, and main() words the refusal for the CLI
         inst, uninst, plan = FX.write_scripts(cfg, out_dir=args.out_dir, target_dir=args.target,
-                                              extreme=limits.extreme())
+                                              extreme=limits.extreme(),
+                                              confirm_crash=int(getattr(args, 'confirm_crash', 0) or 0))
+        warn = crash_confirmed_warning(args, plan, uninst)
+        if warn and not args.quiet:
+            print(warn, file=sys.stderr)
         if out.json:
             out.data({'install': inst, 'uninstall': uninst, 'plan': plan.to_dict()})
             return 0
-        out(plan.describe())
+        out(cli_wording(plan.describe(), args))
         out('wrote %s\n  and %s' % (inst, uninst))
         out('run it in PowerShell started with "Run as administrator", then restart programs that use MS Agent '
             '(VoiceForge never runs it):  powershell -ExecutionPolicy Bypass -File "%s"' % inst)
@@ -2540,9 +2666,18 @@ class _Fmt(argparse.RawDescriptionHelpFormatter):
         super().__init__(prog, max_help_position=30, width=100)
 
 
+class _Parser(argparse.ArgumentParser):
+    """The top-level parser: reads the older ``--confirm-crash 2`` as the option given twice
+    (:func:`expand_confirm_crash`) before parsing."""
+
+    def parse_known_args(self, args=None, namespace=None):  # type: ignore[override]
+        args = sys.argv[1:] if args is None else args
+        return super().parse_known_args(expand_confirm_crash(args), namespace)
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = _common()
-    p = argparse.ArgumentParser(
+    p = _Parser(
         prog='voiceforge', formatter_class=_Fmt,
         description='VoiceForge %s: decompile the MS Agent Beginner Pack voices and create your own.\n\n'
                     'Microsoft voices: sam, mary, mike, a .vce file or a project folder (*.vfvoice).\n'
@@ -2556,7 +2691,7 @@ def build_parser() -> argparse.ArgumentParser:
                '  voiceforge studio\n'
                'Run "voiceforge COMMAND --help" for the options of a command.', parents=[common])
     p.add_argument('--version', action='version', version='voiceforge %s' % __version__)
-    sub = p.add_subparsers(dest='command', metavar='COMMAND')
+    sub = p.add_subparsers(dest='command', metavar='COMMAND', parser_class=argparse.ArgumentParser)
 
     def cmd(name, func, help_, description=None, **kw):
         sp = sub.add_parser(name, help=help_, description=description or help_, parents=[common], formatter_class=_Fmt, **kw)
@@ -2667,8 +2802,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument('--replace-units', action='store_true', help='also replace the units you spoke with your audio (slow)')
     s.add_argument('--blend', type=float, default=1.0, metavar='B',
                    help='recorded units: 0 = converted stock unit, 1 = your unit (default 1)')
-    s.add_argument('--quality-threshold', type=float, default=0.5, metavar='Q',
-                   help='recorded units scoring below Q (0..1) fall back to the stock unit (default 0.5)')
+    s.add_argument('--quality-threshold', type=float, default=ADAPT_QUALITY_THRESHOLD, metavar='Q',
+                   help='recorded units scoring below Q (0..1) fall back to the stock unit (default %g)'
+                        % ADAPT_QUALITY_THRESHOLD)
+    s.add_argument('--no-check-transcripts', action='store_true',
+                   help='use every take, even one that does not seem to say its transcript')
     s.add_argument('--no-noise-gate', action='store_true', help='do not reduce steady background noise first')
     s.add_argument('--no-smooth-joins', action='store_true', help='do not match level/tilt at the unit joins')
     s.add_argument('--workers', type=int, default=0, metavar='N', help='encoder processes (0 = automatic, 1 = none)')
@@ -2758,9 +2896,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument('-o', '--output', metavar='SCRIPT.ps1', help='install script (default ./install_<name>.ps1)')
     s.add_argument('--uninstall-script', metavar='SCRIPT.ps1', help='uninstall script (default next to the install script)')
     s.add_argument('--apply', action='store_true', help='install now (administrator only) instead of only writing scripts')
-    s.add_argument('--confirm-crash', type=int, default=0, metavar='2',
-                   help='install values known to crash the engine anyway: give 2 to confirm twice (a crash inside MS '
-                        'Agent closes the whole program)')
+    add_confirm_crash_option(s)
     s.add_argument('--json', action='store_true', help='print the plan as JSON')
 
     s = cmd('uninstall', cmd_uninstall, 'write an elevated uninstall script for an installed custom voice')
@@ -2848,8 +2984,7 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument('--apply', action='store_true', help='replace now (administrator only)')
     t.add_argument('--force', action='store_true',
                    help='install even if the DLL is a voice of another language or gender than the one it replaces')
-    t.add_argument('--confirm-crash', type=int, default=0, metavar='2',
-                   help='install values known to crash the engine anyway: give 2 to confirm twice')
+    add_confirm_crash_option(t)
     t.add_argument('--json', action='store_true', help='print the plan as JSON')
     t = ls.add_parser('restore', help='write an elevated script that restores the original L&H voice DLL', parents=[common],
                       formatter_class=_Fmt)
@@ -2873,7 +3008,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = cmd('limits', cmd_limits, 'list the normal, recommended and extreme ranges of every parameter',
             description='Extreme values mode (--extreme here, View > Extreme values in the desktop program) widens\n'
                         'every slider to the engines\' hard limits. Values known to crash an engine work for previews\n'
-                        'and WAV export; installing them needs --confirm-crash 2.')
+                        'and WAV export; installing them needs --confirm-crash given twice.')
     s.add_argument('engine', nargs='?', help='only this engine: ms, truvoice, tts3000 or character')
     s.add_argument('--json', action='store_true', help='print JSON')
 
@@ -2933,6 +3068,7 @@ def build_parser() -> argparse.ArgumentParser:
                       parents=[common], formatter_class=_Fmt)
     t.add_argument('--config', metavar='FILE.json', help='FantasiaX.json to install')
     t.add_argument('--out-dir', metavar='DIR', help='folder for the scripts (default <work>/fantasiax)')
+    add_confirm_crash_option(t)
     t.add_argument('--target', metavar='DIR', help='install folder (default %%ProgramFiles(x86)%%\\VoiceForge\\FantasiaX)')
     t.add_argument('--json', action='store_true', help='print JSON')
     t = xs.add_parser('starter', help='write the starter set of 20 modes as a FantasiaX.json', parents=[common],
@@ -3099,10 +3235,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if cmd == 'lh':
                 cmd = ('lh %s' % (getattr(args, 'lcmd', '') or '')).strip()
             kind = '%s error' % cmd
-        print('%s: %s' % (kind if user_error else 'internal error', _error_text(e)), file=sys.stderr)
+        print('%s: %s' % (kind if user_error else 'internal error', cli_wording(_error_text(e), args)),
+              file=sys.stderr)
         probs = getattr(e, 'problems', None) or []
         for m in probs[1:8]:
-            print('  %s' % m, file=sys.stderr)
+            print('  %s' % cli_wording(m, args), file=sys.stderr)
         if len(probs) > 8:
             print('  ... %d more' % (len(probs) - 8), file=sys.stderr)
         return 1

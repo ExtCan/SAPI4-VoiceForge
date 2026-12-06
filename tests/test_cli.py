@@ -62,6 +62,19 @@ def _harness():
 HAVE_STOCK = _have_stock()
 
 
+def _frontend_missing():
+    """True when the offline pronunciation data has not been built (a fresh clone: ``voiceforge setup``)."""
+    try:
+        from voiceforge import firstrun
+        return firstrun.needed()
+    except Exception:
+        return True
+
+
+NEEDS_SETUP = _frontend_missing()
+SETUP_SKIP = 'the offline pronunciation data is not built (run "voiceforge setup")'
+
+
 class CLITestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='vf_cli_test_')
@@ -95,8 +108,24 @@ class TestParser(CLITestCase):
         ['variants', 'remove'], ['variants', 'effects'], ['units'], ['units', 'list'], ['units', 'search'],
         ['units', 'info'], ['units', 'export'], ['units', 'text'], ['install'], ['uninstall'], ['snippet'],
         ['engines'], ['lh'], ['lh', 'list'], ['lh', 'info'], ['lh', 'decompile'], ['lh', 'design'], ['lh', 'build'],
-        ['lh', 'speak'], ['lh', 'preview'], ['lh', 'install'], ['lh', 'restore'], ['studio'],
+        ['lh', 'speak'], ['lh', 'preview'], ['lh', 'install'], ['lh', 'restore'], ['studio'], ['setup'],
     ]
+
+    def test_setup_is_a_command(self):
+        """Regression (round-3 release review): ``voiceforge setup``, the documented first-run step, was
+        not registered, so README Quick start step 2 failed with 'invalid choice'."""
+        from voiceforge import cli_setup, firstrun
+        args = cli.build_parser().parse_args(['setup', '--status'])
+        self.assertIs(args.func, cli_setup.cmd_setup)
+        self.assertTrue(args.status)
+        rc, out, err = run('setup', '--status')
+        self.assertEqual(rc, 0 if not firstrun.needed() else cli_setup.EXIT_MISSING, err)
+        for n in firstrun.BUILT_FILES:
+            self.assertIn(n, out)
+        rc, out, err = run('setup', '--status', '--json')
+        self.assertIn('"ready"', out)
+        rc, out, err = run('--help')
+        self.assertIn('setup', out)
 
     def test_every_command_has_help(self):
         for c in self.COMMANDS:
@@ -159,6 +188,7 @@ class TestParser(CLITestCase):
         self.assertTrue(d['speak_paths']['python'])
         self.assertIsInstance(d['path_problems'], list)         # ANSI code page warnings (normally none)
 
+    @unittest.skipUnless(HAVE_STOCK, 'the pack (stock voices) is not available')
     def test_errors_are_one_line_without_traceback(self):
         self.fails('info', 'bogus-voice', contains='unknown voice')
         self.fails('info', self.p('missing.vce'), contains='not found')
@@ -255,6 +285,7 @@ class TestMSCommands(CLITestCase):
         self.assertTrue(d['ok'])
         self.assertEqual(d['errors'], [])
 
+    @unittest.skipIf(NEEDS_SETUP, SETUP_SKIP)
     def test_decompile_compile_round_trip(self):
         from voiceforge.ms import MSVoice
         out = self.ok('decompile', 'sam', '-o', self.tmp, '--wavs', 'first:3', '--engine', 'python')
@@ -277,6 +308,7 @@ class TestMSCommands(CLITestCase):
         self.assertFalse(os.path.exists(self.p('out2', 'nocfg.cfg')))
         self.assertIn('OK', self.ok('validate', proj))
 
+    @unittest.skipIf(NEEDS_SETUP, SETUP_SKIP)
     def test_speak_python(self):
         wav = self.p('hello.wav')
         out = self.ok('speak', 'mike', 'Hello there, how are you?', '-o', wav, '--engine', 'python', '--rate', '1.2', '--pitch', '0.9')
@@ -357,6 +389,7 @@ class TestMSCommands(CLITestCase):
         self.ok('variants', 'add', proj, '--name', '{name} Hall', '--effect', 'hall')
         self.assertIn('VF Echo Sam Hall', self.ok('variants', 'list', proj))
 
+    @unittest.skipIf(NEEDS_SETUP, SETUP_SKIP)
     def test_units(self):
         d = self.json_of('units', 'list', 'sam', '--phone', 'AA1', '--limit', '3', '--json')
         self.assertEqual(len(d['units']), 3)
@@ -883,6 +916,211 @@ class TestRound3Commands(CLITestCase):
             self.fails('install', vce, '-o', self.p('i.ps1'), contains='known to crash')
             self.ok('install', vce, '-o', self.p('i.ps1'), '--confirm-crash', '2')
         self.assertEqual(calls, [0, 2])
+
+    def test_character_install_takes_confirm_crash(self):
+        """Round-3 review: 'character install' had no --confirm-crash, so crash-tier characters could never be
+        installed from the command line; it now passes the value through like 'voiceforge install'."""
+        from unittest import mock
+        from voiceforge import character as C
+        from voiceforge import cli_character
+        args = cli.build_parser().parse_args(['character', 'install', 'x.vfchar', '--confirm-crash', '2'])
+        self.assertEqual(args.confirm_crash, 2)
+        seen = []
+
+        def plan(cv, built, confirm_crash=0):
+            seen.append(confirm_crash)
+            return None
+        with mock.patch.object(cli_character, '_load_built', return_value=(mock.Mock(name='cv'), {'agent': {}})), \
+                mock.patch.object(C, 'install_plan', side_effect=plan):
+            self.ok('character', 'install', 'x.vfchar', '--confirm-crash', '2')
+            self.ok('character', 'install', 'x.vfchar')
+            self.ok('character', 'install', 'x.vfchar', '--confirm-crash', '--confirm-crash')
+        self.assertEqual(seen, [2, 0, 2])
+
+
+class TestCrashConfirmation(CLITestCase):
+    """Installing values known to crash the original engine needs two confirmations (ROADMAP.md D.3): on
+    the command line --confirm-crash given twice (the older --confirm-crash 2 still works), with a
+    warning when it goes ahead, and never the library's 'confirm_crash=2' wording (round-3 release
+    review: 'voiceforge fantasiax install-script' had no way to confirm at all)."""
+
+    FOUND = ['F1 of mode "Raspy" is +700 % (TruVoice crashes past +540 %)']
+
+    def plan_ms(self, src, **kw):
+        from voiceforge import install, limits
+        self.calls.append(kw.get('confirm_crash'))
+        pl = install.InstallPlan(kind='ms-install', item_id='x', target_dir=self.p('engine'))
+        errs = limits.require_crash_confirmation(self.FOUND, kw.get('confirm_crash', 0), 'this voice')
+        pl.errors += errs
+        if not errs:
+            pl.warnings.append('installing values known to crash the original engine (confirmed twice): ' + self.FOUND[0])
+        return pl
+
+    def setUp(self):
+        super().setUp()
+        self.calls = []
+
+    def test_parser_counts_the_option(self):
+        p = cli.build_parser()
+        for argv, want in ((['install', 'x.vce'], 0), (['install', 'x.vce', '--confirm-crash'], 1),
+                           (['install', '--confirm-crash', '--confirm-crash', 'x.vce'], 2),
+                           (['install', 'x.vce', '--confirm-crash', '2'], 2),
+                           (['install', 'x.vce', '--confirm-crash=2'], 2),
+                           (['install', 'x.vce', '--confirm-crash', '1'], 1),
+                           (['lh', 'install', 'x.dll', '--confirm-crash', '--confirm-crash'], 2),
+                           (['fantasiax', 'install-script', '--confirm-crash', '--confirm-crash'], 2),
+                           (['fantasiax', 'install-script'], 0),
+                           (['character', 'install', 'b', '--confirm-crash', '--confirm-crash'], 2)):
+            self.assertEqual(p.parse_args(argv).confirm_crash, want, argv)
+        a = p.parse_args(['install', '--confirm-crash', 'x.vce'])            # the voice is not taken as a count
+        self.assertEqual((a.voice, a.confirm_crash), ('x.vce', 1))
+        self.assertEqual(cli.expand_confirm_crash(['a', '--confirm-crash', '7', '--', '--confirm-crash', '2']),
+                         ['a', '--confirm-crash', '--confirm-crash', '--', '--confirm-crash', '2'])
+        _, out, _ = run('install', '--help')
+        self.assertIn('--confirm-crash --confirm-crash', ' '.join(out.split()))
+
+    def test_install_needs_it_twice(self):
+        from unittest import mock
+        from voiceforge import install
+        vce = self.p('v.vce')
+        with open(vce, 'wb') as f:
+            f.write(b'not read: the plan is mocked')
+        with mock.patch.object(install, 'plan_install_ms', side_effect=self.plan_ms), \
+                mock.patch.object(install, 'write_install_script', side_effect=lambda p, path, **k: path), \
+                mock.patch.object(install, 'write_uninstall_script', side_effect=lambda p, path, **k: path):
+            out = self.fails('install', vce, '-o', self.p('i.ps1'), contains='known to crash')
+            self.assertNotIn('confirm_crash', out)
+            self.assertIn('--confirm-crash --confirm-crash', out)
+            out = self.fails('install', vce, '-o', self.p('i.ps1'), '--confirm-crash', contains='given only once')
+            self.assertNotIn('confirm_crash', out)
+            rc, out, err = run('install', vce, '-o', self.p('i.ps1'), '--confirm-crash', '--confirm-crash')
+            self.assertEqual(rc, 0, err)
+            self.assertIn('WARNING: you confirmed twice', err)
+            self.assertIn('uninstall_v.ps1', err)                       # how to take it out again
+            rc, out, err2 = run('install', vce, '-o', self.p('i.ps1'), '--confirm-crash', '2')
+            self.assertEqual(rc, 0, err2)
+            self.assertIn('WARNING: you confirmed twice', err2)
+            rc, out, err3 = run('-q', 'install', vce, '-o', self.p('i.ps1'), '--confirm-crash', '--confirm-crash')
+            self.assertEqual(rc, 0, err3)
+        self.assertEqual(self.calls, [0, 1, 2, 2, 2])
+
+    def _fx_write_scripts(self, cfg, out_dir=None, target_dir=None, dll=None, extreme=False, confirm_crash=0):
+        from voiceforge import fantasiax as FX, limits
+        from voiceforge.errors import InstallError
+        self.calls.append(confirm_crash)
+        plan = FX.FantasiaXPlan(kind='fantasiax-install', item_id=FX.ITEM_ID, target_dir=self.p('target'))
+        errs = limits.require_crash_confirmation(self.FOUND, confirm_crash, 'this Fantasia X voice')
+        if errs:
+            raise InstallError('cannot plan the Fantasia X install:\n  ' + '\n  '.join(errs))
+        plan.warnings.append('installing a base voice with values known to crash the original engine (confirmed '
+                             'twice): ' + self.FOUND[0])
+        return self.p('Install-FantasiaX.ps1'), self.p('Uninstall-FantasiaX.ps1'), plan
+
+    def test_fantasiax_install_script_double_confirmation(self):
+        from unittest import mock
+        from voiceforge import fantasiax as FX
+        with mock.patch.object(FX, 'write_scripts', side_effect=self._fx_write_scripts):
+            out = self.fails('fantasiax', 'install-script', '--out-dir', self.tmp, contains='known to crash')
+            self.assertNotIn('confirm_crash', out)
+            self.assertIn('--confirm-crash --confirm-crash', out)
+            self.assertIn('fantasiax error', out)
+            self.fails('fantasiax', 'install-script', '--out-dir', self.tmp, '--confirm-crash', contains='only once')
+            rc, out, err = run('fantasiax', 'install-script', '--out-dir', self.tmp, '--confirm-crash', '--confirm-crash')
+            self.assertEqual(rc, 0, err)
+            self.assertIn('WARNING: you confirmed twice', err)
+            self.assertIn('Uninstall-FantasiaX.ps1', err)
+            self.assertIn('Install-FantasiaX.ps1', out)
+            rc, out, err = run('fantasiax', 'install-script', '--out-dir', self.tmp, '--confirm-crash', '--confirm-crash',
+                               '--json')
+            self.assertEqual(rc, 0, err)
+            self.assertTrue(json.loads(out)['install'].endswith('Install-FantasiaX.ps1'))
+            # the module's own command line (py -m voiceforge.fantasiax) takes the same option
+            buf_out, buf_err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(buf_out), contextlib.redirect_stderr(buf_err), \
+                    mock.patch('logging.basicConfig'):            # main() configures the root logger otherwise
+                self.assertEqual(FX.main(['install-script', '--out-dir', self.tmp]), 1)
+                self.assertEqual(FX.main(['install-script', '--out-dir', self.tmp, '--confirm-crash', '2']), 0)
+        self.assertEqual(self.calls, [0, 1, 2, 2, 0, 2])
+
+    def test_wording(self):
+        from voiceforge import limits
+        msg = limits.require_crash_confirmation(self.FOUND, 0, 'this voice')[0]
+        self.assertIn('confirm_crash=2', msg)                                  # the library's words ...
+        cl = cli.cli_wording(msg)
+        self.assertNotIn('confirm_crash', cl)                                  # ... and the command line's
+        self.assertIn('--confirm-crash two times (--confirm-crash --confirm-crash)', cl)
+        args = cli.build_parser().parse_args(['install', 'x.vce'])
+        self.assertIn('add --replace', cli.cli_wording('x.vce already exists; pass replace=True or rename it', args))
+        self.assertIn('add --force', cli.cli_wording('another language; pick the matching voice, or pass force=True to '
+                                                     'install it anyway', args))
+        self.assertIn('--target-dir', cli.cli_wording('no target folder (Program Files unknown); pass target_dir', args))
+        fx = cli.build_parser().parse_args(['fantasiax', 'install-script'])
+        self.assertIn('--target', cli.cli_wording('no target folder; pass target_dir', fx))
+        self.assertNotIn('target_dir', cli.cli_wording('no target folder; pass target_dir', fx))
+        self.assertIn('--apply needs', cli.cli_wording('apply() needs an elevated (administrator) process; run the '
+                                                      'generated script instead', args))
+
+
+class TestUserFacingErrors(CLITestCase):
+    """Errors on the command line say what to do, not where VoiceForge keeps its files (round-3 release
+    review: a missing front-end data file was reported with its full path inside the package)."""
+
+    def with_empty_data_dir(self):
+        from unittest import mock
+        from voiceforge import firstrun
+        from voiceforge.ms import frontend
+        firstrun.clear_caches()
+        self.addCleanup(firstrun.clear_caches)
+        empty = self.p('no_data')
+        os.makedirs(empty)
+        p = mock.patch.object(frontend, 'DATA_DIR', empty)
+        p.start()
+        self.addCleanup(p.stop)
+        return empty
+
+    def test_missing_frontend_data_names_the_setup_step(self):
+        from voiceforge.errors import FormatError
+        from voiceforge.ms import frontend
+        empty = self.with_empty_data_dir()
+        with self.assertRaises(FormatError) as cm:
+            frontend.text_to_phones('Hello there.')
+        msg = str(cm.exception)
+        self.assertIn('voiceforge setup', msg)
+        self.assertNotIn(empty, msg)
+        self.assertNotIn(frontend.__file__.rsplit(os.sep, 1)[0], msg)
+        self.assertNotIn('Errno', msg)
+
+    def test_damaged_frontend_data(self):
+        from voiceforge.errors import FormatError
+        from voiceforge.ms import frontend
+        empty = self.with_empty_data_dir()
+        for name in ('lexicon.tsv.gz', 'lts.json.gz', 'frontend_tables.json.gz'):
+            with open(os.path.join(empty, name), 'wb') as f:
+                f.write(b'this is not gzip data')
+        with self.assertRaises(FormatError) as cm:
+            frontend.text_to_phones('Hello there.')
+        msg = str(cm.exception)
+        self.assertIn('damaged', msg)
+        self.assertIn('voiceforge setup', msg)
+        self.assertNotIn(empty, msg)
+
+    @unittest.skipUnless(HAVE_STOCK, 'pack not available')
+    def test_cli_missing_data_message(self):
+        empty = self.with_empty_data_dir()
+        out = self.fails('units', 'text', 'sam', 'Hello there.', '--engine', 'python', contains='voiceforge setup')
+        self.assertNotIn(empty, out)
+        self.assertNotIn('front-end data file', out)
+
+    def test_adapt_defaults_follow_the_encoder(self):
+        """Round-3 release review: --quality-threshold defaulted to 0.5 while the encoder's default is 0.7."""
+        from voiceforge.ms import encoder
+        self.assertEqual(cli.ADAPT_QUALITY_THRESHOLD, encoder.ADAPT_PARAMS['quality_threshold']['default'])
+        args = cli.build_parser().parse_args(['adapt', 'sam', '--recordings', 'd', '-o', 'x.vce'])
+        self.assertEqual(args.quality_threshold, encoder.ADAPT_PARAMS['quality_threshold']['default'])
+        self.assertFalse(args.no_check_transcripts)
+        self.assertIn('transcript', cli.rerecord_reason({'reason': 'transcript'}))
+        self.assertIn('0.70', cli.rerecord_reason({'reason': 'score', 'message': '2 unit(s) scored below 0.70',
+                                                   'worst_score': 0.2}))
 
     @unittest.skipUnless(_engine() and HAVE_STOCK, 'needs the original engine')
     def test_timeline_make_edit_render_lwv(self):

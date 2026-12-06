@@ -526,9 +526,10 @@ def render_text_sapi(dll, text: str, clsid: str | None = None, out_wav: str | No
         text_path = os.path.join(tmp, 'text.txt')
         with open(text_path, 'w', encoding='utf-8', newline='') as f:
             f.write(text)
+        from .sapi4 import windows_temp_overlay       # ~LHSAPI.DCT goes to tmp, not C:\Windows\Temp
         cmd = [exe, 'render', '--lh-voice-dll', '%s=%s' % (clsid, voice_path), '--voice', clsid,
                '--text-file', text_path, '--out', wav_path, '--timeout', '%g' % max(1.0, timeout - 10.0),
-               '--apitrace']
+               '--apitrace'] + windows_temp_overlay(tmp)
         try:
             r = subprocess.run(cmd, capture_output=True, timeout=timeout)
         except subprocess.TimeoutExpired as e:

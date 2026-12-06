@@ -131,5 +131,5 @@ The LWV route plays a finished song. For a character that sings whatever text a 
 - Very long notes are made by repeating a steady part of the vowel and can sound a little mechanical; vibrato helps.
 - Diphthongs (as in "my" or "go") are held on their first vowel.
 - PSOLA singing (TruVoice and TTS3000) is approximate: a syllable can reach its note a few tens of milliseconds early or late, and the lip-sync follows the same timing.
-- If the offline pronunciation data is not installed, choose **engine** under **Pronunciations from**.
+- If the offline pronunciation data has not been built yet, run the [One-time setup](getting-started#one-time-setup) on the Home page, or choose **engine** under **Pronunciations from**.
 - More help: [Troubleshooting](troubleshooting) and the [Glossary](glossary).

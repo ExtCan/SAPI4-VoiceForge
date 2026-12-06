@@ -63,7 +63,8 @@ PARAM_HELP = {
     'engine': "Which speech engine's dictionary: microsoft (Sam, Mary, Mike and your MS voices), "
               "truvoice (L&H TruVoice) or tts3000 (L&H TTS3000).",
     'word': 'The word as it is written in text (letters only; the Microsoft engine also allows - \' .).',
-    'pron': "How to say it, in the engine's own phoneme notation (see notation help) or in IPA with ipa=True.",
+    'pron': "How to say it, in the engine's own phoneme codes (see the notation help) or in IPA when the IPA "
+            "option is on.",
     'ipa': 'Treat the pronunciation as IPA (e.g. təˈmɑːtoʊ) and convert it to the engine notation.',
     'pos': 'Part of speech (noun, verb, ...). Only TTS3000 takes it; the Microsoft and TruVoice files have no such field.',
     'location': 'Use this dictionary file instead of the one the engine reads (for editing copies and tests).',
@@ -71,8 +72,8 @@ PARAM_HELP = {
               'kept, plus the state before VoiceForge first changed it, which is never deleted).',
     'voice': 'Voice (mode name or {GUID}) used to test or look up a word; default: a stock voice of that engine.',
     'text': 'Sentence to speak when testing (default: the word itself).',
-    'replace': 'Import: replace the whole dictionary instead of adding to it. Refused when no row is usable; '
-               'needs confirm when some rows are skipped.',
+    'replace': 'Import: replace the whole dictionary instead of adding to it. Refused when no row is usable, '
+               'and asks first when some rows would be skipped.',
     'confirm': 'Import with replace: go ahead although some rows were skipped (those words are lost from the '
                'dictionary; a backup is made first).',
     'dry_run': 'Import: only report what would be added, replaced, skipped and removed; change nothing.',
@@ -199,6 +200,38 @@ def is_virtualized_location(path: PathLike) -> bool:
     return False
 
 
+def _never_virtualized_roots() -> list[str]:
+    """Folders Windows never virtualizes (measured, module docstring): ``...\\Common Files\\microsoft
+    shared`` (both Program Files trees) and ``%WINDIR%\\msagent``. No probe is needed for them."""
+    roots = []
+    for var in ('CommonProgramFiles', 'CommonProgramFiles(x86)', 'CommonProgramW6432'):
+        v = os.environ.get(var)
+        if v:
+            roots.append(os.path.join(v, 'microsoft shared'))
+    for var in ('ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432'):
+        v = os.environ.get(var)
+        if v:
+            roots.append(os.path.join(v, 'Common Files', 'microsoft shared'))
+    for var in ('SystemRoot', 'WINDIR'):
+        v = os.environ.get(var)
+        if v:
+            roots.append(os.path.join(v, 'msagent'))
+    out = []
+    for r in roots:
+        r = os.path.normcase(os.path.abspath(r))
+        if r not in out:
+            out.append(r)
+    return out
+
+
+def never_virtualized(path: PathLike) -> bool:
+    """True for a path in a folder Windows never virtualizes (see :func:`_never_virtualized_roots`)."""
+    if os.name != 'nt':
+        return False
+    p = os.path.normcase(os.path.abspath(os.fspath(path)))
+    return any(p == r or p.startswith(r.rstrip('\\/') + os.sep) for r in _never_virtualized_roots())
+
+
 def virtual_store_path(path: PathLike) -> str:
     """The per-user VirtualStore copy of ``path``: ``%LOCALAPPDATA%\\VirtualStore\\<path without drive>``."""
     p = os.path.abspath(os.fspath(path))
@@ -227,11 +260,13 @@ def virtualization_active(folder: PathLike) -> Optional[bool]:
     Puts a probe file in the VirtualStore copy of ``folder`` (the user's own AppData), asks
     ``sapi4render stat`` (such a program) whether it sees it at the real path, then deletes the probe
     and any folder it had to create. Result cached per process. False for folders Windows never
-    virtualizes; None when it cannot be checked (no sapi4render)."""
+    virtualizes (outside Program Files and Windows, and the measured exceptions of
+    :func:`never_virtualized`: no probe, nothing is created there); None when it cannot be checked
+    (no sapi4render)."""
     import json
     import subprocess
     import uuid
-    if os.name != 'nt' or not is_virtualized_location(folder):
+    if os.name != 'nt' or not is_virtualized_location(folder) or never_virtualized(folder):
         return False
     key = os.path.normcase(os.path.abspath(os.fspath(folder)))
     if key in _VCACHE:

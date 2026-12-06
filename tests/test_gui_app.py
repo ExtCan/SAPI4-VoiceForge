@@ -4,6 +4,7 @@ and drive each page's commands with dialogs answered automatically and slow work
 Skips when Tk cannot open a display. Nothing is installed: the install tests stub
 ``voiceforge.install.is_elevated`` / ``apply``; scripts and settings go to a temp folder.
 """
+import gc
 import os
 import shutil
 import tempfile
@@ -90,6 +91,8 @@ class GuiBase(unittest.TestCase):
         else:
             os.environ['VOICEFORGE_WORK'] = cls._old_work
         shutil.rmtree(cls.tmp, ignore_errors=True)
+        cls.app = cls.root = None          # free the window's Tk objects here, on the Tk thread
+        gc.collect()
 
     def setUp(self):
         self.app.errors.clear()
@@ -763,6 +766,62 @@ class TestPages(GuiBase):
         self.assertIn('recording_devices', info)
         self.assertNoErrors()
 
+    def test_first_run_setup_on_home(self):
+        """Regression (round-3 release review): a release user was never led to the first-run step; Home
+        always showed 'Offline python path ✓' while the pronunciation data was missing."""
+        from unittest import mock
+        from voiceforge import firstrun
+        from voiceforge.gui import app as A
+        missing = firstrun.SetupStatus(ready=False, data_dir='d', missing=list(firstrun.BUILT_FILES),
+                                       buildable=True)
+        h = self.app.show_page('home')
+        with mock.patch.object(firstrun, 'needed', return_value=True), \
+                mock.patch.object(firstrun, 'status', return_value=missing):
+            self.assertFalse(A.probe_engines()['python'])
+            self.assertFalse(A.engine_state({'python': False})['python'])
+            h.refresh_setup()
+            self.pump()
+            self.assertTrue(h.setup_box.winfo_manager())
+            self.assertIn('missing', h.setup_summary.cget('text'))
+            self.assertNotIn('disabled', h.setup_btn.state())
+            h.on_engines({'python': False})
+            self.assertEqual(h.engine_marks['python'][0].cget('text'), '✗')
+            # the raw "file is missing" error now points at the setup
+            hint = A.friendly_error(ValueError('front-end data file x\\lexicon.tsv.gz is missing or unreadable'))
+            self.assertIn('One-time setup', hint or '')
+            # cancelling writes nothing and says so (the status bar says 'cancelled', not 'failed')
+
+            def cancelled_build(progress=None, cancel=None, **kw):
+                self.assertTrue(cancel())                               # the user pressed Cancel meanwhile
+                raise firstrun.SetupCancelled('cancelled')
+            orig = self.app.run_job
+
+            def run_job(label, fn, *a, **kw):
+                def wrapped(job):
+                    job.cancel()
+                    return fn(job)
+                return orig(label, wrapped, *a, **kw)
+            with mock.patch.object(firstrun, 'build', side_effect=cancelled_build), \
+                    mock.patch.object(self.app, 'run_job', side_effect=run_job):
+                h.build_setup()
+                self.pump()
+            self.assertIn('Cancelled', h.setup_stage.cget('text'))
+            self.assertNotIn('failed', self.app.status_var.get())
+            self.assertNoErrors()
+            # a finished build hides the box and ticks the offline path
+            with mock.patch.object(firstrun, 'build', return_value={'seconds': 95.0, 'lexicon_words': 20000}) as b:
+                h.build_setup()
+                self.pump()
+            self.assertTrue(b.call_args.kwargs['force'])
+            self.assertFalse(h.setup_box.winfo_manager())
+            self.assertEqual(h.engine_marks['python'][0].cget('text'), '✓')
+            self.assertIn('built in 95 s', self.app.status_var.get())
+        # with the data present the box stays hidden
+        with mock.patch.object(firstrun, 'needed', return_value=False):
+            h.refresh_setup()
+            self.assertFalse(h.setup_box.winfo_manager())
+        self.assertNoErrors()
+
     def test_open_and_save_via_app(self):
         app = self.app
         src = paths.stock_ms_voice('sam')
@@ -778,6 +837,14 @@ class TestPages(GuiBase):
         self.assertTrue(os.path.isdir(os.path.join(proj_parent, 'Sam.vfvoice')))
         self.assertEqual(e.project_path, os.path.abspath(os.path.join(proj_parent, 'Sam.vfvoice')))
         self.assertNoErrors()
+
+
+def tearDownModule():
+    """Wait for the job threads and free what is left of the windows here, on the Tk thread (a worker thread
+    must never free a Tk object: tests/test_gui_threads.py)."""
+    from voiceforge.gui import worker
+    worker.wait_for_workers(60)
+    gc.collect()
 
 
 if __name__ == '__main__':

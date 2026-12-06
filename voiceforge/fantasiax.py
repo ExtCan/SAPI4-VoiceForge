@@ -24,8 +24,12 @@ This module edits that file and plans the installation:
 * :func:`preview` / :func:`render`: speak through FantasiaX.dll with ``sapi4render --engine-dll``,
   no registry, nothing installed;
 * :func:`plan_install` / :func:`plan_uninstall` and :func:`write_install_script` /
-  :func:`write_uninstall_script`: elevated PowerShell scripts. VoiceForge never runs them;
-* :func:`agent_snippet`: code that makes an MS Agent character use a mode;
+  :func:`write_uninstall_script`: elevated PowerShell scripts. VoiceForge never runs them. A
+  private base engine (``base.dll``) outside the Windows and Program Files folders is copied into
+  the install folder (``bases\\``) and SHA-256 checked, and base engines with values known to crash
+  the original engine (:func:`crash_findings`) need ``confirm_crash=2`` (ROADMAP.md D.3);
+* :func:`agent_snippet`: code that makes an MS Agent character use a mode; :func:`agent_problem`
+  says why MS Agent cannot use a mode yet (not installed, mode not in the installed file);
 * :data:`STARTER_SET` / :func:`starter_config`: twenty ready-made modes (fun presets on Sam, Mary
   and Mike, and on the TruVoice voices of Genie, Peedy, Merlin and Robby). They ship as
   ``tools/fantasiax/FantasiaX.json`` (:func:`bundled_config_path`) and :func:`load_config` starts
@@ -207,7 +211,17 @@ class BaseVoice:
     def engine_clsid(self) -> Optional[str]:
         return self.clsid or BASE_KINDS.get(self.kind)
 
-    def problems(self, check_files: bool = False) -> list[str]:
+    def resolved_dll(self, rel_to: Optional[str] = None) -> Optional[str]:
+        """``dll`` as FantasiaX.dll resolves it: environment variables expanded and a relative path
+        taken from ``rel_to`` (the folder of the FantasiaX.json); None without ``dll``."""
+        if not self.dll:
+            return None
+        p = os.path.expandvars(str(self.dll))
+        if not os.path.isabs(p) and rel_to:
+            p = os.path.join(rel_to, p)
+        return os.path.abspath(p)
+
+    def problems(self, check_files: bool = False, rel_to: Optional[str] = None) -> list[str]:
         p = []
         if self.kind not in BASE_KINDS:
             p.append('base.kind must be one of %s, not %r' % (', '.join(BASE_KINDS), self.kind))
@@ -219,7 +233,7 @@ class BaseVoice:
             p.append('base.kind "clsid" needs base.clsid')
         if self.clsid and _is_guid(self.clsid) and _braced(self.clsid) == CLSID:
             p.append('a Fantasia X mode cannot use Fantasia X as its base')
-        if self.dll and check_files and not os.path.isfile(os.path.expandvars(self.dll)):
+        if self.dll and check_files and not os.path.isfile(self.resolved_dll(rel_to) or ''):
             p.append('base.dll %s does not exist' % self.dll)
         if self.dll and os.path.basename(self.dll).lower() == DLL_NAME.lower():
             p.append('base.dll cannot be FantasiaX.dll')
@@ -270,7 +284,7 @@ class FantasiaXMode:
         outside the recommended (or, with ``extreme``, the hard) range."""
         return chain_problems(self.chain, extreme=extreme)
 
-    def problems(self, extreme: bool = False, check_files: bool = False) -> list[str]:
+    def problems(self, extreme: bool = False, check_files: bool = False, rel_to: Optional[str] = None) -> list[str]:
         p = []
         where = 'mode %r' % (self.name or self.mode_guid)
         if not _is_guid(self.mode_guid):
@@ -291,7 +305,7 @@ class FantasiaXMode:
             p.append('%s: age must be 0..200' % where)
         if not isinstance(self.seed, int) or not 0 <= self.seed <= 0xFFFFFFFF:
             p.append('%s: seed must be 0..4294967295' % where)
-        p += ['%s: %s' % (where, x) for x in self.base.problems(check_files)]
+        p += ['%s: %s' % (where, x) for x in self.base.problems(check_files, rel_to)]
         if _is_guid(self.mode_guid) and _is_guid(self.base.mode_guid) and _braced(self.mode_guid) == _braced(self.base.mode_guid):
             p.append('%s: mode_guid equals the base mode GUID' % where)
         p += ['%s: %s' % (where, x) for x in self.chain_problems(extreme)]
@@ -552,6 +566,11 @@ class FantasiaXConfig:
                 p.append('the name %r is already used' % m.name)
         return p
 
+    def base_dir(self) -> Optional[str]:
+        """The folder relative ``base.dll`` paths are taken from (FantasiaX.dll does the same): the
+        folder of :attr:`path`, or None when the configuration has no file yet."""
+        return os.path.dirname(self.path) if self.path else None
+
     # ---- validation
     def problems(self, extreme: bool = False, check_files: bool = False) -> list[str]:
         p: list[str] = []
@@ -560,7 +579,7 @@ class FantasiaXConfig:
         seen_g: dict[str, str] = {}
         seen_n: dict[str, str] = {}
         for m in self.modes:
-            p += m.problems(extreme=extreme, check_files=check_files)
+            p += m.problems(extreme=extreme, check_files=check_files, rel_to=self.base_dir())
             if _is_guid(m.mode_guid):
                 g = _braced(m.mode_guid)
                 if g in seen_g:
@@ -827,6 +846,8 @@ def render(config_or_mode: Union[FantasiaXConfig, FantasiaXMode, dict], text: st
     if not exe:
         raise EngineError('sapi4render.exe is missing (tools/sapi4render/build.cmd)')
     one = copy.deepcopy(m)
+    if one.base.dll:        # the preview's FantasiaX.json lives in a temporary folder: no relative paths
+        one.base.dll = one.base.resolved_dll(cfg.base_dir())
     if one.base.kind != 'clsid' and not one.base.dll and not _registered(one.base.engine_clsid() or ''):
         off = _offline_base_dll(one.base)
         if off:
@@ -919,6 +940,18 @@ class RegistryValue:
 CHECK_STEP = 'check-registry'
 REGISTRY_STEP = 'set-registry'
 CONFIG_STEP = 'write-config'
+#: install: a base-engine file used where it is (in a protected folder), SHA-256 checked by the script
+VERIFY_STEP = 'verify'
+#: uninstall: remove a folder Fantasia X made (the base-engine copies) with everything in it
+TREE_STEP = 'delete-tree'
+#: uninstall: remove the engine value ``Voice\\TextToSpeech\\Engine [VoiceForgeFantasiaX]`` if it exists
+ENGINE_VALUE_STEP = 'remove-engine-value'
+#: uninstall: remove a registry key (and its subkeys) if it exists
+KEY_STEP = 'remove-key'
+#: uninstall: remove a folder when it is empty (the install folder, ``VoiceForge`` parents, the record folder)
+EMPTY_DIR_STEP = 'remove-empty-folder'
+#: Sub-folder of the install folder for the copies of private base engines (``base.dll``)
+BASES_DIR = 'bases'
 
 
 @dataclass
@@ -926,16 +959,20 @@ class FantasiaXPlan(InstallPlan):
     """Install or uninstall plan of Fantasia X. Only :meth:`write_script` carries it out (an
     elevated PowerShell script); :func:`voiceforge.install.apply` refuses it because it needs
     registry entries. ``registry`` = values the install sets, ``registry_keys`` = keys the uninstall
-    removes, ``config`` = the FantasiaX.json text installed next to the DLL."""
+    removes, ``config`` = the FantasiaX.json text installed next to the DLL, ``bases`` = the private
+    base engines (``base.dll``) the install copies or uses in place:
+    ``[{dll, installed, copied, modes}]``."""
     registry: list = field(default_factory=list)
     registry_keys: list = field(default_factory=list)
     config_text: str = ''
     dll_has_fxdsp: Optional[bool] = None
+    bases: list = field(default_factory=list)
 
     def describe(self) -> str:
         lines = ['Fantasia X %s plan (target %s)' % ('install' if self.kind == 'fantasiax-install' else 'uninstall', self.target_dir)]
         for m in self.modes:
-            lines.append('  mode %-44s %s  (base %s)' % (m.get('name'), m.get('guid'), m.get('base')))
+            via = ' from %s' % m['base_dll'] if m.get('base_dll') else ''
+            lines.append('  mode %-44s %s  (base %s%s)' % (m.get('name'), m.get('guid'), m.get('base'), via))
         for n, s in enumerate(self.steps, 1):
             if s.action == REGISTRY_STEP:
                 text = RegistryValue(s.dst or '', s.detail or '', s.data or '').describe()
@@ -943,6 +980,18 @@ class FantasiaXPlan(InstallPlan):
                 text = 'check that CLSID %s and the engine name %s are free or already Fantasia X' % (CLSID, ENGINE_NAME)
             elif s.action == CONFIG_STEP:
                 text = 'write %s (%d mode(s))' % (s.dst, len(self.modes))
+            elif s.action == 'copy' and s.detail:
+                text = '%s (%s)' % (s.describe(), s.detail)
+            elif s.action == VERIFY_STEP:
+                text = 'use %s where it is (%s; SHA-256 checked)' % (s.src, s.detail or 'a protected folder')
+            elif s.action == TREE_STEP:
+                text = 'delete the folder %s and everything in it (%s)' % (s.dst, s.detail or 'made by Fantasia X')
+            elif s.action == ENGINE_VALUE_STEP:
+                text = 'remove HKLM\\SOFTWARE\\[WOW6432Node\\]%s [%s] if it exists' % (s.dst, s.detail)
+            elif s.action == KEY_STEP:
+                text = 'remove HKLM\\SOFTWARE\\[WOW6432Node\\]%s if it exists' % s.dst
+            elif s.action == EMPTY_DIR_STEP:
+                text = 'remove the folder %s if it is empty' % s.dst
             else:
                 text = s.describe()
             lines.append('  %2d. %s' % (n, text))
@@ -952,7 +1001,12 @@ class FantasiaXPlan(InstallPlan):
             lines.append('  MS Agent: Character.TTSModeID = "%s"  (%s)' % (self.modes[0]['guid'], self.modes[0]['name']))
         return '\n'.join(lines)
 
-    def write_script(self, path: PathLike) -> str:
+    def write_script(self, path: PathLike, confirm_crash: Optional[int] = None) -> str:
+        """Write the elevated PowerShell script of this plan (never runs it). An install whose base
+        engines hold values known to crash the engine is refused (InstallError) unless the plan was
+        made with ``confirm_crash=2`` or ``confirm_crash=2`` is given here: the files are checked again."""
+        if self.kind == 'fantasiax-install':
+            _refuse_crash(self, confirm_crash)
         return _write_script(self, path)
 
     def write_uninstall_script(self, path: PathLike) -> str:
@@ -973,19 +1027,180 @@ def _mode_rows(config: FantasiaXConfig) -> list[dict]:
             for m in config.modes]
 
 
+# ---- private base engines (base.dll) and the crash tier (ROADMAP.md section D.3)
+def _norm(path: str) -> str:
+    return os.path.normcase(os.path.realpath(path)).rstrip('\\/')
+
+
+def _within(path: str, root: str) -> bool:
+    """True when ``path`` is ``root`` or inside it (real paths, case-insensitive on Windows)."""
+    p, r = _norm(path), _norm(root)
+    return p == r or p.startswith(r + os.sep)
+
+
+def protected_roots() -> list[str]:
+    """The folders only administrators can change: the Windows folder and the Program Files folders
+    (from the environment; empty off Windows)."""
+    if os.name != 'nt':
+        return []
+    out: list[str] = []
+    for k in ('SystemRoot', 'windir', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432'):
+        r = os.environ.get(k)
+        if r and os.path.isabs(r) and _norm(r) not in [_norm(x) for x in out]:
+            out.append(os.path.abspath(r))
+    return out
+
+
+def in_protected_folder(path: PathLike) -> bool:
+    """True when ``path`` is inside the Windows or a Program Files folder (:func:`protected_roots`)."""
+    return any(_within(os.fspath(path), r) for r in protected_roots())
+
+
+def base_files(base: BaseVoice, rel_to: Optional[str] = None) -> list[str]:
+    """The files a private base engine (``base.dll``) needs, DLL first; ``[]`` without ``base.dll``.
+    A private msttssyn.dll speaks the ``*.vce`` voices (with their ``*.cfg``) of its own folder, so
+    those come with it. Paths that do not exist are left out after the DLL."""
+    p = base.resolved_dll(rel_to)
+    if not p:
+        return []
+    out = [p]
+    if base.kind == 'msttssyn':
+        d = os.path.dirname(p)
+        try:
+            names = sorted(os.listdir(d), key=str.lower)
+        except OSError:
+            names = []
+        out += [os.path.join(d, n) for n in names
+                if os.path.splitext(n)[1].lower() in ('.vce', '.cfg') and os.path.isfile(os.path.join(d, n))]
+    return out
+
+
+def crash_findings(config: Union[FantasiaXConfig, FantasiaXMode]) -> list[str]:
+    """Values known to crash the original engine in the private base engines of ``config`` (a mode
+    or a whole configuration): the modes of a TruVoice engine copy, the .vce/.cfg voices next to a
+    private msttssyn.dll, the speaker presets of an L&H voice DLL (:func:`voiceforge.install.crash_findings`).
+    Bases without ``base.dll`` use the installed engines and effect chains never crash an engine, so
+    they add nothing. Previews and WAV export allow these values; an install needs ``confirm_crash=2``."""
+    from . import install as _install
+    if isinstance(config, FantasiaXMode):
+        modes, rel = [config], None
+    else:
+        modes, rel = list(config.modes), config.base_dir()
+    files: list[str] = []
+    for m in modes:
+        files += base_files(m.base, rel)
+    return _install.crash_findings(files) if files else []
+
+
+def _plan_files(plan: InstallPlan) -> list[str]:
+    """The base-engine files an install plan copies or uses in place (what the crash check reads):
+    every copied or verified source except FantasiaX.dll itself."""
+    own = os.path.normcase(os.path.join(plan.target_dir or '', DLL_NAME))
+    return [s.src for s in plan.steps if s.src and (s.action == VERIFY_STEP or
+            (s.action == 'copy' and os.path.normcase(s.dst or '') != own))]
+
+
+def _check_crash(plan: FantasiaXPlan, confirm_crash: Any) -> list[str]:
+    """Crash-tier values in the plan's base engines: a plan error unless confirmed twice (then a warning)."""
+    from . import install as _install, limits
+    if limits.confirm_crash_ok(confirm_crash):
+        plan.confirm_crash = int(confirm_crash)
+    found = _install.crash_findings(_plan_files(plan))
+    if not found:
+        return found
+    errs = limits.require_crash_confirmation(found, plan.confirm_crash, 'this Fantasia X voice')
+    for e in errs:
+        if e not in plan.errors:
+            plan.errors.append(e)
+    if not errs:
+        w = 'installing a base voice with values known to crash the original engine (confirmed twice): ' + '; '.join(found)
+        if w not in plan.warnings:
+            plan.warnings.append(w)
+    return found
+
+
+def _refuse_crash(plan: FantasiaXPlan, confirm_crash: Optional[int]) -> None:
+    """Raise InstallError when the plan's base engines hold crash-tier values that were not confirmed
+    twice (when the plan was made or now): every way of writing the install script reads the files again,
+    so a plan whose errors were cleared cannot get past the check."""
+    from . import install as _install, limits
+    if limits.confirm_crash_ok(confirm_crash) or limits.confirm_crash_ok(getattr(plan, 'confirm_crash', 0)):
+        return
+    found = _install.crash_findings(_plan_files(plan))
+    if found:
+        raise InstallError(limits.require_crash_confirmation(found, 0, 'this Fantasia X voice')[0])
+
+
+def _plan_bases(config: FantasiaXConfig, tdir: str, plan: FantasiaXPlan) -> tuple[list, dict]:
+    """Steps that put the private base engines (``base.dll``) in place, and ``{normcase(dll): installed
+    path}``. A base engine outside the Windows and Program Files folders is copied into
+    ``<target>\\bases\\<hash>\\`` (with the voices of an msttssyn copy), because every SAPI 4 program on
+    the machine, elevated ones included, will load it: a file in a user folder could be changed or
+    deleted later. One already in a protected folder (or in the install folder) is used in place. The
+    script checks the SHA-256 of every file either way."""
+    rel = config.base_dir()
+    steps: list = []
+    where: dict = {}
+    for m in config.modes:
+        files = base_files(m.base, rel)
+        if not files:
+            continue
+        src = files[0]
+        key = os.path.normcase(src)
+        if key in where:
+            for b in plan.bases:
+                if os.path.normcase(b['dll']) == key:
+                    b['modes'].append(m.name)
+            continue
+        if not os.path.isfile(src):
+            continue                                    # config.problems() reported it
+        sums = [(f, _sha256(f)) for f in files]
+        if in_protected_folder(src) or _within(src, tdir):
+            why = 'in the install folder' if _within(src, tdir) else 'in a protected folder'
+            steps += [InstallStep(VERIFY_STEP, src=f, sha256=h, detail='base voice of %r, %s' % (m.name, why)) for f, h in sums]
+            where[key] = src
+            plan.bases.append({'dll': src, 'installed': src, 'copied': False, 'modes': [m.name]})
+            continue
+        if m.base.kind == 'clsid':
+            plan.errors.append('mode %r: base.dll %s is in a folder that programs without administrator rights can change, '
+                               'and every SAPI 4 program would load it from there. Install that engine first (into Program '
+                               'Files or Windows) and point base.dll there, or use base.kind "truvoice" or "msttssyn", '
+                               'whose files Fantasia X copies into its own folder' % (m.name, src))
+            continue
+        tag = hashlib.sha256('\n'.join('%s %s' % (os.path.basename(f).lower(), h) for f, h in sums).encode('utf-8'))
+        d = os.path.join(tdir, BASES_DIR, tag.hexdigest()[:16].upper())
+        if not paths.ansi_ok(d):
+            plan.errors.append('mode %r: the folder %s has characters outside the ANSI code page; the original engines '
+                               'cannot load voices from there' % (m.name, d))
+            continue
+        for f, h in sums:
+            steps.append(InstallStep('copy', src=os.path.abspath(f), dst=os.path.join(d, os.path.basename(f)), sha256=h,
+                                     detail='base voice of %r' % m.name))
+        where[key] = os.path.join(d, os.path.basename(src))
+        plan.bases.append({'dll': src, 'installed': where[key], 'copied': True, 'modes': [m.name],
+                           'files': [os.path.join(d, os.path.basename(f)) for f, _ in sums]})
+    return steps, where
+
+
 def plan_install(config: FantasiaXConfig, target_dir: Optional[PathLike] = None, dll: Optional[PathLike] = None,
-                 extreme: bool = False) -> FantasiaXPlan:
+                 extreme: bool = False, confirm_crash: int = 0) -> FantasiaXPlan:
     """Plan installing FantasiaX.dll + FantasiaX.json into ``target_dir`` (default
     :func:`default_target_dir`) and registering the engine for every SAPI 4 program:
 
     1. a read-only check that the CLSID and the engine name are free (or already Fantasia X's);
-    2. copy FantasiaX.dll (SHA-256 checked) and write FantasiaX.json;
+    2. copy FantasiaX.dll (SHA-256 checked); copy every private base engine (``base.dll``) that is
+       not in a protected folder into ``<target>\\bases\\<hash>\\`` (an msttssyn copy with the
+       .vce/.cfg voices of its folder), SHA-256 checked, and check the SHA-256 of the ones used in
+       place; write FantasiaX.json, whose ``base.dll`` paths name the installed copies;
     3. ``HKLM\\SOFTWARE\\[WOW6432Node\\]Classes\\CLSID\\{CLSID}`` with ``InprocServer32`` = the DLL,
        Apartment threading; the value ``Voice\\TextToSpeech\\Engine\\VoiceForgeFantasiaX`` = CLSID;
        a stale ``Engine\\{CLSID}`` mode-cache key is removed (speech.dll then asks the engine live);
     4. the install record.
 
-    The plan's ``errors`` block the script (configuration problems, missing DLL, no modes)."""
+    The plan's ``errors`` block the script: configuration problems, a missing DLL, no modes, a
+    ``base.kind`` "clsid" engine outside a protected folder, and base engines with values known to
+    crash the original engine unless ``confirm_crash=2`` (the user confirmed twice; ROADMAP.md D.3:
+    a crash inside MS Agent closes the whole program)."""
     tdir = os.path.abspath(os.fspath(target_dir)) if target_dir is not None else default_target_dir()
     plan = FantasiaXPlan(kind='fantasiax-install', item_id=ITEM_ID, target_dir=tdir)
     plan.modes = _mode_rows(config)
@@ -1000,10 +1215,17 @@ def plan_install(config: FantasiaXConfig, target_dir: Optional[PathLike] = None,
     if plan.errors:
         return plan
     try:
-        plan.config_text = json.dumps(config.to_dict(), indent=1, ensure_ascii=False) + '\n'
+        data = config.to_dict()
     except ValidationError as e:
         plan.errors += list(e.problems or [str(e)])
         return plan
+    base_steps, where = _plan_bases(config, tdir, plan)
+    rel = config.base_dir()
+    for m, row, d in zip(config.modes, plan.modes, data['modes']):
+        p = m.base.resolved_dll(rel)
+        if p and os.path.normcase(p) in where:
+            d['base']['dll'] = row['base_dll'] = where[os.path.normcase(p)]
+    plan.config_text = json.dumps(data, indent=1, ensure_ascii=False) + '\n'
     info = dll_info(src)
     plan.dll_has_fxdsp = info['fxdsp']
     uses_fx = any(m.chain and not all(isinstance(e, dict) and e.get('effect') in BUILTIN_EFFECTS for e in m.chain)
@@ -1013,29 +1235,35 @@ def plan_install(config: FantasiaXConfig, target_dir: Optional[PathLike] = None,
                              'will speak without them until it is rebuilt with tools/fantasiax/fxdsp present')
     tgt_dll = os.path.join(tdir, DLL_NAME)
     tgt_cfg = os.path.join(tdir, CONFIG_NAME)
-    for p in (tgt_dll, tgt_cfg):
+    for p in [tgt_dll, tgt_cfg] + [s.dst for s in base_steps if s.dst]:
         if any(ord(c) < 32 for c in p):
             plan.errors.append('control character in %r' % p)
     plan.registry = _registry_values(tgt_dll)
     plan.registry_keys = ['Classes\\CLSID\\%s' % CLSID, 'Voice\\TextToSpeech\\Engine\\%s' % CLSID]
     plan.steps = [InstallStep(CHECK_STEP, dst=tgt_dll),
-                  InstallStep('copy', src=os.path.abspath(src), dst=tgt_dll, sha256=info['sha256']),
-                  InstallStep(CONFIG_STEP, dst=tgt_cfg, data=plan.config_text)]
+                  InstallStep('copy', src=os.path.abspath(src), dst=tgt_dll, sha256=info['sha256'])]
+    plan.steps += base_steps
+    plan.steps.append(InstallStep(CONFIG_STEP, dst=tgt_cfg, data=plan.config_text))
     plan.steps += [InstallStep(REGISTRY_STEP, dst=r.key, detail=r.name, data=r.value) for r in plan.registry]
+    copies = [{'path': s.dst, 'sha256': s.sha256, 'backup': None} for s in base_steps if s.action == 'copy']
     plan.manifest = {'voiceforge_install': MANIFEST_VERSION, 'id': ITEM_ID, 'kind': 'fantasiax',
                      'installed': datetime.datetime.now().isoformat(timespec='seconds'), 'target_dir': tdir,
                      'clsid': CLSID, 'engine_name': ENGINE_NAME,
-                     'files': [{'path': tgt_dll, 'sha256': info['sha256'], 'backup': None}, {'path': tgt_cfg, 'backup': None}],
-                     'registry': [r.__dict__ for r in plan.registry], 'modes': plan.modes}
+                     'files': [{'path': tgt_dll, 'sha256': info['sha256'], 'backup': None}, {'path': tgt_cfg, 'backup': None}] + copies,
+                     'bases': plan.bases, 'registry': [r.__dict__ for r in plan.registry], 'modes': plan.modes}
     plan.steps.append(InstallStep('write-manifest', dst=_install_record_path(), data=json.dumps(plan.manifest, indent=1)))
     plan.warnings.append('restart programs that use SAPI 4 voices (MS Agent applications) to see the new voices')
+    _check_crash(plan, confirm_crash)
     return plan
 
 
 def plan_uninstall(target_dir: Optional[PathLike] = None, _from_plan: Optional[FantasiaXPlan] = None) -> FantasiaXPlan:
-    """Plan removing Fantasia X: the engine value, the COM class, a mode-cache key if one exists,
-    FantasiaX.dll and FantasiaX.json from ``target_dir`` (default: the recorded install folder,
-    else :func:`default_target_dir`) and the install record. The original engines are not touched."""
+    """Plan removing Fantasia X, files first and the registry afterwards (a program that still has
+    FantasiaX.dll loaded stops the script before anything is changed): FantasiaX.dll, FantasiaX.json
+    and the base-engine copies (``bases``) from ``target_dir`` (default: the recorded install folder,
+    else :func:`default_target_dir`); then the engine value, the COM class and a mode-cache key if one
+    exists; the install record; and the folders the install made when they are empty. Only files
+    inside the install folder are deleted. The original engines are not touched."""
     rec = None
     try:
         with open(_install_record_path(), encoding='utf-8-sig') as f:
@@ -1057,10 +1285,27 @@ def plan_uninstall(target_dir: Optional[PathLike] = None, _from_plan: Optional[F
     plan.modes = list((_from_plan.modes if _from_plan else None) or (rec or {}).get('modes') or [])
     plan.registry = _registry_values(os.path.join(tdir, DLL_NAME))
     plan.registry_keys = ['Classes\\CLSID\\%s' % CLSID, 'Voice\\TextToSpeech\\Engine\\%s' % CLSID]
-    plan.steps = [InstallStep('delete', dst=os.path.join(tdir, DLL_NAME)),
-                  InstallStep('delete', dst=os.path.join(tdir, CONFIG_NAME)),
-                  InstallStep('delete-manifest', dst=_install_record_path())]
-    plan.warnings.append('if a program still has FantasiaX.dll loaded, close it first (the DLL cannot be deleted while in use)')
+    files = [os.path.join(tdir, DLL_NAME), os.path.join(tdir, CONFIG_NAME)]
+    recorded = ((_from_plan.manifest if _from_plan is not None else None) or rec or {}).get('files') or []
+    for r in recorded:
+        p = r.get('path') if isinstance(r, dict) else None
+        # only files inside the install folder: a damaged or edited record cannot delete anything else
+        if isinstance(p, str) and os.path.isabs(p) and _within(p, tdir) and _norm(p) != _norm(tdir) \
+                and os.path.normcase(p) not in [os.path.normcase(x) for x in files]:
+            files.append(p)
+    plan.steps = [InstallStep('delete', dst=f) for f in files]
+    plan.steps.append(InstallStep(TREE_STEP, dst=os.path.join(tdir, BASES_DIR), detail='the base-engine copies'))
+    plan.steps.append(InstallStep(ENGINE_VALUE_STEP, dst='Voice\\TextToSpeech\\Engine', detail=ENGINE_NAME))
+    plan.steps += [InstallStep(KEY_STEP, dst=k) for k in plan.registry_keys]
+    rec_path = _install_record_path()
+    plan.steps.append(InstallStep('delete-manifest', dst=rec_path))
+    for d in (tdir, os.path.dirname(rec_path)):
+        plan.steps.append(InstallStep(EMPTY_DIR_STEP, dst=d))
+        parent = os.path.dirname(d)
+        if os.path.basename(parent).lower() == 'voiceforge':          # %ProgramFiles(x86)%\VoiceForge, %ProgramData%\VoiceForge
+            plan.steps.append(InstallStep(EMPTY_DIR_STEP, dst=parent))
+    plan.warnings.append('if a program still has FantasiaX.dll loaded, close it first (the script then stops before '
+                         'it changes anything)')
     return plan
 
 
@@ -1144,6 +1389,9 @@ def _write_script(plan: FantasiaXPlan, path: PathLike) -> str:
                          'Copy-Item -LiteralPath %s -Destination %s -Force' % (_q(s.src), _q(s.dst)),
                          'Assert-Sha256 %s %s' % (_q(s.dst), _q(s.sha256)),
                          'Write-Host %s' % _q('installed ' + s.dst)]
+            elif s.action == VERIFY_STEP:
+                body += ['Assert-Sha256 %s %s' % (_q(s.src), _q(s.sha256)),
+                         'Write-Host %s' % _q('checked ' + s.src)]
             elif s.action == CONFIG_STEP:
                 here = _here(s.data or '')
                 if here is None:
@@ -1169,29 +1417,68 @@ def _write_script(plan: FantasiaXPlan, path: PathLike) -> str:
         if plan.modes:
             body.append('Write-Host %s' % _q('MS Agent: Character.TTSModeID = "%s" (%s)' % (plan.modes[0]['guid'], plan.modes[0]['name'])))
     else:
-        body.append('$k = Join-Path $sw %s; if (Test-Path -LiteralPath $k) { Remove-ItemProperty -LiteralPath $k -Name %s '
-                    '-ErrorAction SilentlyContinue; Write-Host %s }'
-                    % (_q('Voice\\TextToSpeech\\Engine'), _q(ENGINE_NAME), _q('removed the engine entry ' + ENGINE_NAME)))
-        for k in plan.registry_keys:
-            body.append('Remove-Key %s' % _q(k))
-        for s in plan.steps:
-            if s.action in ('delete', 'delete-manifest'):
-                body.append('if (Test-Path -LiteralPath %s) { Remove-Item -LiteralPath %s -Force; Write-Host %s }'
-                            % (_q(s.dst), _q(s.dst), _q('removed ' + s.dst)))
-        body.append('$d = %s; if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Force)) '
-                    '{ Remove-Item -LiteralPath $d -Force }' % _q(plan.target_dir))
-        body.append('Write-Host %s' % _q('Done. The original engines were not touched.'))
+        body += _uninstall_body(plan)
     text += '\n'.join(body) + '\n'
     with open(path, 'w', encoding='utf-8-sig', newline='\r\n') as f:
         f.write(text)
     return path
 
 
-def write_install_script(plan: FantasiaXPlan, path: PathLike) -> str:
-    """Write the elevated PowerShell script of an install plan; returns its path (never runs it)."""
+def _uninstall_body(plan: FantasiaXPlan) -> list[str]:
+    """The uninstall script after the header: a check that no file is in use, then the plan's steps in
+    order (files first, then the registry, the record and the empty folders). Each message is printed
+    only for something that was there."""
+    files = [s.dst for s in plan.steps if s.action == 'delete' and s.dst]
+    trees = [s.dst for s in plan.steps if s.action == TREE_STEP and s.dst]
+    body = ['function Remove-EmptyDir([string]$Dir) {',
+            '    if ((Test-Path -LiteralPath $Dir -PathType Container) -and -not (Get-ChildItem -LiteralPath $Dir -Force)) {',
+            '        Remove-Item -LiteralPath $Dir -Force; Write-Host "removed the empty folder $Dir"',
+            '    }',
+            '}',
+            '# 1. stop before changing anything while a program has one of the files loaded (a loaded DLL cannot',
+            '#    be opened for writing); read-only files are left to Remove-Item -Force',
+            '$files = @(%s)' % ', '.join(_q(f) for f in files)]
+    for t in trees:
+        body.append('if (Test-Path -LiteralPath %s) { $files += @(Get-ChildItem -LiteralPath %s -Recurse -File -Force '
+                    '| ForEach-Object { $_.FullName }) }' % (_q(t), _q(t)))
+    body += ['$busy = @()',
+             'foreach ($f in $files) {',
+             '    if ((Test-Path -LiteralPath $f -PathType Leaf) -and -not (Get-Item -LiteralPath $f -Force).IsReadOnly) {',
+             "        try { ([IO.File]::Open($f, 'Open', 'ReadWrite', 'None')).Close() } catch { $busy += $f }",
+             '    }',
+             '}',
+             'if ($busy.Count -gt 0) { throw (%s + ($busy -join %s) + %s) }'
+             % (_q('In use: '), _q(', '), _q('. Close the programs that use SAPI 4 voices (MS Agent applications) and run '
+                                             'this script again; nothing was changed.')),
+             '# 2. the files first, then the registry: if a file cannot be deleted, Fantasia X stays registered']
+    for s in plan.steps:
+        if s.action in ('delete', 'delete-manifest'):
+            body.append('if (Test-Path -LiteralPath %s) { Remove-Item -LiteralPath %s -Force; Write-Host %s }'
+                        % (_q(s.dst), _q(s.dst), _q('removed ' + s.dst)))
+        elif s.action == TREE_STEP:
+            body.append('if (Test-Path -LiteralPath %s) { Remove-Item -LiteralPath %s -Recurse -Force; Write-Host %s }'
+                        % (_q(s.dst), _q(s.dst), _q('removed ' + s.dst)))
+        elif s.action == ENGINE_VALUE_STEP:
+            body.append('$k = Join-Path $sw %s; if ((Test-Path -LiteralPath $k) -and ($null -ne (Get-Item -LiteralPath $k).GetValue(%s))) '
+                        '{ Remove-ItemProperty -LiteralPath $k -Name %s; Write-Host %s }'
+                        % (_q(s.dst or ''), _q(s.detail), _q(s.detail), _q('removed the engine entry ' + s.detail)))
+        elif s.action == KEY_STEP:
+            body.append('Remove-Key %s' % _q(s.dst or ''))
+        elif s.action == EMPTY_DIR_STEP:
+            body.append('Remove-EmptyDir %s' % _q(s.dst or ''))
+        else:
+            raise InstallError('unknown step %r in a Fantasia X uninstall plan' % s.action)
+    body.append('Write-Host %s' % _q('Done. The original engines were not touched.'))
+    return body
+
+
+def write_install_script(plan: FantasiaXPlan, path: PathLike, confirm_crash: Optional[int] = None) -> str:
+    """Write the elevated PowerShell script of an install plan; returns its path (never runs it).
+    Base engines with values known to crash the original engine are refused (InstallError) unless the
+    plan was made with ``confirm_crash=2`` or ``confirm_crash=2`` is given here."""
     if not isinstance(plan, FantasiaXPlan):
         raise InstallError('not a Fantasia X plan')
-    return plan.write_script(path)
+    return plan.write_script(path, confirm_crash=confirm_crash)
 
 
 def write_uninstall_script(plan: Optional[FantasiaXPlan], path: PathLike) -> str:
@@ -1217,6 +1504,38 @@ def installed() -> Optional[dict]:
     except OSError:
         val = None
     return {'dll': dll, 'config': os.path.join(os.path.dirname(dll), CONFIG_NAME), 'engine_value': val}
+
+
+def agent_problem(mode: Union[FantasiaXMode, str]) -> str:
+    """Read-only: ``''`` when MS Agent can speak with ``mode`` (a mode or its GUID) on this machine,
+    i.e. Fantasia X is installed and its installed FantasiaX.json lists the mode; otherwise one
+    sentence for the user that says what is missing and what to do (e.g. for a failed "Test in MS
+    Agent"). Never says that a mode is missing from the installed file when nothing is installed."""
+    if isinstance(mode, FantasiaXMode):
+        guid, name = mode.mode_guid, mode.name
+    else:
+        guid, name = str(mode), str(mode)
+    inst = installed()
+    if not inst:
+        return ('Fantasia X is not installed on this computer, so MS Agent cannot speak with %s yet. Use "Write install '
+                'scripts", run Install-FantasiaX.ps1 in PowerShell as administrator, then restart the MS Agent program. '
+                'Preview works without installing.' % name)
+    if inst.get('engine_value') is None:
+        return ('Fantasia X is only partly installed: its engine entry %s is missing. Run Install-FantasiaX.ps1 again as '
+                'administrator.' % ENGINE_NAME)
+    if not os.path.isfile(inst['config']):
+        return ('the installed Fantasia X has no %s next to %s. Run Install-FantasiaX.ps1 again as administrator.'
+                % (CONFIG_NAME, inst['dll']))
+    try:
+        cfg = load_config(inst['config'], starter=False)
+    except (ValidationError, OSError, ValueError) as e:
+        return 'the installed %s cannot be read (%s). Run Install-FantasiaX.ps1 again as administrator.' % (inst['config'], e)
+    try:
+        cfg.mode(guid if _is_guid(guid) else name)
+    except KeyError:
+        return ('%s is not in the installed %s: it was added or changed after the last install. Write the install scripts '
+                'again and run Install-FantasiaX.ps1 as administrator.' % (name, inst['config']))
+    return ''
 
 
 # =============================================================================================
@@ -1273,12 +1592,15 @@ def live_effects() -> list[dict]:
 
 
 def write_scripts(config: FantasiaXConfig, out_dir: Optional[PathLike] = None, target_dir: Optional[PathLike] = None,
-                  dll: Optional[PathLike] = None, extreme: bool = False) -> tuple[str, str, FantasiaXPlan]:
+                  dll: Optional[PathLike] = None, extreme: bool = False,
+                  confirm_crash: int = 0) -> tuple[str, str, FantasiaXPlan]:
     """Plan the install of ``config`` and write ``Install-FantasiaX.ps1`` + ``Uninstall-FantasiaX.ps1``
     into ``out_dir`` (default ``<work folder>/fantasiax``). Returns ``(install, uninstall, plan)``.
-    The scripts are only written, never run. Raises :class:`InstallError` when the plan has errors.
-    Rebuilding FantasiaX.dll afterwards changes its SHA-256: write the scripts again then."""
-    plan = plan_install(config, target_dir=target_dir, dll=dll, extreme=extreme)
+    The scripts are only written, never run. Raises :class:`InstallError` when the plan has errors,
+    among them base engines with values known to crash the original engine unless
+    ``confirm_crash=2`` (asked twice, :func:`plan_install`). Rebuilding FantasiaX.dll or changing a
+    base engine afterwards changes its SHA-256: write the scripts again then."""
+    plan = plan_install(config, target_dir=target_dir, dll=dll, extreme=extreme, confirm_crash=confirm_crash)
     if not plan.ok:
         raise InstallError('cannot plan the Fantasia X install:\n  ' + '\n  '.join(plan.errors))
     d = os.path.abspath(os.fspath(out_dir)) if out_dir is not None else os.path.join(paths.work_dir(), 'fantasiax')
@@ -1311,7 +1633,9 @@ def main(argv: Optional[list] = None) -> int:
     s.add_argument('--config', help='FantasiaX.json to install (default: the working file, else the starter set).')
     s.add_argument('--out-dir', help='Folder for Install-FantasiaX.ps1 / Uninstall-FantasiaX.ps1 (default: <work>/fantasiax).')
     s.add_argument('--target', help='Install folder (default: %%ProgramFiles(x86)%%\\VoiceForge\\FantasiaX).')
-    a = ap.parse_args(argv)
+    from .cli import add_confirm_crash_option, cli_wording, crash_confirmed_warning, expand_confirm_crash
+    add_confirm_crash_option(s)                   # counted: twice = confirm_crash=2 (also the older --confirm-crash 2)
+    a = ap.parse_args(expand_confirm_crash(sys.argv[1:] if argv is None else argv))
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO, format='%(levelname)s %(name)s: %(message)s')
     try:
         if a.cmd == 'starter':
@@ -1324,11 +1648,15 @@ def main(argv: Optional[list] = None) -> int:
             r = render(load_config(a.config), a.text, mode=a.mode, out_wav=a.out, events=False)
             log.info('wrote %s (%.2f s at %d Hz)', a.out, len(r.pcm) / float(r.rate), r.rate)
         elif a.cmd == 'install-script':
-            inst, uninst, plan = write_scripts(load_config(a.config), out_dir=a.out_dir, target_dir=a.target)
-            sys.stdout.write(plan.describe() + '\n')
+            inst, uninst, plan = write_scripts(load_config(a.config), out_dir=a.out_dir, target_dir=a.target,
+                                               confirm_crash=a.confirm_crash)
+            warn = crash_confirmed_warning(a, plan, uninst)
+            if warn:
+                sys.stderr.write(warn + '\n')
+            sys.stdout.write(cli_wording(plan.describe(), a) + '\n')
             log.info('wrote %s and %s; run the install script from an elevated PowerShell (VoiceForge never runs it)', inst, uninst)
     except (VoiceForgeError, KeyError, ValueError, OSError) as e:
-        log.error('%s', e)
+        log.error('%s', cli_wording(e, a))
         return 1
     return 0
 
@@ -1339,6 +1667,7 @@ __all__ = ['CLSID', 'ENGINE_NAME', 'DLL_NAME', 'CONFIG_NAME', 'MODE_NAMESPACE', 
            'mode_guid_for', 'default_mode_name',
            'default_config_path', 'load_config', 'save_config', 'dll_path', 'dll_info', 'render', 'preview',
            'default_target_dir', 'plan_install', 'plan_uninstall', 'write_install_script', 'write_uninstall_script',
+           'BASES_DIR', 'protected_roots', 'in_protected_folder', 'base_files', 'crash_findings', 'agent_problem',
            'installed', 'agent_snippet', 'live_effects', 'AGENT_CHARACTER_BASES', 'STARTER_SET', 'starter_config',
            'bundled_config_path', 'write_starter_config', 'write_scripts', 'main']
 

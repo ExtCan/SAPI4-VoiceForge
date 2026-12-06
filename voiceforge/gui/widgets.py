@@ -635,6 +635,7 @@ class TextPanel(ttk.Frame):
         self.text.grid(row=0, column=0, sticky='nsew')
         sb.grid(row=0, column=1, sticky='ns')
         self.hsb: Optional[ttk.Scrollbar] = None
+        self.hsb_shown = 0                               # how often the horizontal bar appeared (tests)
         if wrap == 'none':
             # long lines (paths, commands, tracebacks) stay reachable: a horizontal bar appears when needed
             self.hsb = ttk.Scrollbar(self, orient='horizontal', command=self.text.xview)
@@ -651,7 +652,12 @@ class TextPanel(ttk.Frame):
         self._colors()
 
     def _xset(self, lo: str, hi: str) -> None:
-        """xscrollcommand: show the horizontal bar only while some line is wider than the box."""
+        """xscrollcommand: show the horizontal bar once some line is wider than the box.
+
+        The bar is shown here but only hidden again when the text is replaced (:meth:`set`). Tk measures
+        only the lines on screen, so in a box of fixed height the bar itself can push the long line out
+        of view; hiding it then brings the line back, and the two used to toggle forever (a busy loop
+        that also kept the window from closing)."""
         if self.hsb is None:
             return
         self.hsb.set(lo, hi)
@@ -659,7 +665,16 @@ class TextPanel(ttk.Frame):
         try:
             if need and not self.hsb.winfo_manager():
                 self.hsb.grid(row=1, column=0, sticky='ew')
-            elif not need and self.hsb.winfo_manager():
+                self.hsb_shown += 1
+        except tk.TclError:
+            pass
+
+    def _reset_hsb(self) -> None:
+        """New text: hide the horizontal bar; :meth:`_xset` shows it again if a line is too wide."""
+        if self.hsb is None:
+            return
+        try:
+            if self.hsb.winfo_manager():
                 self.hsb.grid_remove()
         except tk.TclError:
             pass
@@ -677,6 +692,7 @@ class TextPanel(ttk.Frame):
         t.tag_configure('mono', font='VFMono')
 
     def set(self, text: str = '', tag: Optional[str] = None) -> None:
+        self._reset_hsb()
         self.text.configure(state='normal')
         self.text.delete('1.0', 'end')
         if text:
@@ -713,9 +729,12 @@ class ScrollFrame(ttk.Frame):
     The mouse wheel scrolls the innermost container under the pointer that can scroll (Shift+wheel
     scrolls sideways); text boxes, lists and spin boxes keep the wheel for themselves."""
 
-    def __init__(self, parent: tk.Misc, fit: bool = False, **kw):
+    def __init__(self, parent: tk.Misc, fit: bool = False, max_width: Optional[float] = None, **kw):
         super().__init__(parent, **kw)
         self.fit = bool(fit)
+        #: ``fit=True``: the inner frame grows with the view only up to this width in inches (never narrower
+        #: than it asks for); None = no limit
+        self.max_width = max_width
         size = {'width': 40, 'height': 40} if self.fit else {}
         self.canvas = tk.Canvas(self, highlightthickness=0, borderwidth=0, **size)
         self.canvas._vf_role = 'bg'
@@ -785,6 +804,8 @@ class ScrollFrame(ttk.Frame):
                 else:
                     self.hsb.grid_remove()
             vw, vh = aw - (bw if need_v else 0), ah - (bh if need_h else 0)
+            if self.max_width:
+                vw = min(vw, max(rw, int(self.winfo_fpixels('%gi' % float(self.max_width)))))
             w, h = max(vw, rw), max(vh, rh)
             self.canvas.itemconfigure(self._win, width=w, height=h)
             self.canvas.configure(scrollregion=(0, 0, w, h))

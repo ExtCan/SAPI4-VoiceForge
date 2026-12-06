@@ -12,6 +12,7 @@
 
 Skips (never fails) without a display or the pack. Files go to a temp folder.
 """
+import gc
 import os
 import shutil
 import tempfile
@@ -134,6 +135,8 @@ class _App(unittest.TestCase):
         else:
             os.environ['VOICEFORGE_WORK'] = cls._old_work
         shutil.rmtree(cls.tmp, ignore_errors=True)
+        cls.app = cls.root = cls.page = None          # free the window's Tk objects here, on the Tk thread
+        gc.collect()
 
     def setUp(self):
         self.app.errors.clear()
@@ -282,6 +285,13 @@ class TestMorphPage(_App):
         self.assertNoErrors()
         self.assertTrue(os.path.isfile(out))
         self.assertEqual(cli.load_ms_voice(out).name, 'Mary-Mike 0%')
+        # regression (round-3 review): after Save .vce the report and the hand-over still said 'unsaved'
+        self.assertIn('Saved as', p.report.get())
+        self.assertNotIn('Not saved yet', p.report.get())
+        p.to_build()
+        self.assertNotIn('unsaved', self.app.status_var.get())
+        self.assertIn('saved as', self.app.status_var.get())
+        self.app.show_page('morph')
         # a new blend value means the morph player is out of date
         p.t.set(0.4, notify=True)
         self.assertIsNone(p.p_m.pcm)
@@ -306,6 +316,7 @@ class TestMorphLayout(unittest.TestCase):
         from voiceforge.gui.widgets import ParamSlider
         app = VoiceForgeApp(root, theme='light', settings=Settings(path=os.path.join(tmp, 's.json')), probe=False,
                             testing=True, synchronous_jobs=True)
+        self.addCleanup(gc.collect)                     # runs last: the closed window is freed on this thread
         self.addCleanup(lambda: app.quit(force=True))
         s = ui_scale(root)
         root.minsize(1, 1)
@@ -383,6 +394,14 @@ class TestMorphBuild(_App):
         self.assertIn('units blended', p.report.get())
         self.assertIsNotNone(p.p_m.pcm)
         self.assertGreater(len(p.p_m.pcm), 2000)
+
+
+def tearDownModule():
+    """Wait for the job threads and free what is left of the windows here, on the Tk thread (a worker thread
+    must never free a Tk object: tests/test_gui_threads.py)."""
+    from voiceforge.gui import worker
+    worker.wait_for_workers(60)
+    gc.collect()
 
 
 if __name__ == '__main__':

@@ -43,7 +43,7 @@ from ...errors import EngineError, ValidationError, VoiceForgeError
 from .. import plots
 from ..tooltip import tip, tip_tabs
 from ..widgets import (ClipPlayer, FlowRow, ParamSlider, TextPanel, button, check, combo, copy_text, entry, fmt_num,
-                       spin, wrap_label)
+                       is_crash_error, spin, wrap_label)
 from .base import Page
 
 log = logging.getLogger('voiceforge.gui.pages.effects')
@@ -51,20 +51,30 @@ log = logging.getLogger('voiceforge.gui.pages.effects')
 __all__ = ['EffectsPage', 'HELP_TOPIC', 'fit_notebook_to_tab', 'param_kind', 'format_value', 'entry_summary', 'entry_label',
            'chain_problems', 'chain_label', 'active_chain', 'preset_tooltip', 'events_timeline', 'voice_choices',
            'split_key', 'tv_base_key', 'lh_base_key', 'DryRender', 'render_dry', 'apply_route', 'agent_timeout',
-           'agent_characters', 'ROUTES']
+           'agent_characters', 'ROUTES', 'EVENT_PRESETS']
 
 #: manual topic of this page (voiceforge/gui/manual/15-effects-and-fantasia-x.md)
 HELP_TOPIC = 'effects-and-fantasia-x'
 
 DEFAULT_TEXT = 'Hello! This is my voice with a few effects. Listen closely.'
 
+#: presets whose effects follow engine events (word / syllable timings: laughs, sobs, bounces, sung notes). The
+#: fast route places them on the words of the render; live in MS Agent they run on their own clock
+#: (tests/test_gui_effects.py checks this list against voiceforge.fx.PRESETS)
+EVENT_PRESETS: Tuple[str, ...] = ('Laughing', 'Hysterical', 'Crying', 'Spring', 'Deranged', 'Bell choir', 'Organ chant',
+                                  'Funeral singer', 'Victory singer', 'Cello song')
+
 #: where the effects of a preview run: (key, label, tooltip)
 ROUTES: Tuple[Tuple[str, str, str], ...] = (
     ('numpy', 'VoiceForge effects (fast)',
-     'The numpy reference effects run on the engine render. Fast (well under a second) and on any computer.'),
+     'VoiceForge\'s own effects run on the voice the engine spoke. Fast (well under a second) and on any '
+     'computer; for most presets they match the live effects closely. The event-driven presets (%s) are '
+     'different: here they follow the words of this render, while live in MS Agent they run on their own clock, '
+     'so what Agent plays differs. For an exact preview of those, use "Fantasia X DLL (exactly as live)".'
+     % ', '.join(EVENT_PRESETS)),
     ('native', 'fxdsp C library (the live code)',
      'The C effect library that is inside Fantasia X runs on the engine render (64-bit test build). It matches '
-     'what MS Agent plays, with the word timings of the render.'),
+     'what MS Agent plays, except the event-driven presets, which follow the word timings of this render here.'),
     ('fantasiax', 'Fantasia X DLL (exactly as live)',
      'The real FantasiaX.dll speaks the line: the original engine runs underneath and the effects run live on '
      'its audio, exactly as MS Agent will hear it after the install. Nothing is installed for this. Takes about '
@@ -309,6 +319,24 @@ def agent_available() -> Tuple[bool, str]:
     if not msagent.exe_path(build=False):
         return True, 'the helper tools/agentspeak/agentspeak.exe is built on first use (needs MSVC)'
     return True, ''
+
+
+def FX_installed() -> Optional[dict]:
+    """:func:`voiceforge.fantasiax.installed` (read-only registry check): None when Fantasia X is not installed."""
+    from ... import fantasiax
+    return fantasiax.installed()
+
+
+def agent_mode_failure(mode_name: str, error: Optional[str], installed: Optional[dict]) -> str:
+    """The message when MS Agent cannot speak with a Fantasia X voice: name the likely cause (round-3 review:
+    the hint asked about the installed FantasiaX.json although nothing was installed)."""
+    if installed is None:
+        return ('Fantasia X is not installed on this computer, so MS Agent cannot speak with %s yet. Previews work '
+                'without it. To use the voice in MS Agent, press "Save FantasiaX.json", then "Write install '
+                'scripts…" and run Install-FantasiaX.ps1 once as administrator.' % mode_name)
+    return ('MS Agent could not speak with %s: %s. Fantasia X is installed (%s), but this voice may be missing from '
+            'its FantasiaX.json: press "Save FantasiaX.json", write the install scripts again and run the install '
+            'once more.' % (mode_name, error or 'unknown error', installed.get('config') or installed.get('dll')))
 
 
 def default_character(names: Sequence[str]) -> str:
@@ -648,6 +676,7 @@ class EffectsPage(Page):
         self.wet_rate = 22050
         self.wet_key: Optional[str] = None
         self.wet_info: List[str] = []
+        self._b_stale = False                           # B shown greyed out: the settings changed since
         self._dry_cache: Dict[str, DryRender] = {}
         self.cfg = None
         self.cfg_dirty = False
@@ -1095,6 +1124,7 @@ class EffectsPage(Page):
                                      'Random variation (seed) of the effects: laughs, rasp, deranged jumps and bubbles '
                                      'follow it. The same number gives the same result every time, also live in '
                                      'Fantasia X.', width=10))
+        self.seed_var.trace_add('write', lambda *a: self._update_preview_state())
         acts = FlowRow(f, gap=6)
         acts.grid(row=5, column=0, sticky='ew', pady=(8, 0))
         self.preview_btn = acts.add(button(acts, '▶ Preview', self.preview, 'Speak the line with the voice (A, dry), '
@@ -1261,6 +1291,7 @@ class EffectsPage(Page):
     def _update_preview_state(self) -> None:
         if not hasattr(self, 'agent_state'):
             return
+        self._mark_b()
         ok, why = self.agent_state_now()
         if not ok:
             self.agent_btn.state(['disabled'])
@@ -1330,11 +1361,26 @@ class EffectsPage(Page):
                 then()
         self.app.run_job('previewing the effects', work, done, busy=[self.preview_btn, self.agent_btn, self.lwv_btn])
 
+    def _mark_b(self) -> None:
+        """Grey B out while it no longer matches the voice, text, chain, variation or route (Play, Save and A
+        then B would otherwise use the previous chain's render); bring it back when the settings match again."""
+        stale = self.wet is not None and self.is_stale()
+        if stale == self._b_stale:
+            return
+        self._b_stale = stale
+        if stale:
+            self.player_b.set_clip(None, info='out of date: press Preview')
+            plots.draw_message(self.canvas_b, 'B is out of date: press Preview', self.colors)
+            self.preview_info.append('\nB is out of date (the voice, text or chain changed): press Preview.', 'warn')
+        else:
+            self._show_preview(self._route_key())
+
     def _show_preview(self, route: str) -> None:
         from ..audio import level_dbfs
         dry, wet = self.dry, self.wet
         if dry is None or wet is None:
             return
+        self._b_stale = False
         self.player_a.set_clip(dry.pcm, dry.rate, name='dry')
         self.player_b.set_clip(wet, self.wet_rate, name='%s effects' % chain_label(self.chain, self.preset_name))
         self._draw_clips()
@@ -1355,7 +1401,9 @@ class EffectsPage(Page):
         c, dark = self.colors, self.app.theme.dark
         for canvas, pcm, rate in ((self.canvas_a, self.dry.pcm if self.dry else None, self.dry.rate if self.dry else 1),
                                   (self.canvas_b, self.wet, self.wet_rate)):
-            if pcm is None or not len(pcm):
+            if canvas is self.canvas_b and self._b_stale:
+                plots.draw_message(canvas, 'B is out of date: press Preview', c)
+            elif pcm is None or not len(pcm):
                 plots.draw_message(canvas, 'press Preview', c)
             else:
                 plots.draw_spectrogram(canvas, pcm, rate, c, dark, max_hz=min(5500.0, rate / 2.0))
@@ -1365,7 +1413,7 @@ class EffectsPage(Page):
         self._refresh_list()
 
     def play_ab(self) -> None:
-        if self.dry is None or self.wet is None:
+        if self.dry is None or self.is_stale():         # B must match the chain shown (round-3 review)
             self.preview(then=self.play_ab, play=False)
             return
         a = self.dry.pcm
@@ -1934,27 +1982,49 @@ class EffectsPage(Page):
                                      initialdir=default)
         if not out:
             return
-        cfg = self.cfg
-        ext = limits.extreme()
+        self._write_fx_scripts(FX, self.cfg, out, limits.extreme(), 0)
+
+    def _write_fx_scripts(self, FX: Any, cfg: Any, out: str, ext: bool, confirm_crash: int) -> None:
+        """Plan the install and write the scripts in a worker. A plan refused only because a base engine holds
+        values known to crash it is made again after two explicit confirmations (ROADMAP D.3, as on Character
+        Voices and Build & Install)."""
 
         def work(job):
             job.progress(None, 'checking FantasiaX.dll (built on first use)')
             FX.dll_path(build=True)
+            job.progress(None, 'planning the install')
+            plan = FX.plan_install(cfg, extreme=ext, confirm_crash=confirm_crash)
+            if not plan.ok:
+                crash = [m for m in plan.errors if is_crash_error(m)]
+                return {'plan': plan, 'crash': crash, 'findings': FX.crash_findings(cfg) if crash else []}
             job.progress(None, 'writing the scripts')
-            try:
-                return FX.write_scripts(cfg, out_dir=out, extreme=ext)
-            except VoiceForgeError:
-                plan = FX.plan_install(cfg, extreme=ext)
-                if plan.errors:
-                    raise ValidationError('the install cannot be planned: %s' % plan.errors[0], plan.errors)
-                raise
+            inst, uninst, plan = FX.write_scripts(cfg, out_dir=out, extreme=ext, confirm_crash=confirm_crash)
+            return {'plan': plan, 'inst': inst, 'uninst': uninst}
 
         def done(res) -> None:
-            inst, uninst, plan = res
+            plan = res['plan']
+            if 'inst' not in res:
+                crash = res['crash']
+                if crash and len(crash) == len(plan.errors) and not confirm_crash:
+                    if self.app.confirm_crash('This set of Fantasia X voices', res['findings'] or crash):
+                        self._write_fx_scripts(FX, cfg, out, ext, limits.CRASH_CONFIRMATIONS)
+                        return
+                    self.plan_panel.set('No script was written: a base voice uses values known to crash the original '
+                                        'engine, and installing it was not confirmed twice.\n\n%s'
+                                        % '\n'.join('• ' + f for f in (res['findings'] or crash)))
+                    return
+                self.plan_panel.set('The install cannot be planned, so no script was written:\n\n%s'
+                                    % '\n'.join('• ' + e for e in plan.errors))
+                self.app.show_error('The Fantasia X install cannot be planned: %s' % plan.errors[0],
+                                    problems=plan.errors)
+                return
+            inst, uninst = res['inst'], res['uninst']
             lines = ['Written (not run):', '  ' + inst, '  ' + uninst, '',
                      'To install: open PowerShell as administrator and run', '  powershell -NoProfile -ExecutionPolicy '
                      'Bypass -File "%s"' % inst, 'then restart the programs that use MS Agent.', '',
                      plan.describe()]
+            if confirm_crash:
+                lines.insert(3, '  (you confirmed twice: a base voice uses values known to crash the original engine)')
             self.plan_panel.set('\n'.join(lines))
             self._engine_status()
             self.app.set_status('wrote %s and %s' % (os.path.basename(inst), os.path.basename(uninst)))
@@ -1994,6 +2064,14 @@ class EffectsPage(Page):
             if str(m.base.mode_guid).upper() in (f_clsid.upper(), m_clsid.upper()):
                 lang = langid
         text, guid = strip_tags(self._text()), m.mode_guid
+        try:
+            fx_installed = FX_installed()
+        except Exception:                               # noqa: BLE001 - a registry read that failed
+            fx_installed = None
+        if fx_installed is None:
+            # MS Agent only knows modes of an installed Fantasia X; say so instead of starting it to fail
+            self.app.show_error(agent_mode_failure(m.name, None, None))
+            return
 
         def work(job):
             job.progress(None, '%s is speaking with %s' % (char, m.name))
@@ -2001,8 +2079,7 @@ class EffectsPage(Page):
 
         def done(r) -> None:
             if not r.ok:
-                self.app.show_error('MS Agent could not speak with %s: %s (is it in the installed FantasiaX.json?)'
-                                    % (m.name, r.error or 'unknown error'), details=r.stderr or '')
+                self.app.show_error(agent_mode_failure(m.name, r.error, fx_installed), details=r.stderr or '')
             else:
                 self.app.set_status('%s spoke with %s' % (char, m.name))
         self.app.run_job('testing %s in MS Agent' % m.name, work, done, busy=[self.test_mode_btn])

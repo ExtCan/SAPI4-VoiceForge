@@ -32,7 +32,6 @@ everything to other files; tests use that. Testing and looking up words run the 
 """
 from __future__ import annotations
 
-import datetime as _dt
 import logging
 import os
 import re
@@ -462,113 +461,397 @@ def _cmd_lines(head: list, sets: list, body: list) -> list:
             + ['set "%s=%s"' % (k, _cmd_text(v)) for k, v in sets] + body)
 
 
-#: File in the admin-backups folder naming the backup the last Microsoft install made ("none":
-#: there was no dictionary before it). The undo script restores exactly that one.
+#: The Microsoft install keeps a stack of records in the ``admin-backups`` folder next to the staged
+#: copy; every install pushes one, every run of the undo script pops one:
+#:
+#: * :data:`INSTALL_DEPTH_FILE`: how many installs the undo script can still reverse;
+#: * ``install-<n>.txt``: what install ``<n>`` replaced: the name of its backup in that folder, or
+#:   ``none`` (there was no dictionary);
+#: * :data:`FIRST_INSTALL_RECORD`: the same for the state before VoiceForge's first install. It is
+#:   written once and never overwritten while any install is recorded; the "undo all" script
+#:   (``install_script(..., undo='all')``) restores it;
+#: * :data:`BACKUP_SERIAL_FILE`: the last backup number. Backups are named ``000001-<user>.lex``,
+#:   ``000002-<user>.lex``... so they sort in install order.
+INSTALL_DEPTH_FILE = 'installs.txt'
+FIRST_INSTALL_RECORD = 'first-install.txt'
+BACKUP_SERIAL_FILE = 'serial.txt'
+#: Older install scripts kept only one record, here (the backup their last install made, or "none").
+#: The current scripts read it once as install 1 and then remove it.
 LAST_INSTALL_RECORD = 'last-install.txt'
+#: VoiceForge's TruVoice install saves the registry setting it replaces in this file, next to
+#: VoiceForge's english.dic ("none", or "sz:"/"ex:" + the old value); the undo script puts it back.
+TRUVOICE_SAVED_SETTING = 'registry-before.txt'
 _ADMIN_CHECK = 'net session >nul 2>&1 || (echo Please run this script as administrator. & exit /b 1)'
 
+_MS_DONE = [':done',
+            'echo Close and restart programs that use the voice (MS Agent) for the change to take effect.',
+            'exit /b 0']
+_MS_FAILED = [':failed',
+              'echo Could not change "%REAL%" (see the message above).',
+              'exit /b 1']
 
-def _ms_scripts(loc: LexiconLocation, e: str, undo: bool) -> list:
+# One undo step: pop the newest install record and put back what that install replaced.
+_MS_UNDO_STEP = [
+    ':step',
+    'set "DEPTH="',
+    'if exist "%DEPTHF%" set /p DEPTH=<"%DEPTHF%"',
+    'if not defined DEPTH goto legacy',
+    'set /a DEPTH=DEPTH+0',
+    'if %DEPTH% LEQ 0 goto nothingleft',
+    'set "REC=%BDIR%\\install-%DEPTH%.txt"',
+    'set "LAST="',
+    'if exist "%REC%" set /p LAST=<"%REC%"',
+    'if not defined LAST goto badrecord',
+    'if "%LAST%"=="none" goto stepremove',
+    'if not exist "%BDIR%\\%LAST%" goto missing',
+    'copy /y "%BDIR%\\%LAST%" "%REAL%" >nul || goto failed',
+    'echo Restored "%REAL%" as it was before install %DEPTH%.',
+    'goto popped',
+    ':stepremove',
+    'if exist "%REAL%" del /f /q "%REAL%"',
+    'if exist "%REAL%" goto failed',
+    'echo Removed "%REAL%": there was no dictionary before install %DEPTH%.',
+    ':popped',
+    'del /f /q "%REC%"',
+    'set /a DEPTH=DEPTH-1',
+    '<nul set /p "=%DEPTH%" >"%DEPTHF%"',
+    'if %DEPTH% GTR 0 goto more',
+    'if exist "%FIRST%" del /f /q "%FIRST%"',
+    'echo That was VoiceForge\'s first install: the dictionary is as it was before VoiceForge.',
+    'goto done',
+    ':more',
+    'echo Installs left to undo: %DEPTH%. Run this script again to go back one more install.',
+    'goto done',
+    ':nothingleft',
+    'echo Nothing to undo: every VoiceForge install of "%REAL%" has been undone.',
+    'exit /b 0',
+    ':badrecord',
+    'echo The install record "%REC%" is missing or empty; nothing was changed. Earlier copies of the file are in "%BDIR%".',
+    'exit /b 1',
+    # an older install script kept only its last install, in last-install.txt
+    ':legacy',
+    'set "LAST="',
+    'if exist "%RECORD%" set /p LAST=<"%RECORD%"',
+    'if not defined LAST goto norecord',
+    'if "%LAST%"=="none" goto legacyremove',
+    'if not exist "%BDIR%\\%LAST%" goto missing',
+    'copy /y "%BDIR%\\%LAST%" "%REAL%" >nul || goto failed',
+    'del /f /q "%RECORD%"',
+    'echo Restored "%REAL%" as it was before the last install.',
+    'goto done',
+    ':legacyremove',
+    'if exist "%REAL%" del /f /q "%REAL%"',
+    'if exist "%REAL%" goto failed',
+    'del /f /q "%RECORD%"',
+    'echo Removed "%REAL%": there was no dictionary before the last install.',
+    'goto done',
+    ':norecord',
+    # no record at all: remove the file only if it is VoiceForge's copy and no backup could hold an older one
+    'if not exist "%REAL%" goto nothing',
+    'dir /b /a-d "%BDIR%\\*%NAME%" >nul 2>&1 && goto oldbackups',
+    'if not exist "%STAGED%" goto notours',
+    'fc /b "%STAGED%" "%REAL%" >nul 2>&1 || goto notours',
+    'del /f /q "%REAL%"',
+    'if exist "%REAL%" goto failed',
+    'echo Removed "%REAL%": VoiceForge had installed it and kept no older copy.',
+    'goto done',
+    ':notours',
+    'echo "%REAL%" was not installed by VoiceForge; it was left as it is.',
+    'exit /b 1',
+    ':oldbackups',
+    'echo No record of the last install; nothing was changed. Earlier copies of the file are in "%BDIR%".',
+    'exit /b 1',
+    ':nothing',
+    'echo Nothing to undo: "%REAL%" does not exist.',
+    'exit /b 0',
+    ':missing',
+    'echo The backup "%BDIR%\\%LAST%" is missing; nothing was changed.',
+    'exit /b 1']
+
+# Undo all: put back the state from before VoiceForge's first install and clear the records.
+_MS_UNDO_ALL = [
+    'set "FIRSTV="',
+    'if exist "%FIRST%" set /p FIRSTV=<"%FIRST%"',
+    'if not defined FIRSTV goto step',
+    'if "%FIRSTV%"=="none" goto allremove',
+    'if not exist "%BDIR%\\%FIRSTV%" goto missingfirst',
+    'copy /y "%BDIR%\\%FIRSTV%" "%REAL%" >nul || goto failed',
+    'echo Restored "%REAL%" as it was before VoiceForge\'s first install.',
+    'goto cleared',
+    ':allremove',
+    'if exist "%REAL%" del /f /q "%REAL%"',
+    'if exist "%REAL%" goto failed',
+    'echo Removed "%REAL%": there was no dictionary before VoiceForge\'s first install.',
+    ':cleared',
+    'del /f /q "%BDIR%\\install-*.txt" >nul 2>&1',
+    '<nul set /p "=0" >"%DEPTHF%"',
+    'del /f /q "%FIRST%"',
+    'if exist "%RECORD%" del /f /q "%RECORD%"',
+    'goto done',
+    ':missingfirst',
+    'echo The backup "%BDIR%\\%FIRSTV%" is missing; nothing was changed.',
+    'exit /b 1']
+
+_MS_INSTALL = [
+    'if not exist "%STAGED%" goto nostaged',
+    'if not exist "%LEXDIR%\\" mkdir "%LEXDIR%" || goto failed',
+    'if not exist "%BDIR%\\" mkdir "%BDIR%" || goto failed',
+    'set "DEPTH=0"',
+    'if exist "%DEPTHF%" goto readdepth',
+    # an older install script kept only its last install (last-install.txt): that becomes install 1
+    'set "LAST="',
+    'if exist "%RECORD%" set /p LAST=<"%RECORD%"',
+    'if not defined LAST goto havedepth',
+    '<nul set /p "=%LAST%" >"%BDIR%\\install-1.txt"',
+    'set "DEPTH=1"',
+    'if exist "%FIRST%" goto havedepth',
+    '<nul set /p "=%LAST%" >"%FIRST%"',
+    'goto havedepth',
+    ':readdepth',
+    'set /p DEPTH=<"%DEPTHF%"',
+    ':havedepth',
+    'set /a DEPTH=DEPTH+1',
+    'set "BNAME=none"',
+    'if not exist "%REAL%" goto install',
+    'set "SERIAL=0"',
+    'if exist "%SERIALF%" set /p SERIAL=<"%SERIALF%"',
+    ':pick',
+    'set /a SERIAL=SERIAL+1',
+    'set "PAD=00000%SERIAL%"',
+    'set "BNAME=%PAD:~-6%-%NAME%"',
+    'if exist "%BDIR%\\%BNAME%" goto pick',
+    'copy /y "%REAL%" "%BDIR%\\%BNAME%" >nul || goto failed',
+    '<nul set /p "=%SERIAL%" >"%SERIALF%"',
+    ':install',
+    'copy /y "%STAGED%" "%REAL%" >nul || goto failed',
+    # set /p from nul always sets errorlevel 1, so check the files instead of using ||
+    'set "REC=%BDIR%\\install-%DEPTH%.txt"',
+    '<nul set /p "=%BNAME%" >"%REC%"',
+    '<nul set /p "=%DEPTH%" >"%DEPTHF%"',
+    'if exist "%FIRST%" goto recorded',
+    '<nul set /p "=%BNAME%" >"%FIRST%"',
+    ':recorded',
+    'if exist "%RECORD%" del /f /q "%RECORD%"',
+    'if not exist "%REC%" echo Warning: could not write "%REC%"; the undo script cannot reverse this install.',
+    'echo Installed "%REAL%" (VoiceForge install number %DEPTH%).',
+    'echo Each run of the undo script reverses one install; the undo-all script goes back to before VoiceForge.',
+    'echo Close and restart programs that use the voice (MS Agent) to hear the new words.',
+    'exit /b 0',
+    ':nostaged',
+    'echo VoiceForge\'s edited dictionary "%STAGED%" is missing; nothing was changed.',
+    'exit /b 1',
+    ':failed',
+    'echo Could not install "%REAL%" (see the message above).',
+    'exit /b 1']
+
+
+def _undo_mode(undo) -> str:
+    """'' (install), 'step' or 'all' for the ``undo`` argument of :func:`install_script`."""
+    if undo is False or undo is None or undo == '':
+        return ''
+    if undo is True:
+        return 'step'
+    if isinstance(undo, str) and undo.strip().lower() in ('all', 'step', 'last'):
+        return 'all' if undo.strip().lower() == 'all' else 'step'
+    raise LexiconError("undo must be False, True (undo the last install) or 'all' (undo every install), not %r" % (undo,))
+
+
+def _ms_scripts(loc: LexiconLocation, e: str, undo) -> list:
+    """The Microsoft install script, or (``undo`` True) the one that reverses the newest recorded
+    install, or (``undo='all'``) the one that goes back to the state before VoiceForge's first
+    install. See :data:`INSTALL_DEPTH_FILE` for the records they keep."""
+    mode = _undo_mode(undo)
     real = loc.real_path
     staged = loc.staged_path or staged_default(e, real)
     bdir = os.path.join(os.path.dirname(staged), 'admin-backups')
     sets = [('REAL', real), ('LEXDIR', os.path.dirname(real)), ('STAGED', staged), ('BDIR', bdir),
-            ('NAME', os.path.basename(real)), ('RECORD', os.path.join(bdir, LAST_INSTALL_RECORD))]
-    head = ['VoiceForge: %s the Microsoft TTS user dictionary %s.' % ('undo the last install of' if undo else 'install', real),
+            ('NAME', os.path.basename(real)), ('RECORD', os.path.join(bdir, LAST_INSTALL_RECORD)),
+            ('FIRST', os.path.join(bdir, FIRST_INSTALL_RECORD)), ('DEPTHF', os.path.join(bdir, INSTALL_DEPTH_FILE)),
+            ('SERIALF', os.path.join(bdir, BACKUP_SERIAL_FILE))]
+    what = {'': 'install', 'step': 'undo the newest install of',
+            'all': 'undo every install (back to before VoiceForge) of'}[mode]
+    head = ['VoiceForge: %s the Microsoft TTS user dictionary %s.' % (what, real),
             'Needs administrator rights (right-click, Run as administrator). Made by voiceforge.lexicon.install_script.']
-    if undo:
-        body = [_ADMIN_CHECK,
-                'set "LAST="',
-                'if exist "%RECORD%" set /p LAST=<"%RECORD%"',
-                'if not defined LAST goto norecord',
-                'if "%LAST%"=="none" goto remove',
-                'if not exist "%BDIR%\\%LAST%" goto missing',
-                'copy /y "%BDIR%\\%LAST%" "%REAL%" >nul || goto failed',
-                'echo Restored "%REAL%" as it was before the last install.',
-                'goto done',
-                ':remove',
-                'if not exist "%REAL%" goto done',
-                'del /f /q "%REAL%"',
-                'if exist "%REAL%" goto failed',
-                'echo Removed "%REAL%": there was no dictionary before the last install.',
-                'goto done',
-                ':norecord',
-                # no record: remove the file only if it is VoiceForge's copy and no backup could hold an older one
-                'if not exist "%REAL%" goto nothing',
-                'dir /b /a-d "%BDIR%\\*%NAME%" >nul 2>&1 && goto oldbackups',
-                'if not exist "%STAGED%" goto notours',
-                'fc /b "%STAGED%" "%REAL%" >nul 2>&1 || goto notours',
-                'goto remove',
-                ':notours',
-                'echo "%REAL%" was not installed by VoiceForge; it was left as it is.',
-                'exit /b 1',
-                ':oldbackups',
-                'echo No record of the last install; nothing was changed. Earlier copies of the file are in "%BDIR%".',
-                'exit /b 1',
-                ':nothing',
-                'echo Nothing to undo: "%REAL%" does not exist.',
-                'exit /b 0',
-                ':missing',
-                'echo The backup "%BDIR%\\%LAST%" is missing; nothing was changed.',
-                'exit /b 1',
-                ':failed',
-                'echo Could not change "%REAL%" (see the message above).',
-                'exit /b 1',
-                ':done',
-                'echo Close and restart programs that use the voice (MS Agent) for the change to take effect.',
-                'exit /b 0']
+    if mode == 'step':
+        head.append('Each run undoes one install; run it again to go back further.')
+    if mode == '':
+        body = [_ADMIN_CHECK] + _MS_INSTALL
+    elif mode == 'step':
+        body = [_ADMIN_CHECK] + _MS_UNDO_STEP + _MS_FAILED + _MS_DONE
     else:
-        stamp = _dt.datetime.now().strftime('%Y%m%d-%H%M%S')
-        body = [_ADMIN_CHECK,
-                'if not exist "%STAGED%" goto nostaged',
-                'if not exist "%LEXDIR%\\" mkdir "%LEXDIR%" || goto failed',
-                'if not exist "%BDIR%\\" mkdir "%BDIR%" || goto failed',
-                'set "BNAME=none"',
-                'if not exist "%REAL%" goto install',
-                ':pick',
-                'set "BNAME=%s-%%RANDOM%%%%RANDOM%%-%%NAME%%"' % stamp,
-                'if exist "%BDIR%\\%BNAME%" goto pick',
-                'copy /y "%REAL%" "%BDIR%\\%BNAME%" >nul || goto failed',
-                ':install',
-                'copy /y "%STAGED%" "%REAL%" >nul || goto failed',
-                # set /p from nul always sets errorlevel 1, so check the file instead of using ||
-                'if exist "%RECORD%" del /f /q "%RECORD%"',
-                '<nul set /p "=%BNAME%" >"%RECORD%"',
-                'if not exist "%RECORD%" echo Warning: could not write "%RECORD%"; the undo script cannot reverse this install.',
-                'echo Installed "%REAL%"',
-                'echo Close and restart programs that use the voice (MS Agent) to hear the new words.',
-                'exit /b 0',
-                ':nostaged',
-                'echo VoiceForge\'s edited dictionary "%STAGED%" is missing; nothing was changed.',
-                'exit /b 1',
-                ':failed',
-                'echo Could not install "%REAL%" (see the message above).',
-                'exit /b 1']
+        body = [_ADMIN_CHECK] + _MS_UNDO_ALL + _MS_UNDO_STEP + _MS_FAILED + _MS_DONE
     return _cmd_lines(head, sets, body)
 
 
+def install_state(engine: str = 'microsoft', *, location: Optional[str] = None) -> dict:
+    """What VoiceForge's install scripts recorded (read only; nothing is run or changed).
+
+    Microsoft: ``{'installs': n, 'first': backup name | 'none' | None, 'records': [...newest last],
+    'folder': admin-backups folder}``; ``installs`` is how many runs of the undo script can still
+    reverse an install. TruVoice: ``{'saved': the setting the install replaced ('none', 'sz:...',
+    'ex:...') or None, 'file': where it is kept}``."""
+    e = engine_id(engine)
+    if e == 'truvoice':
+        f = os.path.join(os.path.dirname(truvoice.own_file()), TRUVOICE_SAVED_SETTING)
+        return {'saved': _read_text(f), 'file': f}
+    if e != 'microsoft':
+        raise LexiconError('%s keeps no install records' % e)
+    loc = globals()['location'](e, location)
+    staged = loc.staged_path or staged_default(e, loc.real_path)
+    bdir = os.path.join(os.path.dirname(staged), 'admin-backups')
+    depth_txt = _read_text(os.path.join(bdir, INSTALL_DEPTH_FILE))
+    try:
+        depth = max(0, int(depth_txt)) if depth_txt is not None else None
+    except ValueError:
+        depth = None
+    if depth is None:                                  # older scripts: one record at most
+        last = _read_text(os.path.join(bdir, LAST_INSTALL_RECORD))
+        return {'installs': 1 if last else 0, 'first': None, 'records': [last] if last else [], 'folder': bdir}
+    records = [_read_text(os.path.join(bdir, 'install-%d.txt' % i)) for i in range(1, depth + 1)]
+    return {'installs': depth, 'first': _read_text(os.path.join(bdir, FIRST_INSTALL_RECORD)), 'records': records,
+            'folder': bdir}
+
+
+def _read_text(path: str) -> Optional[str]:
+    try:
+        with open(path, 'rb') as f:
+            return f.read().decode('utf-8', 'replace').strip() or None
+    except OSError:
+        return None
+
+
+def _tv_query(var: str, had: str, kind: Optional[str] = None) -> str:
+    """A .cmd line that reads TruVoice's per-user dictionary setting with ``reg query`` (read only):
+    ``had`` is set to 1 when the value exists, ``var`` to its data and ``kind`` to its type."""
+    v = truvoice.REG_VALUE
+    sets = 'set "%s=1" & set "%s=%%%%C"' % (had, var) + (' & set "%s=%%%%B"' % kind if kind else '')
+    return ('for /f "tokens=1,2,*" %%%%A in (\'reg query "%%KEY%%" /v %s 2^>nul\') do if /i "%%%%A"=="%s" (%s)'
+            % (v, v, sets))
+
+
+def _tv_scripts(mode: str) -> tuple[list, list]:
+    """(head, body) of the TruVoice install script (``mode`` '') or its undo script."""
+    v = truvoice.REG_VALUE
+    if mode:
+        head = ['VoiceForge: make L&H TruVoice read the dictionary it read before VoiceForge\'s install, for this '
+                'Windows user only.',
+                'It changes the setting only while it still names VoiceForge\'s file. No administrator rights needed.']
+        body = ['set "HAD="',
+                'set "CUR="',
+                _tv_query('CUR', 'HAD'),
+                'if not defined HAD goto notset',
+                'if /i not "%CUR%"=="%DIC%" goto notours',
+                'set "SAVEDV="',
+                'if exist "%SAVED%" set /p SAVEDV=<"%SAVED%"',
+                # no saved setting (an older install script): the value is VoiceForge's, so remove it
+                'if not defined SAVEDV goto remove',
+                'if "%SAVEDV%"=="none" goto remove',
+                'set "KIND=%SAVEDV:~0,3%"',
+                'set "OLDV=%SAVEDV:~3%"',
+                'set "TYPE=REG_SZ"',
+                'if "%KIND%"=="ex:" set "TYPE=REG_EXPAND_SZ"',
+                'reg add "%%KEY%%" /v %s /t %%TYPE%% /d "%%OLDV%%" /f >nul || goto failed' % v,
+                'del /f /q "%SAVED%"',
+                'echo TruVoice reads "%OLDV%" again, as it did before VoiceForge\'s install.',
+                'goto done',
+                ':remove',
+                'reg delete "%%KEY%%" /v %s /f >nul 2>&1' % v,
+                'if exist "%SAVED%" del /f /q "%SAVED%"',
+                'echo TruVoice uses its default dictionary again.',
+                'goto done',
+                ':notset',
+                'echo TruVoice is not set to read VoiceForge\'s dictionary; nothing was changed.',
+                'exit /b 0',
+                ':notours',
+                'echo TruVoice reads "%CUR%", not VoiceForge\'s file; nothing was changed.',
+                'exit /b 1',
+                ':failed',
+                'echo Could not set the registry value; nothing was changed.',
+                'exit /b 1',
+                ':done',
+                'echo Close and restart programs that use TruVoice (MS Agent) for the change to take effect.',
+                'exit /b 0']
+        return head, body
+    head = ['VoiceForge: make L&H TruVoice read its user dictionary from VoiceForge\'s file, for this Windows user only.',
+            'The setting it replaces is saved first; the undo script puts it back. No administrator rights needed.']
+    body = ['set "HAD="',
+            'set "OLD="',
+            'set "OLDT="',
+            _tv_query('OLD', 'HAD', 'OLDT'),
+            'if not defined HAD goto savenone',
+            # already VoiceForge's file (the script ran before): keep the setting saved then
+            'if /i "%OLD%"=="%DIC%" goto saved',
+            'set "KIND=sz:"',
+            'if /i "%OLDT%"=="REG_EXPAND_SZ" set "KIND=ex:"',
+            'if exist "%SAVED%" del /f /q "%SAVED%"',
+            '<nul set /p "=%KIND%%OLD%" >"%SAVED%"',
+            'goto checksaved',
+            ':savenone',
+            'if exist "%SAVED%" del /f /q "%SAVED%"',
+            '<nul set /p "=none" >"%SAVED%"',
+            ':checksaved',
+            'if not exist "%SAVED%" goto nosave',
+            ':saved',
+            'reg add "%%KEY%%" /v %s /t REG_SZ /d "%%DIC%%" /f >nul || goto failed' % v,
+            'echo TruVoice now reads "%DIC%"',
+            'if defined HAD if /i not "%OLD%"=="%DIC%" echo It read "%OLD%" before; the undo script switches it back.',
+            'echo Close and restart programs that use TruVoice (MS Agent) to hear the new words.',
+            'exit /b 0',
+            ':nosave',
+            'echo Could not save the current setting in "%SAVED%"; nothing was changed.',
+            'exit /b 1',
+            ':failed',
+            'echo Could not set the registry value.',
+            'exit /b 1']
+    return head, body
+
+
+def _tv_user_file(own_forms: tuple) -> Optional[str]:
+    """The dictionary TruVoice reads for this user when the per-user setting names a file in an
+    ordinary folder that is not VoiceForge's own (``own_forms``: its path as written and as put in
+    the registry); VoiceForge then edits that file directly."""
+    from .common import is_virtualized_location, override_root
+    if override_root():
+        return None
+    reg = truvoice.registry_path()
+    if not reg or is_virtualized_location(reg):
+        return None
+    norm = lambda p: os.path.normcase(os.path.abspath(p))           # noqa: E731
+    if norm(reg) in {norm(p) for p in own_forms if p}:
+        return None
+    return reg
+
+
 def install_script(engine: str, out_path: Optional[str] = None, *, location: Optional[str] = None,
-                   undo: bool = False) -> str:
-    """Write the .cmd that makes the engine use VoiceForge's edited dictionary (``undo``: the one that
-    reverts that). Returns the script path; VoiceForge never runs it.
+                   undo=False) -> str:
+    """Write the .cmd that makes the engine use VoiceForge's edited dictionary (``undo=True``: the one
+    that reverses the newest install; ``undo='all'``: the one that goes back to before VoiceForge's
+    first install). Returns the script path; VoiceForge never runs it.
 
     * microsoft: copies the staged ``<user>.lex`` into ``<engine folder>\\Lex`` (needs administrator
-      rights; run it again after more edits). The file it replaces is first copied to
-      ``admin-backups`` next to the staged copy and :data:`LAST_INSTALL_RECORD` names that copy
-      ("none" when there was no file). Undo: puts exactly that copy back, or removes the file when
-      there was none before; it never removes a file this script did not install.
+      rights; run it again after more edits). Each install first copies the file it replaces to
+      ``admin-backups`` next to the staged copy (``000001-<user>.lex``, ``000002-...``: install order)
+      and pushes a record of it (:data:`INSTALL_DEPTH_FILE`). Each run of the undo script pops one
+      record: it puts that copy back, or removes the file when there was none before, so repeated
+      runs walk back through the installs. Undo all puts back the state from before the first
+      install (:data:`FIRST_INSTALL_RECORD`). Neither ever removes a file VoiceForge did not install.
     * truvoice: sets ``HKCU\\Software\\L&H\\TruVoice\\TextToSpeech\\Dictionary`` ``ENGLISH`` to VoiceForge's
-      english.dic for the current Windows user (no admin rights; once). Undo: deletes that value.
+      english.dic for the current Windows user (no admin rights; once). It first saves the setting
+      it replaces (:data:`TRUVOICE_SAVED_SETTING`). Undo (step or all): puts that setting back, or
+      removes the value when there was none, and only while the value still names VoiceForge's file.
+      Refused when the setting already names a dictionary of your own: VoiceForge edits that one directly.
 
     Paths may contain ( ) & ^ ! % and spaces (``C:\\Program Files (x86)``): each is set once in a
     ``set "NAME=..."`` line and only used quoted, outside parenthesised blocks."""
     from .. import paths
+    mode = _undo_mode(undo)
     e = engine_id(engine)
     loc = globals()['location'](e, location)
     if e == 'tts3000':
         raise LexiconError('TTS3000 keeps no user words of its own; VoiceForge applies its list to its renders')
     lexdir = os.path.join(paths.work_dir(), 'lexicon')
-    out_path = out_path or os.path.join(lexdir, '%s-%s-lexicon.cmd' % ('undo' if undo else 'install', e))
+    prefix = {'': 'install', 'step': 'undo', 'all': 'undo-all'}[mode]
+    out_path = out_path or os.path.join(lexdir, '%s-%s-lexicon.cmd' % (prefix, e))
     if e == 'truvoice':
         target = truvoice.own_file()
         ansi = paths.ansi_form(os.path.dirname(target)) if os.name == 'nt' else os.path.dirname(target)
@@ -576,33 +859,26 @@ def install_script(engine: str, out_path: Optional[str] = None, *, location: Opt
             raise LexiconError('the path %s cannot be shown in the ANSI code page TruVoice uses; set VOICEFORGE_WORK '
                                'to a plain folder such as C:\\VoiceForgeWork' % target)
         target_a = os.path.join(ansi, os.path.basename(target))
-        sets = [('KEY', truvoice.REG_KEY), ('DIC', target_a)]
-        if undo:
-            body = ['reg delete "%%KEY%%" /v %s /f >nul 2>&1' % truvoice.REG_VALUE,
-                    'echo TruVoice uses its default dictionary again.',
-                    'exit /b 0']
-        else:
+        sets = [('KEY', truvoice.REG_KEY), ('DIC', target_a),
+                ('SAVED', os.path.join(os.path.dirname(target), TRUVOICE_SAVED_SETTING))]
+        if not mode:
+            theirs = location is None and _tv_user_file((target, target_a))
+            if theirs:
+                raise LexiconError('TruVoice already reads your own dictionary %s, and VoiceForge edits that file '
+                                   'directly: no install step is needed (the script would switch TruVoice to '
+                                   'VoiceForge\'s file %s instead)' % (theirs, target))
             if not os.path.isfile(target):
                 raise LexiconError('truvoice: there is no VoiceForge dictionary yet (add words first)')
-            body = ['reg add "%%KEY%%" /v %s /t REG_SZ /d "%%DIC%%" /f >nul || goto failed' % truvoice.REG_VALUE,
-                    'echo TruVoice now reads "%DIC%"',
-                    'echo Close and restart programs that use TruVoice (MS Agent) to hear the new words.',
-                    'exit /b 0',
-                    ':failed',
-                    'echo Could not set the registry value.',
-                    'exit /b 1']
-        head = ['VoiceForge: make L&H TruVoice %s for this Windows user only.' % (
-                    'use its default dictionary again' if undo else 'read its user dictionary from VoiceForge\'s file'),
-                'No administrator rights needed. Made by voiceforge.lexicon.install_script.']
+        head, body = _tv_scripts(mode)
         lines = _cmd_lines(head, sets, body)
     else:
-        if not undo:
+        if not mode:
             if not loc.staged_path:
                 raise LexiconError('%s: VoiceForge writes this dictionary directly (%s); no install step is needed'
                                    % (e, loc.write_path))
             if not os.path.isfile(loc.staged_path):
                 raise LexiconError('%s: there are no staged edits (add words first)' % e)
-        lines = _ms_scripts(loc, e, undo)
+        lines = _ms_scripts(loc, e, mode)
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     with open(out_path, 'w', encoding='utf-8', newline='\r\n') as f:
         f.write('\n'.join(lines) + '\n')
@@ -770,4 +1046,5 @@ __all__ = ['engines', 'location', 'list_words', 'problems', 'word_warnings', 'ad
            'export_csv', 'import_csv', 'backups', 'original_backup', 'check_backup', 'restore', 'pending',
            'install_script', 'test', 'lookup', 'to_native', 'to_ipa', 'notation_help',
            'LexEntry', 'LexiconLocation', 'LexiconError', 'ConfirmationRequired', 'TestResult', 'PARAM_HELP',
-           'ENGINE_IDS', 'ENV_ROOT', 'KEEP_BACKUPS', 'MAX_RESTORE_BYTES', 'LAST_INSTALL_RECORD']
+           'ENGINE_IDS', 'ENV_ROOT', 'KEEP_BACKUPS', 'MAX_RESTORE_BYTES', 'LAST_INSTALL_RECORD',
+           'install_state', 'FIRST_INSTALL_RECORD', 'INSTALL_DEPTH_FILE', 'BACKUP_SERIAL_FILE', 'TRUVOICE_SAVED_SETTING']

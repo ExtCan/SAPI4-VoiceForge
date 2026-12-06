@@ -9,6 +9,7 @@ build, install scripts and the "Use in MS Agent" panel. Nothing is installed: ``
 With VOICEFORGE_FAST unset, one TTS3000 and one TruVoice character are also previewed and built with
 the original engines.
 """
+import gc
 import os
 import shutil
 import tempfile
@@ -221,6 +222,8 @@ class PageBase(unittest.TestCase):
         else:
             os.environ['VOICEFORGE_WORK'] = cls._old_work
         shutil.rmtree(cls.tmp, ignore_errors=True)
+        cls.app = cls.root = cls.page = None          # free the window's Tk objects here, on the Tk thread
+        gc.collect()
 
     def setUp(self):
         self.app.errors.clear()
@@ -820,6 +823,7 @@ class TestSpectrograms(unittest.TestCase):
         from voiceforge.gui.settings import Settings
         self.app = VoiceForgeApp(self.root, theme='light', settings=Settings(path=os.path.join(self.tmp, 's.json')),
                                  probe=False, testing=True, synchronous_jobs=True)
+        self.addCleanup(gc.collect)                     # runs last: the closed window is freed on this thread
         self.addCleanup(self._close)
         self.root.geometry('1100x720+0+0')
 
@@ -832,6 +836,7 @@ class TestSpectrograms(unittest.TestCase):
             self.root.destroy()
         except tk.TclError:
             pass
+        self.app = self.root = None
 
     def settle(self, secs=0.6):
         self.app.jobs.wait(120, pump=self.root.update)
@@ -956,6 +961,14 @@ class TestRealEngines(PageBase):
         pcm, _ = render(p._text(), mode=p.built['slot'], dll=p.built['dll'], pitch=p.agent['Pitch'],
                         speed=p.agent['Speed'])
         self.assertTrue(np.array_equal(np.asarray(pcm, np.int16), b))
+
+
+def tearDownModule():
+    """Wait for the job threads and free what is left of the windows here, on the Tk thread (a worker thread
+    must never free a Tk object: tests/test_gui_threads.py)."""
+    from voiceforge.gui import worker
+    worker.wait_for_workers(60)
+    gc.collect()
 
 
 if __name__ == '__main__':

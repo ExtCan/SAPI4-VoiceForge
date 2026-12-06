@@ -23,6 +23,7 @@ import numpy as np
 from voiceforge import paths
 from voiceforge.studio import server as S
 from voiceforge.wavio import write_wav
+from tests import needs_frontend_data
 
 FAST = os.environ.get('VOICEFORGE_FAST') == '1'
 STATIC = os.path.join(os.path.dirname(S.__file__), 'static')
@@ -54,6 +55,11 @@ class StudioBase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.work = tempfile.mkdtemp(prefix='vf_studio_test_')
+        # everything the server writes through paths.work_dir() (install staging, projects, caches) goes
+        # into this class's temp folder too, never into the real %LOCALAPPDATA%\VoiceForge (round-3 release
+        # review: every run left a vf_studio_install_test-* folder with a 1.6 MB .vce in install-staging)
+        cls._old_work = os.environ.get('VOICEFORGE_WORK')
+        os.environ['VOICEFORGE_WORK'] = os.path.join(cls.work, 'work')
         cls.httpd, cls.studio = S.make_server('127.0.0.1', 0, work_dir=cls.work)
         cls.port = cls.httpd.server_address[1]
         cls.thread = threading.Thread(target=cls.httpd.serve_forever, kwargs={'poll_interval': 0.1}, daemon=True)
@@ -64,6 +70,10 @@ class StudioBase(unittest.TestCase):
     def tearDownClass(cls):
         cls.httpd.shutdown()
         cls.httpd.server_close()
+        if cls._old_work is None:
+            os.environ.pop('VOICEFORGE_WORK', None)
+        else:
+            os.environ['VOICEFORGE_WORK'] = cls._old_work
         shutil.rmtree(cls.work, ignore_errors=True)
 
     # ------------------------------------------------------------------ http helpers
@@ -423,6 +433,7 @@ class TestVoices(StudioBase):
         st, _ = self.req('DELETE', '/api/voices/%s/variants/99' % d['id'])
         self.assertEqual(st, 400)
 
+    @needs_frontend_data
     def test_units_endpoints(self):
         d = self.open('sam')
         r = self.ok('GET', '/api/voices/%s/units?q=AA1&limit=5' % d['id'])
@@ -471,6 +482,7 @@ class TestVoices(StudioBase):
         self.assertIn('silent', data['error'])
         self.assertFalse(self.ok('GET', '/api/voices/' + k['id'])['modified'])
 
+    @needs_frontend_data
     def test_speak_python_and_design_cheap(self):
         sp = self.task(self.ok('POST', '/api/speak', {'voice': 'sam', 'text': 'Hello there.', 'engine': 'python'}))
         self.assertEqual(sp['engine'], 'python')
@@ -513,6 +525,10 @@ class TestVoices(StudioBase):
         self.assertEqual(st, 400)                                    # stock GUID
         c = self.ok('POST', '/api/voices/%s/clone' % d['id'], {'name': 'VF Studio Install Test'})
         r = self.ok('POST', '/api/voices/%s/install' % c['id'], {'cfg': True})
+        staged = os.path.join(self.work, 'work', 'install-staging')
+        self.assertTrue(os.path.isdir(staged) and any(n.startswith('vf_studio_install_test')
+                                                      for n in os.listdir(staged)),
+                        'the voice is staged in the test work folder, not in the real one')
         self.assertIn('snippets', r)
         self.assertIn(c['guid'], r['snippets']['vbscript'])
         if r['ok']:

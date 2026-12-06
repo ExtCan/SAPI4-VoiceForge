@@ -9,6 +9,7 @@ voices and ranges, rendering (stubbed, with progress and cancel), exports (WAV, 
 With VOICEFORGE_FAST unset, Mary sings a short tune exactly and TruVoice through PSOLA, and the LWV of
 the song is checked.
 """
+import gc
 import json
 import os
 import shutil
@@ -24,6 +25,18 @@ from voiceforge.errors import VoiceForgeError
 from voiceforge.gui.pages import sing as S
 
 FAST = os.environ.get('VOICEFORGE_FAST') == '1'
+
+
+def _frontend_missing():
+    """True when the offline pronunciation data has not been built (a fresh clone: ``voiceforge setup``)."""
+    try:
+        from voiceforge import firstrun
+        return firstrun.needed()
+    except Exception:
+        return True
+
+
+NEEDS_SETUP = _frontend_missing()
 INTERACTIVE = {'TButton', 'Button', 'TEntry', 'Entry', 'TScale', 'Scale', 'TCombobox', 'TCheckbutton', 'Checkbutton',
                'TRadiobutton', 'Radiobutton', 'TSpinbox', 'Spinbox', 'Listbox', 'Treeview', 'Text', 'TNotebook'}
 
@@ -136,6 +149,7 @@ class TestHelpers(unittest.TestCase):
         self.assertGreater(gl['width'], 300)                                       # scrolls instead of squeezing
         self.assertGreaterEqual(gl['ppb'], 14)
 
+    @unittest.skipIf(NEEDS_SETUP, 'the offline pronunciation data is not built (run "voiceforge setup")')
     def test_syllable_rows_and_summary(self):
         m = sing.parse_notation('C4/4 D4/4 E4/4 F4/4')
         lm = sing.assign_lyrics(m, 'hel-lo _ %', phones_source='python', underflow='vowel')
@@ -205,6 +219,8 @@ class PageBase(unittest.TestCase):
         else:
             os.environ['VOICEFORGE_WORK'] = cls._old_work
         shutil.rmtree(cls.tmp, ignore_errors=True)
+        cls.app = cls.root = cls.page = None          # free the window's Tk objects here, on the Tk thread
+        gc.collect()
 
     def setUp(self):
         self.app.errors.clear()
@@ -229,6 +245,20 @@ class TestMelody(PageBase):
         self.assertEqual(p.help_topic, 'singing')
         self.assertIsNotNone(p.melody)                                   # a tune is loaded at the start
         self.assertNoErrors()
+
+    def test_sliders_take_the_singers_extreme_ranges(self):
+        """Each singing slider widens in extreme mode to the range the singer declares (``extreme_min`` /
+        ``extreme_max`` in voiceforge.sing.PARAMS). The singer refuses values past a range it does not declare,
+        so such a slider keeps its range rather than offer values that fail."""
+        from voiceforge.gui.pages import sing as SP
+        self.assertEqual(SP.extreme_range({'min': 0.0, 'max': 100.0, 'extreme_min': 0, 'extreme_max': 1200}),
+                         (0.0, 1200.0))
+        self.assertIsNone(SP.extreme_range({'min': 0.0, 'max': 100.0}))
+        specs = {q['key']: q for q in sing.PARAMS}
+        for k, s in self.page.sliders.items():
+            want = SP.extreme_range(specs[k])
+            self.assertEqual(s.ext, None if want is None else (min(want[0], s.normal[0]), max(want[1], s.normal[1])),
+                             k)
 
     def test_library(self):
         p = self.page
@@ -547,6 +577,14 @@ class TestRealSinging(PageBase):
             self.pump()
         self.assertNoErrors()
         self.assertEqual(p.result.timeline.engine, 'psola')
+
+
+def tearDownModule():
+    """Wait for the job threads and free what is left of the windows here, on the Tk thread (a worker thread
+    must never free a Tk object: tests/test_gui_threads.py)."""
+    from voiceforge.gui import worker
+    worker.wait_for_workers(60)
+    gc.collect()
 
 
 if __name__ == '__main__':

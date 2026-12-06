@@ -176,5 +176,37 @@ class Assign(unittest.TestCase):
         self.assertEqual([n.pitch for n in out.notes], [67, 64])
 
 
+class WithoutFrontEndData(unittest.TestCase):
+    """Release review (round 3): before ``voiceforge setup`` has built the front end's data (a clean
+    clone), the offline lyrics path said only that a lexicon file was missing. It now says what to
+    run, and stays a FormatError so the Sing page and the CLI still catch it."""
+
+    def test_offline_phones_say_how_to_build_the_data(self):
+        from unittest import mock
+        from voiceforge import firstrun
+        from tests.test_perform_timeline import no_frontend_data
+        with no_frontend_data():
+            with self.assertRaises(FormatError) as cm:
+                word_phones(['hello'], source='python')
+            with self.assertRaises(FormatError) as cm2:
+                assign_lyrics(parse_notation('C4/4 D4/4'), 'hel-lo', phones_source='python')
+            with mock.patch('voiceforge.sing.lyrics._engine_phones', return_value=None):
+                with self.assertRaises(FormatError) as cm3:          # 'auto' without the engine
+                    word_phones(['hello'], source='auto')
+        for e in (cm.exception, cm2.exception, cm3.exception):
+            self.assertEqual(str(e), firstrun.MISSING_HINT)
+            self.assertNotIn('lexicon.tsv.gz', str(e))
+
+    def test_other_front_end_errors_pass_through(self):
+        from unittest import mock
+
+        def bad(text):
+            raise FormatError('front-end data file lts.json.gz is damaged')
+        with mock.patch('voiceforge.firstrun.needed', return_value=False),                 mock.patch('voiceforge.ms.frontend.text_to_phones', side_effect=bad):
+            with self.assertRaises(FormatError) as cm:
+                word_phones(['hello'], source='python')
+        self.assertIn('damaged', str(cm.exception))
+
+
 if __name__ == '__main__':
     unittest.main()
