@@ -6,6 +6,11 @@ All notable changes to VoiceForge are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-06
+
+The Speech editor edits TruVoice and TTS3000 lines too, the Effects page has the effect chain and
+the preview on one tab, and the Sing page is one page.
+
 ### Added
 
 * **Speech editor: TruVoice and TTS3000 voices.** The Voice box lists them after the Microsoft
@@ -41,6 +46,8 @@ All notable changes to VoiceForge are listed here. The format follows
   within the screen, so the layout tests at 150 % text size (a 1500 x 930 window) measured the screen
   instead of the layout. They now lift that limit (`tests.size_window`); Windows then lets the window be
   bigger than the screen.
+
+The known issues of 1.0.0 (below) are still open.
 
 ## [1.1.0] - 2026-12-06
 
@@ -192,6 +199,7 @@ sums them up.
 * When TruVoice Adult Male #2 (Peedy's voice) sings, automatic transpose can put the tune about an
   octave and a half too low. Set **Transpose** by hand.
 
-[Unreleased]: https://github.com/ExtCan/SAPI4-VoiceForge/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/ExtCan/SAPI4-VoiceForge/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/ExtCan/SAPI4-VoiceForge/releases/tag/v1.2.0
 [1.1.0]: https://github.com/ExtCan/SAPI4-VoiceForge/releases/tag/v1.1.0
 [1.0.0]: https://github.com/ExtCan/SAPI4-VoiceForge/releases/tag/v1.0.0

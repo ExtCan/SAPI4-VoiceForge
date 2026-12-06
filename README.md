@@ -156,15 +156,15 @@ MS Agent needs to use them.
 
 ### 1. Get VoiceForge
 
-**Release zip** (recommended): download `VoiceForge-1.1.0-win.zip` from the
+**Release zip** (recommended): download `VoiceForge-1.2.0-win.zip` from the
 [releases page](https://github.com/ExtCan/SAPI4-VoiceForge/releases) and unzip it. Put the
-`VoiceForge-1.1.0` folder **inside the folder that holds your pack** (next to `MS Voices`), or
+`VoiceForge-1.2.0` folder **inside the folder that holds your pack** (next to `MS Voices`), or
 anywhere else and set the environment variable `VOICEFORGE_PACK` to your pack folder. Then open a
 command prompt in that folder: VoiceForge is not installed with pip, so the `py -m voiceforge ...`
 commands below work only from inside it.
 
 ```bat
-cd VoiceForge-1.1.0
+cd VoiceForge-1.2.0
 py -m pip install numpy
 ```
 
@@ -185,7 +185,7 @@ Visual Studio is installed, or by hand with each tool's `build.cmd`.
 py -m voiceforge setup
 ```
 
-Run it from the `VoiceForge-1.1.0` folder (or from your clone). VoiceForge's offline speaking
+Run it from the `VoiceForge-1.2.0` folder (or from your clone). VoiceForge's offline speaking
 path, the singing lyrics aligner and the speech editor's offline mode need to know how the Microsoft
 engine pronounces English words. That data is not distributed: this step builds it in a few minutes
 **from your own Microsoft engine** (`voiceforge setup --status` shows what is there). It reads about
