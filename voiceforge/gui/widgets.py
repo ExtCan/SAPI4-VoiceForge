@@ -1102,14 +1102,18 @@ class VoiceChooser(ttk.Frame):
 
     ``follow_current=True``: it shows and sets the session's current voice (the voice the Units,
     Variants, Identity and Build pages work on). Otherwise it keeps its own selection (the base
-    voice of the Designer and Adapt pages)."""
+    voice of the Designer and Adapt pages). ``extra``: a callable giving more ``(label, ref)`` choices to
+    list after the Microsoft voices (the Speech editor's TruVoice and TTS3000 voices); the page handles
+    those refs itself."""
 
     def __init__(self, parent: tk.Misc, app: 'VoiceForgeApp', label: str, tooltip: str, follow_current: bool = True,
-                 on_change: Optional[Callable[[str], None]] = None, width: int = 34):
+                 on_change: Optional[Callable[[str], None]] = None, width: int = 34,
+                 extra: Optional[Callable[[], Sequence[Tuple[str, str]]]] = None):
         super().__init__(parent)
         self.app = app
         self.follow = follow_current
         self.on_change = on_change
+        self.extra = extra
         self.var = tk.StringVar()
         self._choices: List[Tuple[str, str]] = []
         self.ref: Optional[str] = None
@@ -1129,6 +1133,8 @@ class VoiceChooser(ttk.Frame):
     def refresh(self) -> None:
         s = self.app.session
         self._choices = s.choices(stock_refs=not self.follow)
+        if self.extra is not None:
+            self._choices = list(self._choices) + [tuple(c) for c in self.extra()]
         self.box.configure(values=[c[0] for c in self._choices])
         if self.follow:
             cur = s.current

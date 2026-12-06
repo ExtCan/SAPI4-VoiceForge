@@ -210,6 +210,10 @@ VoiceForge reads all of these from the user's own copy at run time. Also review 
 the user, who judges them by ear before the rest is built. Measurements alone are not enough.
 
 1. **Speech Editor: add TruVoice.** The editor lists only the Microsoft voices.
+   **Done 2026-12-06:** the Voice box lists the TruVoice and the TTS3000 voices after the Microsoft
+   ones. Their lines are edited on the engine's own recording (`voiceforge/perform/source.py`,
+   `SourceTimeline`): untouched sounds are copied exactly, changed ones are re-timed and re-pitched
+   with PSOLA.
 2. **Effects page:** the effect chain and the preview on one tab.
    **Done 2026-12-06:** tab 1 *Effects & preview* holds both, with the preview buttons in the page's
    action bar. The user also asked for the Sing page's three tabs on one page: done the same day.
@@ -217,15 +221,17 @@ the user, who judges them by ear before the rest is built. Measurements alone ar
    speech. Rebuild them from real laughing and sobbing sounds, breaths, rhythm and intonation.
    **Done 2026-12-06:** 12 styles (three per effect, plus *classic* = the 1.0.0 sound), each
    approved by ear. They are in Python (`voiceforge/fx/emotion/`), in C (fxdsp 1.2.0) and live in
-   Fantasia X 1.2.0, with laughs and sobs made from each voice's own syllables (kits). See
-   CHANGELOG.md [Unreleased].
+   Fantasia X 1.2.0, with laughs and sobs made from each voice's own syllables (kits). Released in
+   1.1.0.
 4. **MS Agent characters sound bitcrushed.** The cause is unknown. Reproduce it first, then check:
    * the LWV path;
    * sample-rate and bit-depth conversion;
    * whether plain text-to-speech through Agent does it too.
+   **Done, released in 1.1.0** (CHANGELOG.md, Fixed: LWV files are written at 16000 Hz).
 5. **Character Voices: the whisper effect is broken.** Reproduce it first. The likely place is the
    TruVoice `EFFECTS` whisper in `voiceforge/tv/backend.py`, which is not confirmed; check
    TTS3000 too.
+   **Done, released in 1.1.0** (CHANGELOG.md, Fixed: the whisper patch of the engine copy).
 6. **A VST plugin for FL Studio**, so the voices can sing songs with instrumentals.
 7. **A new VoiceForge engine** that makes voices by synthesizing waveforms and noises.
 8. **Smoother phoneme loops**, as an option such as a smoothness slider, not a fixed change.

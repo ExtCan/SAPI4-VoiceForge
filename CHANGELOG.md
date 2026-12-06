@@ -6,6 +6,20 @@ All notable changes to VoiceForge are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+* **Speech editor: TruVoice and TTS3000 voices.** The Voice box lists them after the Microsoft
+  voices. The L&H engines cannot be driven sound by sound, so their lines are edited on the engine's
+  own recording: VoiceForge takes the words and sounds from the engine (TruVoice's lip-sync events,
+  TTS3000's exact sound lengths) and measures the pitch. Untouched sounds play exactly as the engine
+  said them; changed ones are re-timed and re-pitched from the recording (PSOLA). Every edit works,
+  including "say it like I said it", WAV and LWV export and **exact sound** on the MS Agent tab (for
+  TTS3000 the mouth follows the loudness). Not for these voices: variants, the long-sound loop,
+  tagged text and **live voice + tags**; emphasis uses the model. A saved timeline keeps the voice
+  and the text, and the engine speaks the line again when it is opened. New module
+  `voiceforge.perform.source` (`SourceTimeline`, `speak`); `Timeline.from_json` opens these files
+  too, and `VoiceChooser(extra=...)` adds choices to a voice box.
+
 ### Changed
 
 * **Effects page: the effect chain and the preview are on one tab**, *1 Effects & preview*, so a change

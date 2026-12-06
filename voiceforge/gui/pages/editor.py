@@ -1,7 +1,10 @@
 """Speech editor: shape exactly how one line is spoken (ROADMAP B3, B4, B5; ARCHITECTURE 12, 14, 18).
 
-Type a line and choose a Microsoft voice. The original engine says it once and VoiceForge turns its
-synthesis plan into an editable :class:`voiceforge.perform.timeline.Timeline`, drawn on a canvas:
+Type a line and choose a voice. With a Microsoft voice the original engine says it once and VoiceForge
+turns its synthesis plan into an editable :class:`voiceforge.perform.timeline.Timeline`. With a TruVoice
+or TTS3000 voice (listed after them once the engines are found) the engine's recording of the line is
+measured instead and edited on its own sound (:class:`voiceforge.perform.source.SourceTimeline`: no
+variants, long-sound looping, tagged text or live Agent mode). Either way it is drawn on a canvas:
 
 * words and phones as blocks: click a word to select it, drag the right edge of a word or a phone
   to make it longer or shorter, double-click a word to hear it, right-click for more;
@@ -53,7 +56,7 @@ from .base import Page
 log = logging.getLogger('voiceforge.gui.editor')
 
 __all__ = ['SpeechEditorPage', 'EditorPage', 'TimelineCanvas', 'strip_tags', 'word_spans_from', 'word_groups',
-           'lwv_timeline',
+           'lwv_timeline', 'is_source', 'source_ref', 'phone_label', 'new_timeline',
            'long_phones_for', 'snapshot', 'speech_seconds', 'hz_to_y', 'y_to_hz', 'view_range', 'nice_step',
            'agent_text', 'EXACTNESS_NOTE']
 
@@ -79,6 +82,35 @@ def _T():
     """voiceforge.perform.timeline (imported on first use: it pulls in the synthesiser)."""
     from ...perform import timeline
     return timeline
+
+
+SOURCE_KINDS = ('truvoice', 'tts3000')        # voices edited on their engine's recording (perform.source)
+
+
+def is_source(tl: Any) -> bool:
+    """True for a TruVoice or TTS3000 line (:class:`voiceforge.perform.source.SourceTimeline`)."""
+    return getattr(tl, 'source', None) in SOURCE_KINDS and hasattr(tl, 'src_lengths')
+
+
+def source_ref(ref: Optional[str]) -> Optional[Tuple[str, str]]:
+    """('truvoice' | 'tts3000', engine voice) of a voice-chooser ref such as 'truvoice:Adult Male #1', else None."""
+    kind, _, value = str(ref or '').partition(':')
+    return (kind, value) if kind in SOURCE_KINDS and value else None
+
+
+def phone_label(tl: Any, p: Any) -> str:
+    """A phone's name as the canvas shows it: Microsoft phones without their stress digit ('AH0' -> 'AH'),
+    TruVoice (IPA) and TTS3000 (the voice's own codes) as they are."""
+    return p.name if is_source(tl) else p.name.rstrip('012')
+
+
+def new_timeline(voice_arg: Any, text: str, variant: Any = None) -> Any:
+    """The timeline of ``text`` (runs the engine): a TruVoice / TTS3000 line for a
+    :class:`~voiceforge.perform.source.SourceVoice`, else the exact Microsoft timeline."""
+    from ...perform.source import SourceTimeline, SourceVoice
+    if isinstance(voice_arg, SourceVoice):
+        return SourceTimeline.from_engine(voice_arg.kind, voice_arg.value, text, voice_arg.label)
+    return _T().Timeline.from_text(voice_arg, text, variant=variant)
 
 
 # =============================================================================================
@@ -139,11 +171,22 @@ def _letters(s: str) -> int:
     return max(1, sum(ch.isalnum() for ch in s))
 
 
-def lwv_timeline(tl: Any, spans: Sequence[Tuple[int, int]]) -> dict:
+def lwv_timeline(tl: Any, spans: Sequence[Tuple[int, int]], pcm: Any = None) -> dict:
     """The phones and words of ``tl`` for :func:`voiceforge.agent.lwv.write_lwv`, in samples, from the
     exact phone ``spans`` of a render. A word the engine merged into another shares that word's time
-    by letter count, so every word mark lies inside the speech and the marks stay in order."""
-    phones = [{'name': p.name, 'start': int(a), 'end': int(b)} for p, (a, b) in zip(tl.phones, spans)]
+    by letter count, so every word mark lies inside the speech and the marks stay in order.
+
+    Phones: Microsoft phone names; TruVoice's IPA (pauses as '_'); for TTS3000, whose sound codes have no
+    mouth shapes, the mouth follows the loudness of ``pcm`` (the render)."""
+    if getattr(tl, 'source', None) == 'tts3000':
+        from ...agent import lwv
+        phones = list(lwv.timeline_from_amplitude(np.asarray(pcm), int(tl.sample_rate))['phones']) \
+            if pcm is not None and len(pcm) else []
+    elif is_source(tl):
+        phones = [{'ipa': '_' if p.is_pause else p.name, 'start': int(a), 'end': int(b)}
+                  for p, (a, b) in zip(tl.phones, spans)]
+    else:
+        phones = [{'name': p.name, 'start': int(a), 'end': int(b)} for p, (a, b) in zip(tl.phones, spans)]
     words: Dict[int, dict] = {}
     for g in word_groups(word_spans_from(tl, spans)):
         n = [_letters(t) for t in g['texts']]
@@ -165,6 +208,8 @@ def long_phones_for(tl: Any, choice: str = 'loop') -> str:
 
 def snapshot(tl: Any) -> Any:
     """A light copy of ``tl`` for a worker thread: phones, words, marks and history, no undo stacks."""
+    if is_source(tl):
+        return tl.snapshot()                           # shares the engine's recording
     T = _T()
     s = T.Timeline(tl.voice, copy.deepcopy(tl.phones), copy.deepcopy(tl.words), tl.text, tl.sample_rate,
                    list(tl.cfg_events), tl.base, dict(tl.voice_ref), tl.variant, tl.source, {})
@@ -490,7 +535,7 @@ class TimelineCanvas(tk.Canvas):
                 self.create_rectangle(x0, p0, x1, p1, fill=c['border'], outline=c['border'], stipple='gray25')
             else:
                 self.create_rectangle(x0, p0, x1, p1, fill=c['quote_bg'] if mine else c['plot_bg'], outline=c['border'])
-                self._label(p.name.rstrip('012'), x0, x1, (p0 + p1) / 2.0, c['fg'])
+                self._label(phone_label(tl, p), x0, x1, (p0 + p1) / 2.0, c['fg'])
             if x1 - x0 >= 6:
                 self.create_line(x1 - 1, p0 + 3, x1 - 1, p1 - 3, fill=c['accent'] if mine else c['plot_text'])
             self._phones.append((x0, x1))
@@ -908,20 +953,27 @@ class SpeechEditorPage(Page):
         self._steps_redo: List[int] = []
         self._transfer_steps: List[int] = []
         self.timeline_path: Optional[str] = None
+        self._source_voices: List[Tuple[str, str]] = []   # (label, 'truvoice:...' / 'tts3000:...')
+        self._source_voices_asked = False
         body.columnconfigure(0, weight=1)
         body.rowconfigure(3, weight=1)
         # ---- voice and variant
         top = FlowRow(body, gap=14)
         top.grid(row=0, column=0, sticky='ew', pady=(0, 6))
-        self.voice = top.add(VoiceChooser(top, self.app, 'Voice:', 'The Microsoft voice that speaks the line: Sam, Mary, '
-                                          'Mike or a voice you made (open voices are listed first). The timeline comes '
-                                          'from the original engine, so it is exact for this voice.',
-                                          follow_current=False, on_change=self._voice_changed, width=26))
+        self.voice = top.add(VoiceChooser(top, self.app, 'Voice:', 'The voice that speaks the line. Microsoft voices '
+                                          '(Sam, Mary, Mike or a voice you made; open voices first) get an exact '
+                                          'timeline from the original engine. TruVoice and TTS3000 voices (listed after '
+                                          'them when their engines are found) are edited on the engine\'s own '
+                                          'recording: VoiceForge measures its words, sounds and pitch, and changed '
+                                          'sounds are re-timed and re-pitched from that recording.',
+                                          follow_current=False, on_change=self._voice_changed, width=26,
+                                          extra=self._extra_voices))
         vf = top.add(ttk.Frame(top))
         ttk.Label(vf, text='Variant:').pack(side='left', padx=(0, 6))
         self.variant_var = tk.StringVar(value='(none)')
         self.variant_box = combo(vf, self.variant_var, ['(none)'], 'An effect variant of the voice (Whisper, Hall, '
-                                 'RoboSoft...) to speak the line with; (none) = the plain voice.', width=20)
+                                 'RoboSoft...) to speak the line with; (none) = the plain voice. Microsoft voices '
+                                 'only.', width=20)
         self.variant_box.pack(side='left')
         self.variant_box.bind('<<ComboboxSelected>>', lambda e: self._voice_changed(self.voice.ref))
         # ---- text
@@ -934,9 +986,9 @@ class SpeechEditorPage(Page):
         self.text.grid(row=0, column=0, sticky='ew')
         self.text.text.insert('1.0', DEFAULT_TEXT)
         self.text.text.bind('<Control-Return>', lambda e: (self.make_timeline(), 'break')[1])
-        self.make_btn = button(tf, 'Make timeline', self.make_timeline, 'Ask the original engine how this voice says the '
-                               'line and show it as an editable timeline (about a second). Ctrl+Enter in the text '
-                               'does the same.', style='Accent.TButton')
+        self.make_btn = button(tf, 'Make timeline', self.make_timeline, 'Ask the engine how this voice says the line and '
+                               'show it as an editable timeline (about a second). Ctrl+Enter in the text does the '
+                               'same.', style='Accent.TButton')
         self.make_btn.grid(row=0, column=1, sticky='n', padx=(8, 0))
         # ---- toolbar
         bar = FlowRow(body, gap=4)
@@ -959,9 +1011,11 @@ class SpeechEditorPage(Page):
         lb = combo(lf, self.long_var, list(LONG_PHONES), 'How a sound stretched beyond what one recorded unit can hold '
                    '(about 3 times its length) is played. loop (recommended): replay the unit, so the sound gets the '
                    'length you asked for; clip: play it once, so very long sounds come out shorter. Shorter sounds '
-                   'and ordinary stretches are the same either way.', width=6)
+                   'and ordinary stretches are the same either way. Microsoft voices only: TruVoice and TTS3000 sounds '
+                   'always get the length you ask for.', width=6)
         lb.pack(side='left')
         lb.bind('<<ComboboxSelected>>', lambda e: self._edited_render_only())
+        self.long_box = lb
         # ---- canvas
         cf = ttk.Frame(body)
         cf.grid(row=3, column=0, sticky='nsew')
@@ -1144,7 +1198,8 @@ class SpeechEditorPage(Page):
         self.tags.grid(row=3, column=0, sticky='ew', pady=(4, 4))
         bar2 = FlowRow(f, gap=4)
         bar2.grid(row=4, column=0, sticky='ew')
-        bar2.add(button(bar2, 'Copy tagged text', self.copy_tags, 'Copy the tagged text to the clipboard.'))
+        self.copy_tags_btn = bar2.add(button(bar2, 'Copy tagged text', self.copy_tags, 'Copy the tagged text to the '
+                                             'clipboard.'))
         self.measure_btn = bar2.add(button(bar2, 'Measure how close', self.measure_tags, 'Let the original engine speak '
                                            'the tagged text and compare it with your edit word by word (two engine '
                                            'renders, a few seconds).'))
@@ -1170,9 +1225,10 @@ class SpeechEditorPage(Page):
         row.add(radio(row, 'exact sound (LWV, lip-sync)', self.agent_mode, 'lwv', 'The character plays the exact render '
                       'of your edited line from an LWV file, with its mouth following the phones. Works with any voice, '
                       'installed or not.'))
-        row.add(radio(row, 'live voice + tags', self.agent_mode, 'live', 'The character speaks the tagged text with the '
-                      'installed voice itself (as an Agent app would). Needs the voice installed (Sam, Mary and Mike '
-                      'are); only as exact as the tags (see Export).'))
+        self.live_radio = row.add(radio(row, 'live voice + tags', self.agent_mode, 'live', 'The character speaks the '
+                                        'tagged text with the installed voice itself (as an Agent app would). Needs the '
+                                        'voice installed (Sam, Mary and Mike are); only as exact as the tags (see '
+                                        'Export). Microsoft voices only.'))
         bar = FlowRow(f, gap=4)
         bar.grid(row=1, column=0, sticky='ew', pady=(6, 4))
         self.agent_btn = bar.add(button(bar, 'Speak in MS Agent', self.speak_in_agent, 'Show the character and make it '
@@ -1196,8 +1252,38 @@ class SpeechEditorPage(Page):
     def on_show(self) -> None:
         if not self._agent_checked:
             self.refresh_agent()
+        if not self._source_voices_asked:
+            self.load_source_voices()
         self._refresh_variants()
         self.canvas.schedule_redraw()
+
+    def load_source_voices(self) -> None:
+        """List the TruVoice and TTS3000 voices in the voice box (a worker: their backends load on first use)."""
+        self._source_voices_asked = True
+
+        def work(job):
+            from .effects import load_voice_lists
+            return load_voice_lists()
+
+        def done(res: Dict[str, Any]) -> None:
+            self._source_voices = [('TruVoice: %s' % (v.get('label') or v['id']), 'truvoice:%s' % v['id'])
+                                   for v in res.get('truvoice') or []]
+            self._source_voices += [('TTS3000: %s' % (v.get('label') or v['id']), 'tts3000:%s' % v['id'])
+                                    for v in res.get('tts3000') or []]
+            self.voice.refresh()
+        self.app.run_job('listing the TruVoice and TTS3000 voices', work, done, on_error=lambda job: None,
+                         cancellable=False)
+
+    def _extra_voices(self) -> List[Tuple[str, str]]:
+        """The TruVoice / TTS3000 entries of the voice box, plus the voice of an open L&H timeline when its
+        engine was not listed."""
+        out = list(getattr(self, '_source_voices', []))
+        tl = getattr(self, 'tl', None)
+        if is_source(tl):
+            ref = '%s:%s' % (tl.voice.kind, tl.voice.value)
+            if ref not in [r for _, r in out]:
+                out.append((tl.voice.name, ref))
+        return out
 
     def on_theme(self) -> None:
         self.canvas.redraw()
@@ -1267,6 +1353,11 @@ class SpeechEditorPage(Page):
         return next((g for g in self._groups() if word in g['words']), None)
 
     def _voice_arg(self, ref: str) -> Any:
+        src = source_ref(ref)
+        if src is not None:                            # TruVoice / TTS3000: perform.source
+            from ...perform.source import SourceVoice
+            label = next((lab for lab, r in self._extra_voices() if r == ref), '')
+            return SourceVoice(src[0], src[1], label)
         if ref.startswith('stock:'):
             return ref.split(':', 1)[1]
         return self.app.session.get(ref).speak_source()
@@ -1278,12 +1369,14 @@ class SpeechEditorPage(Page):
 
     def _variant(self) -> Optional[str]:
         v = self.variant_var.get()
+        if source_ref(self.voice.ref) is not None:
+            return None                                # Microsoft voices only
         return None if not v or v == '(none)' else v
 
     def _refresh_variants(self) -> None:
         names = ['(none)']
         ref = self.voice.ref
-        if ref:
+        if ref and source_ref(ref) is None:
             try:
                 v = self.app.session.voice_obj(ref)
                 names += [d.get('mode_name') for d in (getattr(v, 'variants', None) or []) if d.get('mode_name')]
@@ -1292,10 +1385,12 @@ class SpeechEditorPage(Page):
         self.variant_box.configure(values=names)
         if self.variant_var.get() not in names:
             self.variant_var.set('(none)')
+        self.variant_box.state(['disabled'] if source_ref(ref) is not None else ['!disabled'])
 
     def _voice_changed(self, ref: Optional[str]) -> None:
         self._refresh_variants()
         if self.tl is None or not ref:
+            self._update_controls()
             return
         if not self.tl.history:
             self.make_timeline()
@@ -1328,9 +1423,8 @@ class SpeechEditorPage(Page):
         variant = self._variant()
 
         def work(job):
-            from ...perform.timeline import Timeline
             job.progress(None, 'asking the engine how the voice says it')
-            tl = Timeline.from_text(voice_arg, text, variant=variant)
+            tl = new_timeline(voice_arg, text, variant)
             job.check()
             snap = snapshot(tl)
             pcm, sr = snap.render(long_phones='clip')
@@ -1564,7 +1658,8 @@ class SpeechEditorPage(Page):
             if n > 0:
                 self._steps_undo.append(n)
                 self._steps_redo = []
-            how = 'exactly as the engine does' if used == 'engine' else 'with the offline model (+3 semitones)'
+            how = ('exactly as the engine does' if used == 'engine' else 'with the emphasis model (+3 semitones)'
+                   if is_source(work_tl) else 'with the offline model (+3 semitones)')
             self._edited('emphasis %.2g on "%s" (%s)' % (amount, text, how))
         self.app.run_job('emphasizing "%s"' % text, work, done, busy=[self.emph_btn])
 
@@ -1948,11 +2043,10 @@ class SpeechEditorPage(Page):
 
         def work(job):
             from ...perform import transfer
-            from ...perform.timeline import Timeline
             job.progress(None, 'lining your recording up with the voice')
             b = base
             if b is None:
-                b = Timeline.from_text(voice_arg, text, variant=variant)
+                b = new_timeline(voice_arg, text, variant)
             job.check()
             tl = transfer.from_recording(voice_arg, pcm, sr, text, base=b, variant=variant, **opts)
             notes = list((tl.meta.get('transfer') or {}).get('notes') or [])
@@ -2022,12 +2116,15 @@ class SpeechEditorPage(Page):
 
         def write(r: dict) -> None:
             from ...agent import lwv
-            info = lwv.write_lwv(path, r['pcm'], r['sr'], agent_text(r['tl']), lwv_timeline(r['tl'], r['spans']))
+            info = lwv.write_lwv(path, r['pcm'], r['sr'], agent_text(r['tl']),
+                                 lwv_timeline(r['tl'], r['spans'], r['pcm']))
             problems = lwv.validate_lwv(path)
             self.saved_gen = self.gen
             self.app.update_title()
-            msg = ('Saved %s: %.2f s, %d phones, %d words with exact timing. In an MS Agent script: '
-                   'Character.Speak "%s", "%s"' % (path, info.seconds, len(info.phones), len(info.words),
+            how = ('the mouth follows the loudness (TTS3000 sounds have no mouth shapes)'
+                   if getattr(r['tl'], 'source', None) == 'tts3000' else 'exact timing')
+            msg = ('Saved %s: %.2f s, %d phones, %d words, %s. In an MS Agent script: '
+                   'Character.Speak "%s", "%s"' % (path, info.seconds, len(info.phones), len(info.words), how,
                                                    agent_text(r['tl'])[:40], os.path.basename(path)))
             self.app.set_status(msg)
             if problems:
@@ -2070,7 +2167,9 @@ class SpeechEditorPage(Page):
                 raise ValueError('not a VoiceForge timeline')
             ref = d.get('voice') or {}
             voice: Any = None
-            if ref.get('kind') == 'stock':
+            if ref.get('kind') in SOURCE_KINDS:
+                pass                                   # TruVoice / TTS3000: the engine speaks it again when played
+            elif ref.get('kind') == 'stock':
                 voice = ref.get('name')
             elif ref.get('kind') == 'file' and os.path.isfile(ref.get('path', '')):
                 voice = ref['path']
@@ -2093,19 +2192,27 @@ class SpeechEditorPage(Page):
             return
         self.text.text.delete('1.0', 'end')
         self.text.text.insert('1.0', tl.text)
+        self.original = None
+        self.timeline_path = path
+        self.set_timeline(tl)
         if ref.get('kind') == 'stock':
             try:
                 self.voice.select('stock:%s' % ref['name'])
             except (VoiceForgeError, KeyError):
                 pass
-        self.original = None
-        self.timeline_path = path
-        self.set_timeline(tl)
+        elif is_source(tl):
+            self.voice.select('%s:%s' % (tl.voice.kind, tl.voice.value))   # listed even when not found (_extra_voices)
+            self._refresh_variants()
+            self._update_controls()
         self.app.set_status('Opened %s (%d edits).' % (path, len(tl.history)))
 
     def update_tags(self) -> None:
         if self.tl is None:
             self.tags.set('')
+            return
+        if is_source(self.tl):
+            self.tags.set('(Tagged text is made for the Microsoft voices. Use a TruVoice or TTS3000 line as a WAV or LWV '
+                          'file, or with "exact sound" on the MS Agent tab.)', 'muted')
             return
         try:
             s = self.tl.to_tagged_text(**self._tag_kw())
@@ -2124,6 +2231,9 @@ class SpeechEditorPage(Page):
         if self.tl is None:
             self.app.set_status('Make a timeline first.')
             return
+        if is_source(self.tl):
+            self.app.set_status('Tagged text is made for the Microsoft voices only.')
+            return
         self.update_tags()
         s = self.tags.get().strip()
         copy_text(self, s)
@@ -2134,6 +2244,10 @@ class SpeechEditorPage(Page):
         from ...ms.pipeline import available_engines
         if self.tl is None:
             self.app.set_status('Make a timeline first.')
+            return
+        if is_source(self.tl):
+            self.app.show_error('Measuring compares the Microsoft engine\'s rendering of the tagged text; there is no '
+                                'tagged text for a TruVoice or TTS3000 line.')
             return
         if not available_engines()['engine']:
             self.app.show_error('Measuring needs the original Microsoft engine (Windows with tools\\sapi4render).')
@@ -2198,6 +2312,9 @@ class SpeechEditorPage(Page):
             self.app.show_error('MS Agent is not available on this PC.')
             return
         char = self.char_var.get().strip() or 'Merlin'
+        if self.agent_mode.get() == 'live' and is_source(self.tl):
+            self.agent_mode.set('lwv')                 # live (tagged text) is for the Microsoft voices only
+            self.app.set_status('TruVoice and TTS3000 lines play as the exact sound (LWV) in MS Agent.')
         if self.agent_mode.get() == 'live':
             try:
                 tagged = self.tl.to_tagged_text(**self._tag_kw())
@@ -2219,7 +2336,7 @@ class SpeechEditorPage(Page):
                             'live with the installed voice')
             return
         self.ensure_rendered(lambda r: self._agent_job(char, dict(text=agent_text(r['tl']), audio=(r['pcm'], r['sr']),
-                                                                   timeline=lwv_timeline(r['tl'], r['spans'])),
+                                                                   timeline=lwv_timeline(r['tl'], r['spans'], r['pcm'])),
                                                        len(r['pcm']) / float(r['sr']), 'exact sound with lip-sync'))
 
     def _agent_job(self, char: str, kw: dict, seconds: float, how: str) -> None:
@@ -2250,11 +2367,17 @@ class SpeechEditorPage(Page):
             return
         r = self.rendered_now()
         secs = (len(r['pcm']) / float(r['sr'])) if r is not None else tl.duration
-        exact = ('Exact: the timeline comes from the original engine and renders through its bit-exact back end.'
-                 if tl.source == 'engine' else
-                 'Approximate timing: the original engine was not found, so the timeline comes from VoiceForge\'s '
-                 'python front end (the render itself is exact for that timeline).')
-        loop = ' Long sounds replay their unit.' if r is not None and r.get('mode') == 'loop' else ''
+        if is_source(tl):
+            exact = ('Edited on the %s engine\'s own recording: untouched sounds play exactly as the engine said them, '
+                     'changed ones are re-timed and re-pitched from it (PSOLA).' %
+                     ('TruVoice' if tl.source == 'truvoice' else 'TTS3000'))
+        elif tl.source == 'engine':
+            exact = 'Exact: the timeline comes from the original engine and renders through its bit-exact back end.'
+        else:
+            exact = ('Approximate timing: the original engine was not found, so the timeline comes from VoiceForge\'s '
+                     'python front end (the render itself is exact for that timeline).')
+        loop = (' Long sounds replay their unit.' if r is not None and r.get('mode') == 'loop' and not is_source(tl)
+                else '')                                  # (no units in a TruVoice / TTS3000 line)
         self.info_label.configure(text='%s · %s%.2f s · %d edit%s. %s%s' % (
             self._voice_label(), 'variant %s · ' % tl.variant if tl.variant else '', secs, len(tl.history),
             '' if len(tl.history) == 1 else 's', exact, loop))
@@ -2277,6 +2400,13 @@ class SpeechEditorPage(Page):
         self.my_rec_btn.state(['!disabled'] if self.recording is not None else ['disabled'])
         self.reapply_btn.state(['!disabled'] if self.recording is not None else ['disabled'])
         self.agent_btn.state(['!disabled'] if has and getattr(self, 'agent_ok', False) else ['disabled'])
+        lh = is_source(self.tl) if has else source_ref(self.voice.ref) is not None
+        for w in (self.long_box, self.copy_tags_btn, self.live_radio):   # Microsoft voices only
+            w.state(['disabled'] if lh else ['!disabled'])
+        if lh:
+            self.measure_btn.state(['disabled'])
+            if self.agent_mode.get() == 'live':
+                self.agent_mode.set('lwv')
         self.sel_label.configure(text=self._selection_text())
         self._update_info()
         if has:

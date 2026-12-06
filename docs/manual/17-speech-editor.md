@@ -1,16 +1,36 @@
 # Speech editor: directing a line word by word
 
-The **Speech editor** page shows exactly how a Microsoft voice (Sam, Mary, Mike or one of your own) says a line, and lets you change it: make a word longer, raise its pitch, add a pause, stress a word, draw a new melody, or simply say the line yourself and let the voice copy your timing and intonation.
+The **Speech editor** page shows exactly how a voice says a line, and lets you change it: make a word longer, raise its pitch, add a pause, stress a word, draw a new melody, or simply say the line yourself and let the voice copy your timing and intonation.
 
-What you hear is exact. The timeline comes from the original engine, and every render goes through VoiceForge's bit-exact copy of the engine's back end: an unedited line sounds sample for sample like the engine. You can then use the result as a WAV file, as a lip-sync sound file for MS Agent (LWV), or as tagged text that a program speaks live.
+It works with the Microsoft voices (Sam, Mary, Mike or one of your own) and with the L&H voices: the ten TruVoice voices and the TTS3000 voices of the Beginner Pack (see [TruVoice and TTS3000 lines](#truvoice-and-tts3000-lines) below).
+
+What you hear is exact. The timeline comes from the original engine, and every render of a Microsoft voice goes through VoiceForge's bit-exact copy of the engine's back end: an unedited line sounds sample for sample like the engine. You can then use the result as a WAV file, as a lip-sync sound file for MS Agent (LWV), or as tagged text that a program speaks live.
 
 ## Make a timeline
 
-1. Choose the **Voice** (open voices first, then the stock voices) and, if you like, a **Variant** of it (Whisper, Hall, RoboSoft...).
+1. Choose the **Voice** (open voices first, then the stock voices, then the TruVoice and TTS3000 voices when VoiceForge finds their engines) and, if you like, a **Variant** of it (Whisper, Hall, RoboSoft...; Microsoft voices only).
 2. Type the line in the text box. SAPI tags such as `\Pau=300\` or `\Emp\` work too.
 3. Press **Make timeline** (or Ctrl+Enter in the text box). The engine says the line once (about a second) and the timeline appears.
 
-When the original engine is not available, the timeline comes from VoiceForge's own front end instead. The line under the timeline then says *Approximate timing*: the words, pitch and durations are close to the engine's, not identical. The render of that timeline is still exact.
+When the original Microsoft engine is not available, the timeline comes from VoiceForge's own front end instead. The line under the timeline then says *Approximate timing*: the words, pitch and durations are close to the engine's, not identical. The render of that timeline is still exact.
+
+## TruVoice and TTS3000 lines
+
+The L&H engines cannot be told how long each sound is or which pitch to use, so VoiceForge edits their own recording instead:
+
+1. The engine says the line once, and reports its words and sounds (TruVoice through its lip-sync events, TTS3000 with the exact length of every sound).
+2. VoiceForge measures the pitch of the recording and puts up to five pitch points on each sound, as for a Microsoft voice.
+3. Every edit then works as described below: word pitch and length, dragged pitch points, drawn melodies, pauses, volume, emphasis, resets, undo and "say it like I said it".
+
+When it renders, sounds you did not touch are copied sample for sample from the recording, so an unedited line is exactly what the engine said. Sounds you made longer, shorter, higher or lower are re-timed and re-pitched from the recording (PSOLA, the method the Sing page uses for these voices) and blended into their neighbours over a few milliseconds. In the builder's tests, a word raised ×1.3 came out between ×1.28 and ×1.30 with both engines.
+
+Good to know:
+
+- The sound names are the engine's own: IPA symbols for TruVoice ("Hello" is `h ɛ l o`), the L&H symbols for TTS3000 (`h E l O`).
+- TruVoice reports its sounds in small groups, so the boundaries between sounds are less precise than with TTS3000 or a Microsoft voice. Word boundaries are good.
+- **Emphasis** uses the model (the word goes up 3 semitones, the rest of the sentence down 1.5): only the Microsoft engine can be asked how it would stress a word.
+- These are not available for TruVoice and TTS3000 lines: **Variant**, **Long sounds**, the tagged text (**Copy tagged text**, **Measure how close**) and **live voice + tags** on the MS Agent tab. Use the line as a WAV or LWV file, or with **exact sound** on the MS Agent tab.
+- A saved timeline keeps the voice, the text and your edits, not the recording. When you open it, the engine says the line again (it says it the same way every time). If the engine now says it differently, for example after a TTS3000 voice was replaced by a patched one, VoiceForge says so: make the timeline again.
 
 ## Reading the timeline
 
@@ -94,13 +114,13 @@ On the **Export** tab:
 Merlin.Speak "Hello there", "C:\Sounds\hello_there.lwv"
 ```
 
-The LWV route works with any voice, installed or not, and keeps every edit exactly, including the ones the tagged text cannot carry. A word the engine merged with the word before it gets a share of that word's time.
+The LWV route works with any voice, installed or not, and keeps every edit exactly, including the ones the tagged text cannot carry. A word the engine merged with the word before it gets a share of that word's time. For a TruVoice line the mouth follows its sounds; TTS3000 sounds have no mouth shapes, so for a TTS3000 line the mouth follows the loudness of the sound.
 
 **Save timeline...** (Ctrl+S) writes the timeline with all its edits as a JSON file; **Open timeline...** (Ctrl+O) brings it back. A timeline made with an unsaved voice asks which open voice to use.
 
 ## Copy the tagged text for live use
 
-A program that speaks live with an installed voice (an MS Agent script, Double Agent, any SAPI 4 program) cannot play your timeline, but it can pass tags to the engine. The **Export** tab shows the closest tagged text, for example:
+A program that speaks live with an installed voice (an MS Agent script, Double Agent, any SAPI 4 program) cannot play your timeline, but it can pass tags to the engine. For a Microsoft voice the **Export** tab shows the closest tagged text, for example:
 
 ```
 \Pit=137\ \Spd=125\ Hello! \Pau=78\ \Emp\ Drag\Spd=150\ my words
@@ -133,14 +153,14 @@ The **MS Agent** tab makes a real Agent character say the line:
 1. Choose the **Character** (Merlin, Genie, Peedy, Robby... from `C:\Windows\msagent\chars`).
 2. Choose what it plays:
    - **exact sound (LWV, lip-sync)**: the render of your edited line, with the mouth following the phones. Works with any voice.
-   - **live voice + tags**: the character speaks the tagged text with the installed voice itself, as an Agent program would. The voice must be installed (Sam, Mary and Mike are; your own voices after **Build & Install**). It is only as exact as the tagged text.
+   - **live voice + tags**: the character speaks the tagged text with the installed voice itself, as an Agent program would. The voice must be installed (Sam, Mary and Mike are; your own voices after **Build & Install**). It is only as exact as the tagged text. Microsoft voices only.
 3. Press **Speak in MS Agent**. The character appears, says the line and hides again; it takes as long as the line plus about three seconds. Only one character speaks at a time.
 
 MS Agent must be installed (the program looks in `C:\Windows\msagent`). Double Agent is not supported by this button; use an LWV file in your own script instead.
 
 ## Long sounds: loop or clip
 
-A recorded sound unit can only be stretched so far (each voiced frame plays at most three times, so about three times its length). The **Long sounds** box on the toolbar says what happens to a sound stretched further:
+This box is for the Microsoft voices. A recorded sound unit can only be stretched so far (each voiced frame plays at most three times, so about three times its length). The **Long sounds** box on the toolbar says what happens to a sound stretched further:
 
 - **loop** (recommended): the unit is played again, so the sound gets the length you asked for. Only sounds past that limit are replayed; shortened words and ordinary stretches keep their length (within a pitch period).
 - **clip**: never replay; very long sounds come out shorter than asked (measured: a whole line stretched four times comes out about 28 % short).
@@ -152,6 +172,8 @@ With **View > Extreme values** on, the sliders reach further (see the table abov
 ## When something goes wrong
 
 - **"Approximate timing"** under the timeline: the original engine was not found (Windows with `tools\sapi4render`). The [Troubleshooting](13-troubleshooting.md) topic explains how to check it.
+- **No TruVoice or TTS3000 voices in the Voice box**: VoiceForge did not find the engine. The Engine line of **Character Voices** says what is missing ([Character voices with TruVoice](11-character-voices-truvoice.md), [Character voices with TTS3000](10-character-voices-tts3000.md)).
+- **"... now speaks this line differently"** when you open a TruVoice or TTS3000 timeline: the engine no longer says the line the way it did when the timeline was saved. Make the timeline again.
 - **Measure how close** and engine-exact emphasis need the original engine too.
 - **MS Agent was not found**: export an LWV file and use it in your own Agent script, or install MS Agent.
 - **The transfer notes warn** (no voiced speech found, a different sentence): record again, closer to the microphone, saying exactly the line.

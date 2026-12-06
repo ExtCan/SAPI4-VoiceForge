@@ -1071,6 +1071,9 @@ class Timeline:
         d = json.loads(s) if isinstance(s, (str, bytes)) else s
         if d.get('format') != FORMAT:
             raise FormatError('not a %s document (format=%r)' % (FORMAT, d.get('format')))
+        if cls is Timeline and (d.get('voice') or {}).get('kind') in ('truvoice', 'tts3000'):
+            from .source import SourceTimeline           # a TruVoice / TTS3000 line (perform.source)
+            return SourceTimeline.from_json(d, voice)
         try:
             phones = [Phone.from_dict(p) for p in d['phones']]
             base = [Phone.from_dict(p) for p in d.get('base', d['phones'])]

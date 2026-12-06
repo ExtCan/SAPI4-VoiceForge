@@ -771,6 +771,167 @@ class TestEditorWithVoice(_App):
 # =============================================================================================
 # layout at the minimum window size
 # =============================================================================================
+class TestEditorSourceVoices(_App):
+    """TruVoice and TTS3000 in the editor (perform.source), with a made-up engine recording instead of the
+    engines (tests/test_perform_source.py tests them for real)."""
+    TV, LH = 'truvoice:Adult Male #1', 'tts3000:eng/male'
+
+    def setUp(self):
+        super().setUp()
+        from tests.test_perform_source import TEXT, synth
+        from voiceforge.perform import source
+        self.text = TEXT
+        self.spoken = synth()
+        p = self.page
+        p._source_voices = [('TruVoice: Adult Male #1 (Peter)', self.TV), ('TTS3000: Peter (male)', self.LH)]
+        p.voice.refresh()
+        patch = mock.patch.object(source, 'speak', side_effect=self.fake_speak)
+        self.speak = patch.start()
+        self.addCleanup(patch.stop)
+
+    def fake_speak(self, kind, value, text):
+        from voiceforge.perform import source
+        sp = self.spoken
+        if kind == 'tts3000':                           # its own sound codes, words by owner
+            from tests.test_perform_source import WORD_OF
+            return source.Spoken(sp.pcm, sp.rate, [(('82' if n == 'e' else n), a, b, q) for n, a, b, q in sp.phones],
+                                 sp.words, [], list(WORD_OF))
+        return sp
+
+    def test_truvoice_line(self):
+        from voiceforge.perform.source import SourceTimeline
+        tl = self.make(self.text, voice=self.TV)
+        p = self.page
+        self.assertIsInstance(tl, SourceTimeline)
+        self.assertEqual(tl.voice.label, 'TruVoice: Adult Male #1 (Peter)')
+        self.assertEqual(p.voice.ref, self.TV)
+        self.assertIn('TruVoice engine', p.info_label.cget('text'))
+        self.assertNotIn('Long sounds', p.info_label.cget('text'))         # no units to replay
+        for w in (p.variant_box, p.long_box, p.copy_tags_btn, p.live_radio, p.measure_btn):
+            self.assertIn('disabled', w.state(), str(w))
+        self.assertIn('Microsoft voices', p.tags.get())
+        self.assertTrue(np.array_equal(p.rendered_now()['pcm'], self.spoken.pcm))    # unedited = the recording
+        self.assertEqual([g['text'] for g in p.canvas._groups], ['Hello', 'world.', 'Soon!'])
+        p.select_word(1)
+        p.s_pitch.set(1.3)
+        p.apply_pitch()
+        p.s_stretch.set(1.5)
+        p.apply_stretch()
+        p.apply_emphasis()
+        self.pump()
+        self.assertNoErrors()
+        self.assertEqual(p.tl.history[-1]['mode'], 'model')
+        r = p.rendered_now()
+        self.assertEqual(len(r['pcm']), sum(p.tl.phone_lengths()))
+        self.assertGreater(len(r['pcm']), len(self.spoken.pcm))
+        for _ in range(3):
+            p.undo()
+        self.pump()
+        self.assertTrue(np.array_equal(p.rendered_now()['pcm'], self.spoken.pcm))
+        # the parts that are for Microsoft voices only answer with a message, not an error
+        p.copy_tags()
+        p.measure_tags()
+        self.assertEqual(len(self.app.errors), 1)
+        self.app.errors.clear()
+
+    def test_exports_file_and_agent(self):
+        from voiceforge.agent import lwv
+        from voiceforge.gui.pages.editor import lwv_timeline
+        self.make(self.text, voice=self.TV)
+        p = self.page
+        p.select_word(0)
+        p.s_pitch.set(0.8)
+        p.apply_pitch()
+        self.pump()
+        d = os.path.join(self.tmp, 'src')
+        os.makedirs(d, exist_ok=True)
+        self.app.auto_answers['save_file'] = os.path.join(d, 'tv.lwv')
+        p.export_lwv()
+        self.pump()
+        f = lwv.read_lwv(os.path.join(d, 'tv.lwv'))
+        self.assertEqual(lwv.validate_lwv(f), [])
+        self.assertEqual([w.text for w in f.words], ['Hello', 'world.', 'Soon!'])
+        r = p.rendered_now()
+        ph = lwv_timeline(r['tl'], r['spans'], r['pcm'])['phones']
+        self.assertEqual([x['ipa'] for x in ph[:3]], ['_', 'h', 'e'])                # TruVoice gives IPA
+        # the timeline file: the engine speaks the line again when it is opened
+        self.app.auto_answers['save_file'] = os.path.join(d, 'tv.timeline.json')
+        p.save_timeline()
+        before, hist = r['pcm'], list(p.tl.history)
+        p.voice.select('stock:sam')
+        n = self.speak.call_count
+        self.app.auto_answers['open_file'] = os.path.join(d, 'tv.timeline.json')
+        p.open_timeline()
+        self.pump()
+        self.assertNoErrors()
+        self.assertEqual(p.voice.ref, self.TV)
+        self.assertEqual(p.tl.history, hist)
+        self.assertTrue(np.array_equal(p.rendered_now()['pcm'], before))
+        self.assertEqual(self.speak.call_count, n + 1)
+        # MS Agent: live (tagged text) is for Microsoft voices; the exact sound is used instead
+        p.agent_ok = True
+        p._update_controls()
+        p.agent_mode.set('live')
+        res = types.SimpleNamespace(ok=True, error='', speak_ms=900.0, stderr='')
+        with mock.patch('voiceforge.agent.msagent.speak', return_value=res) as sp:
+            p.speak_in_agent()
+            self.pump()
+            kw = sp.call_args[1]
+        self.assertIn('audio', kw)
+        self.assertEqual(p.agent_mode.get(), 'lwv')
+        self.assertNoErrors()
+
+    def test_tts3000_line_and_transfer(self):
+        from voiceforge.cli import write_wav_file
+        from voiceforge.gui.pages.editor import lwv_timeline, snapshot
+        tl = self.make(self.text, voice=self.LH)
+        p = self.page
+        self.assertEqual(tl.source, 'tts3000')
+        self.assertIn('TTS3000 engine', p.info_label.cget('text'))
+        self.assertIn('82', [ph.name for ph in tl.phones])
+        r = p.rendered_now()
+        ev = lwv_timeline(r['tl'], r['spans'], r['pcm'])
+        self.assertTrue(ev['phones'])                                     # the mouth follows the loudness
+        self.assertTrue(all('name' not in x for x in ev['phones']))
+        self.assertEqual([w['text'] for w in ev['words']], ['Hello', 'world.', 'Soon!'])
+        # say it like I said it: a slower, higher take of the same line
+        spk = snapshot(tl)
+        spk.stretch(1.3)
+        pcm, sr = spk.render()
+        wav = os.path.join(self.tmp, 'lh_take.wav')
+        write_wav_file(wav, pcm, sr)
+        self.app.auto_answers['open_file'] = wav
+        p.load_recording()
+        self.pump()
+        self.assertNoErrors()
+        self.assertEqual(p.tl.source, 'tts3000')
+        self.assertEqual(p.tl.history[-1]['op'], 'from_recording')
+        self.assertAlmostEqual(p.tl.duration, spk.duration, delta=0.2 * spk.duration)
+        # switching to a Microsoft voice gives the Microsoft-only controls back with its timeline
+        p.undo()
+
+    def test_voice_box_lists_them_after_the_microsoft_voices(self):
+        p = self.page
+        labels = list(p.voice.box.cget('values'))
+        self.assertIn('TruVoice: Adult Male #1 (Peter)', labels)
+        self.assertLess(labels.index('TruVoice: Adult Male #1 (Peter)'), labels.index('TTS3000: Peter (male)'))
+        first = min(i for i, lab in enumerate(labels) if lab.startswith(('TruVoice', 'TTS3000')))
+        self.assertTrue(all(lab.startswith(('TruVoice', 'TTS3000')) for lab in labels[first:]))   # after the MS voices
+        saved = p.tl
+        p.tl = None
+        try:
+            p.voice.select(self.LH)
+            p._voice_changed(self.LH)
+            self.assertIn('disabled', p.variant_box.state())
+            self.assertIn('disabled', p.long_box.state())
+            self.assertIsNone(p._variant())
+        finally:
+            p.tl = saved
+            p.voice.select('stock:sam')
+            p._refresh_variants()
+            p._update_controls()
+
+
 class TestEditorLayout(unittest.TestCase):
     def check(self, scaling, extreme=False):
         tmp = tempfile.mkdtemp(prefix='vf_gui_editor_layout_')
