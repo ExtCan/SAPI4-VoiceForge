@@ -84,11 +84,22 @@ class Page(ttk.Frame):
         """A bar under the scrolling body that always stays in view: for the page's main actions (Sing, Cancel,
         progress) when the page is taller than a small window. Created on first use."""
         if self._action_bar is None:
-            ttk.Separator(self, orient='horizontal').grid(row=3, column=0, sticky='ew', pady=(6, 0))
+            self._action_sep = ttk.Separator(self, orient='horizontal')
+            self._action_sep.grid(row=3, column=0, sticky='ew', pady=(6, 0))
             self._action_bar = ttk.Frame(self, padding=(0, 6, 0, 0))
             self._action_bar.grid(row=4, column=0, sticky='ew')
             self._action_bar.columnconfigure(0, weight=1)
         return self._action_bar
+
+    def show_action_bar(self, show: bool = True) -> None:
+        """Show or hide the action bar (for a notebook tab whose own buttons replace it)."""
+        if self._action_bar is None:
+            return
+        for w in (self._action_sep, self._action_bar):
+            if show:
+                w.grid()
+            else:
+                w.grid_remove()
 
     # ------------------------------------------------------------------ hooks
     def build(self, body: ttk.Frame) -> None:

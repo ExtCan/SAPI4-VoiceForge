@@ -378,6 +378,7 @@ class ThemeManager:
         s.configure('CardHead.TLabel', background=c['surface'], foreground=c['heading'], font='VFH3')
         s.configure('Heading.TLabel', foreground=c['heading'], font='VFHeading')
         s.configure('Section.TLabel', foreground=c['heading'], font='VFH3')
+        s.configure('Part.TLabel', foreground=c['heading'], font='VFH2')        # widgets.page_part
         s.configure('Sub.TLabel', foreground=c['muted'], font='VFSub')
         s.configure('Small.TLabel', foreground=c['muted'], font='VFSmall')
         s.configure('Mono.TLabel', font='VFMono')

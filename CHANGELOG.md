@@ -6,6 +6,15 @@ All notable changes to VoiceForge are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+* **Effects page: the effect chain and the preview are on one tab**, *1 Effects & preview*, so a change
+  is heard without switching tabs. **▶ Preview**, **■ Stop** and **▶ A then B** stay at the bottom of
+  the window while you scroll. The Fantasia X voices are now tab 2.
+* **Sing page: one page instead of three tabs.** The piano roll, *1 Melody*, *2 Lyrics* and
+  *3 Voice & render* are one under the other; **♪ Sing**, **Cancel** and the progress stay at the
+  bottom of the window.
+
 ## [1.1.0] - 2026-12-06
 
 New laughing, crying and deranged effects, live in MS Agent through Fantasia X, and two fixes

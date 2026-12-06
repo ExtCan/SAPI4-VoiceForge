@@ -360,7 +360,7 @@ class TestChainEditor(PageBase):
             p.add_effect(name)
             self.root.update()
             self.assertEqual(missing_tooltips(p), [], name)
-        for tab in range(3):
+        for tab in range(len(p.notebook.tabs())):
             p.notebook.select(tab)
             self.root.update()
         p.select_mode(p.cfg.modes[0].mode_guid)

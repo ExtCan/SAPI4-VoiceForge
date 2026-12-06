@@ -239,9 +239,8 @@ class PageBase(unittest.TestCase):
 class TestMelody(PageBase):
     def test_tooltips_and_help(self):
         p = self.page
-        for tab in range(3):
-            p.notebook.select(tab)
-            self.root.update()
+        self.assertFalse(hasattr(p, 'notebook'))                         # one page: no tabs (round 4)
+        self.root.update()
         self.assertEqual(missing_tooltips(p), [])
         self.assertEqual(p.help_topic, 'singing')
         self.assertIsNotNone(p.melody)                                   # a tune is loaded at the start

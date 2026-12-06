@@ -2,13 +2,13 @@
 
 The **Effects & Fantasia X** page puts effects on any of the old voices: vibrato, autotune, chorus, a ring-modulator robot, laughing, crying, singing a tune and more. You can hear them on Sam, Mary, Mike, your own Microsoft voices, the TruVoice speakers and the TTS3000 voices; let an MS Agent character say the result with a moving mouth; and make **Fantasia X** voices, which run the effects live inside MS Agent.
 
-The page has three tabs, in the order you use them: **1 Effect chain**, **2 Preview & MS Agent** and **3 Fantasia X voices**.
+The page has two tabs. **1 Effects & preview** holds the effect chain and, under it, the preview, so you hear every change without switching tabs: **▶ Preview**, **■ Stop** and **▶ A then B** stay at the bottom of the window while you scroll. **2 Fantasia X voices** makes the voices that run the effects live in MS Agent.
 
 > **Tip:** These are effects on the *sound* of a voice. The engine's own effect modes of a Microsoft voice (whisper, hall, telephone, robot) are made on the [Variants & Effects](page:variants) page and are described in [Variants and effects](variants-and-effects); they work in MS Agent without anything extra installed.
 
 ## Presets
 
-The top of **1 Effect chain** shows the presets: ready-made chains, including voices in the style of the old Macintosh novelty voices (under generic names). Hover over a preset to read what it does, which effects it uses and whether it works better with the engine's word timings. Click it to load its chain; then change anything you like.
+The top of **1 Effects & preview** shows the presets: ready-made chains, including voices in the style of the old Macintosh novelty voices (under generic names). Hover over a preset to read what it does, which effects it uses and whether it works better with the engine's word timings. Click it to load its chain; then change anything you like.
 
 | Preset | What it does |
 |---|---|
@@ -66,7 +66,7 @@ Good to know:
 - Put pitch effects (pitch shift, vibrato, autotune, monotone, sing) **first**. A whisper before a pitch effect leaves it nothing to change, because a whisper has no pitch.
 - Effects never make the sound longer, except the laughing, crying and deranged styles (below), which add laughs, sobs and breaths. An echo or reverb is cut off where the speech ends; end the line with a pause tag such as `\Pau=800\` (Microsoft voices and TruVoice) to give the tail room.
 - Some effects follow the engine's **word timings**: Sing moves to the next note on each syllable or word, Boing bounces on each word, and the *classic* styles of Deranged, Hysterical and Crying jump or burst on words. Without timings they use their own clock or the start of each voiced sound.
-- **Variation** (on the Preview tab) is the random seed of the effects: laughs, rasp, deranged jumps and bubbles follow it. The same number gives the same result every time, also live in Fantasia X.
+- **Variation** (under *Preview and MS Agent*) is the random seed of the effects: laughs, rasp, deranged jumps and bubbles follow it. The same number gives the same result every time, also live in Fantasia X.
 - **Monotone** and **Sing** move their note by octaves to stay near the voice's own pitch (**Nearest octave** / **Fit octave**). If a sentence suddenly comes out an octave too high, switch that off and set the note you want directly.
 
 ### Laughing, crying and deranged
@@ -117,7 +117,7 @@ Live in Fantasia X these styles wait for the end of each line, so the voice star
 
 ## Preview on any voice
 
-On **2 Preview & MS Agent**:
+Under **Preview and MS Agent**, lower down on tab 1:
 
 1. Choose the **Voice**: Sam, Mary or Mike (stock), any Microsoft voice open in VoiceForge (use **Open .vce…** for a voice file you saved), one of the ten **TruVoice** speakers (Merlin, Genie, Peedy and Robby use TruVoice voices) or a **TTS3000** voice.
 2. Type the line in **What the voice says**.
@@ -125,7 +125,7 @@ On **2 Preview & MS Agent**:
    - **VoiceForge effects (fast)**: the effects run in VoiceForge on the engine's recording. Fast, and the default. The event-driven presets (Spring, the singing ones and the (1.0) presets) sound different here than in MS Agent: here they follow the words of the recording, live they run on their own clock. Use **Fantasia X DLL** for an exact preview of those. The laughing, crying and deranged styles sound here as they will live, with the voice's own syllables (recorded through `FantasiaX.dll` the first time).
    - **fxdsp C library (the live code)**: the same effects in the C library that is built into Fantasia X.
    - **Fantasia X DLL (exactly as live)**: the real `FantasiaX.dll` speaks the line, with the original engine running underneath, exactly as MS Agent will hear it after the install. Nothing is installed for this. A Microsoft voice you designed is copied into a private folder for the preview.
-4. Press **▶ Preview**. **A** is the voice without effects, **B** with them; each has its own Play and Save… buttons and a spectrogram. **▶ A then B** plays both with a short pause between them.
+4. Press **▶ Preview** (at the bottom of the window). **A** is the voice without effects, **B** with them; each has its own Play and Save… buttons and a spectrogram. **▶ A then B** plays both with a short pause between them.
 
 When you change the chain, the voice, the line or the variation afterwards, B no longer matches: its spectrogram says *B is out of date: press Preview* and its Play and Save… buttons are greyed out until the next Preview. **▶ A then B** renders B again first, so it always plays the chain you see.
 
@@ -137,7 +137,7 @@ The first Microsoft preview of a voice takes a second or two; after that A is re
 
 ## Speak in MS Agent
 
-The **MS Agent and lip-sync files** box at the bottom of the Preview tab works without installing anything:
+The **MS Agent and lip-sync files** box at the bottom of tab 1 works without installing anything:
 
 - **Speak in MS Agent** renders B when needed, writes it as an **LWV** file (the sound plus the word and mouth timings) and lets the chosen **Character** say it. The character appears on the desktop, speaks with its mouth following the phones and goes away again; it takes the length of the line plus about three seconds. Only one character speaks at a time.
 - **Export LWV…** saves the same file for your own programs: `Character.Speak "Hello there", "C:\Sounds\hello.lwv"`. With an empty text, `Character.Speak "", "hello.lwv"`, the balloon shows the words stored in the file.
@@ -150,15 +150,15 @@ This needs Microsoft Agent 2.0 (`C:\Windows\msagent`) and its characters (`C:\Wi
 
 **Fantasia X** is a SAPI 4 speech engine made by VoiceForge. Each of its voices (a *mode*) is a **base voice** (one of the original voices), an **effect chain** and a **name**. When a program speaks with that voice, Fantasia X lets the base voice speak and applies the chain to the sound as it plays, and passes the word and mouth positions through, shifted by the chain's delay. So MS Agent characters can speak with autotune, chorus or a robot voice live, with any text. A chain with a laughing, crying or deranged style waits for the base voice to finish each line, adds the laughs and sobs and then plays it, so the voice starts 0.1 to 0.5 s later.
 
-The list on **3 Fantasia X voices** starts with 20 starter voices: playful presets on Sam, Mary and Mike, and some on the TruVoice voices of Genie, Peedy, Merlin and Robby. Names follow the pattern `Sam (Fantasia X: Robot monotone in A)`.
+The list on **2 Fantasia X voices** starts with 20 starter voices: playful presets on Sam, Mary and Mike, and some on the TruVoice voices of Genie, Peedy, Merlin and Robby. Names follow the pattern `Sam (Fantasia X: Robot monotone in A)`.
 
 To make your own:
 
-1. Build a chain on **1 Effect chain** (or load a preset).
-2. On **3 Fantasia X voices**, choose the **Base voice** under *Selected voice* and press **+ New from chain**. The voice is named after the base and the chain, and gets its **TTSModeID**.
+1. Build a chain on **1 Effects & preview** (or load a preset) and listen to it.
+2. On **2 Fantasia X voices**, choose the **Base voice** under *Selected voice* and press **+ New from chain**. The voice is named after the base and the chain, and gets its **TTSModeID**.
 3. Change the **Name**, **Gender**, **Description** or **Variation** and press **Apply changes**.
 4. To change its effects, press **Edit its chain** (the chain opens on tab 1), change it, come back and press **Use chain from tab 1**.
-5. **▶ Preview voice** speaks the Preview tab's line with the selected voice through `FantasiaX.dll`, without installing it.
+5. **▶ Preview voice** speaks the line of tab 1 with the selected voice through `FantasiaX.dll`, without installing it.
 6. Press **Save FantasiaX.json**. VoiceForge keeps its working copy in `fantasiax\FantasiaX.json` inside the work folder; nothing is installed by saving.
 
 Good to know:
@@ -199,7 +199,7 @@ ch.Show
 ch.Speak "Hello! I am speaking with Fantasia X."
 ```
 
-Save it as a `.vbs` file and run it with the 32-bit script host, `C:\Windows\SysWOW64\cscript.exe`. After the install, **Test in MS Agent** lets the character say the Preview tab's line with the selected voice. The character editor can also store the TTSModeID in the `.acs` file, as for any other voice.
+Save it as a `.vbs` file and run it with the 32-bit script host, `C:\Windows\SysWOW64\cscript.exe`. After the install, **Test in MS Agent** lets the character say the line of tab 1 with the selected voice. The character editor can also store the TTSModeID in the `.acs` file, as for any other voice.
 
 ## Extreme values
 

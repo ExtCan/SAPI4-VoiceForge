@@ -2,7 +2,8 @@
 
 A piano roll at the top shows the melody (and, after **Show syllables**, which syllable each note sings).
 Click a note to select it; ▲ / ▼ move it a semitone and Delete removes it (it becomes a rest). Below it
-three tabs:
+the three steps, one under the other on the same page (they were tabs until round 4); **Sing**, **Cancel**
+and the progress stay in view in the page's action bar:
 
 1. **Melody**: a public-domain tune from the library (:mod:`voiceforge.sing.melodies`), a MIDI file
    (choose the track and channel) or notes typed in the text notation (``C4/4 D4/8 E4/8``); tempo and
@@ -30,10 +31,10 @@ import numpy as np
 
 from ...errors import FormatError, ValidationError, VoiceForgeError
 from .. import plots
-from ..tooltip import tip, tip_tabs
-from ..widgets import ClipPlayer, FlowRow, ParamSlider, TextPanel, button, combo, spin, wrap_label
+from ..tooltip import tip
+from ..widgets import ClipPlayer, FlowRow, ParamSlider, TextPanel, button, combo, page_part, spin, wrap_label
 from .base import Page
-from .effects import (agent_characters, agent_timeout, default_character, fit_notebook_to_tab, load_voice_lists,
+from .effects import (agent_characters, agent_timeout, default_character, load_voice_lists,
                       split_key, voice_choices)
 
 log = logging.getLogger('voiceforge.gui.pages.sing')
@@ -244,21 +245,17 @@ class SingPage(Page):
         self.catalog = list(sing.melodies.catalog())
         body.columnconfigure(0, weight=1)
         self._build_roll(body)
-        nb = ttk.Notebook(body)
-        nb.grid(row=2, column=0, sticky='nsew', pady=(8, 0))
-        body.rowconfigure(2, weight=1)
-        self.notebook = nb
-        self._build_melody_tab(nb)
-        self._build_lyrics_tab(nb)
-        self._build_render_tab(nb)
-        tip_tabs(nb, {self.tab_melody: 'Step 1: the tune: a library melody, a MIDI file or typed notes; tempo and '
-                                       'transposition.',
-                      self.tab_lyrics: 'Step 2: the words, one syllable per note, and a preview of which syllable '
-                                       'each note sings.',
-                      self.tab_render: 'Step 3: choose the singer and the singing style, render, listen, export, or '
-                                       'let an MS Agent character sing it.'},
-                 general='The three steps of the Sing page.')
-        self.fit_tabs = fit_notebook_to_tab(nb)
+        # the three steps are parts of one page (round 4: they were tabs), so the tune, the words and the singer are
+        # all in reach without switching; Sing, Cancel and the progress stay in view in the action bar
+        steps = ttk.Frame(body)
+        steps.grid(row=2, column=0, sticky='ew', pady=(8, 0))
+        steps.columnconfigure(0, weight=1)
+        self._build_melody_tab(page_part(steps, 0, '1  Melody', 'Step 1: the tune: a library melody, a MIDI file or '
+                                         'typed notes; tempo and transposition.', first=True))
+        self._build_lyrics_tab(page_part(steps, 1, '2  Lyrics', 'Step 2: the words, one syllable per note, and a '
+                                         'preview of which syllable each note sings.'))
+        self._build_render_tab(page_part(steps, 2, '3  Voice & render', 'Step 3: choose the singer and the singing '
+                                         'style, render, listen, export, or let an MS Agent character sing it.'))
         first = 'twinkle' if any(c['name'] == 'twinkle' for c in self.catalog) else (
             self.catalog[0]['name'] if self.catalog else None)
         if first:
@@ -291,7 +288,7 @@ class SingPage(Page):
         self.roll.configure(xscrollcommand=self.roll_sb.set)
         self.roll_sb.grid(row=1, column=0, sticky='ew')
         tip(self.roll, 'Piano roll: time left to right (beats; bar lines darker), pitch bottom to top (C notes '
-                       'labelled). After Show syllables (Lyrics tab) each note shows the syllable it sings. Click a '
+                       'labelled). After Show syllables (2 Lyrics) each note shows the syllable it sings. Click a '
                        'note to select it; Up/Down move it a semitone, Delete removes it.')
         self.roll.bind('<Configure>', lambda e: self.draw_roll(), add='+')
         self.roll.bind('<Button-1>', self._roll_click)
@@ -314,7 +311,7 @@ class SingPage(Page):
         w = max(int(cv.winfo_width()), 300)
         h = max(int(cv.winfo_height()), int(float(cv.cget('height'))))
         if m is None or not m.sung_notes:
-            plots.draw_message(cv, 'no melody: load one on the Melody tab', c)
+            plots.draw_message(cv, 'no melody: load one under 1 Melody', c)
             cv.configure(scrollregion=(0, 0, w, h))
             return
         g = roll_geometry(m, w, h)
@@ -399,13 +396,10 @@ class SingPage(Page):
             return
         self._set_base(base, keep_selection=False, edited=True)
 
-    # ================================================================== tab 1: melody
-    def _build_melody_tab(self, nb: ttk.Notebook) -> None:
+    # ================================================================== step 1: melody
+    def _build_melody_tab(self, f: ttk.Frame) -> None:
         sing = _sing()
-        f = ttk.Frame(nb, padding=8)
-        nb.add(f, text='1  Melody')
         self.tab_melody = f
-        f.columnconfigure(0, weight=1)
         ttk.Label(f, text='From the library (public-domain tunes)', style='Section.TLabel').grid(row=0, column=0,
                                                                                                  sticky='w')
         lib = FlowRow(f, gap=6)
@@ -460,7 +454,7 @@ class SingPage(Page):
         tr.add(ttk.Label(tr, text='Transpose'), gap=16)
         self.mtrans_var = tk.StringVar(value='0')
         self.mtrans_box = tr.add(spin(tr, self.mtrans_var, -24, 24, 1, 'Move the whole melody up (+) or down (-) by '
-                                      'semitones; +12 = an octave higher. The key follows. (On the Voice & render tab '
+                                      'semitones; +12 = an octave higher. The key follows. (Under 3 Voice & render '
                                       'the melody can also be fitted to the voice\'s range automatically.)', width=5,
                                       command=self._tempo_changed))
         self.mtrans_box.bind('<Return>', lambda e: self._tempo_changed())
@@ -622,20 +616,17 @@ class SingPage(Page):
         self.select_note(self.sel_note)
         self._range_text()
 
-    # ================================================================== tab 2: lyrics
-    def _build_lyrics_tab(self, nb: ttk.Notebook) -> None:
+    # ================================================================== step 2: lyrics
+    def _build_lyrics_tab(self, f: ttk.Frame) -> None:
         from ...sing import lyrics
-        f = ttk.Frame(nb, padding=8)
-        nb.add(f, text='2  Lyrics')
         self.tab_lyrics = f
-        f.columnconfigure(0, weight=1)
         wrap_label(ttk.Label(f, text='Your words, one syllable per note. "_" holds the previous syllable over the next '
                                      'note, "%" leaves a note silent, "twin-kle" sets how a word is split. Spell '
                                      'sounds plainly ("dah", not "da"). Leave it empty to sing "ah".',
                              style='Small.TLabel', justify='left')).grid(row=0, column=0, sticky='ew')
         self.lyrics_panel = TextPanel(f, self.app, height=4, readonly=False, wrap='word', width=30,
                                       tooltip=lyrics.PARAM_HELP['text'] + ' Empty = no words: every note sings the '
-                                              'default vowel (Voice & render tab).')
+                                              'Vowel of 3 Voice & render.')
         self.lyrics_panel.grid(row=1, column=0, sticky='ew', pady=(4, 6))
         self.lyrics_panel.text.bind('<<Modified>>', self._lyrics_modified)
         opts = FlowRow(f, gap=6)
@@ -731,13 +722,10 @@ class SingPage(Page):
             more = '; the song ends with the words (%d notes of the melody are left out)' % -extra
         self.syl_info.configure(text='%d notes, %d words%s.' % (len(rows), words, more))
 
-    # ================================================================== tab 3: voice and render
-    def _build_render_tab(self, nb: ttk.Notebook) -> None:
+    # ================================================================== step 3: voice and render
+    def _build_render_tab(self, f: ttk.Frame) -> None:
         sing = _sing()
-        f = ttk.Frame(nb, padding=8)
-        nb.add(f, text='3  Voice & render')
         self.tab_render = f
-        f.columnconfigure(0, weight=1)
         vr = FlowRow(f, gap=6)
         vr.grid(row=0, column=0, sticky='ew')
         vr.add(ttk.Label(vr, text='Singer'))
@@ -782,8 +770,8 @@ class SingPage(Page):
                             unit=unit, help=p['help'], label_width=16, ext=extreme_range(p))
             s.grid(row=r, column=0, sticky='ew', pady=1)
             self.sliders[k] = s
-        # Sing, Cancel and the progress stay in view under the page on every tab (round-3 review: at 1024 x 700
-        # the button was below the sliders of this tab)
+        # Sing, Cancel and the progress stay in view under the page (round-3 review: at 1024 x 700 the button was
+        # below the sliders)
         act = FlowRow(self.action_bar(), gap=6)
         act.grid(row=0, column=0, sticky='ew')
         self.sing_btn = act.add(button(act, '♪ Sing', self.render, 'Render the song with the singer (in the '
@@ -1007,7 +995,6 @@ class SingPage(Page):
 
     def on_show(self) -> None:
         self.update_idletasks()
-        self.fit_tabs()
 
     def on_session(self, event: str) -> None:
         self._refresh_voices()
@@ -1031,7 +1018,7 @@ class SingPage(Page):
 
     def render(self, then: Optional[Any] = None, play: bool = True) -> None:
         if self.melody is None or not self.melody.sung_notes:
-            self.app.show_error('Load a melody first (Melody tab).')
+            self.app.show_error('Load a melody first (1 Melody).')
             return
         key = self.voice_key()
         if not key:

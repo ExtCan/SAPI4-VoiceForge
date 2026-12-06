@@ -1,21 +1,25 @@
 """Effects & Fantasia X: effect chains on any voice, A/B previews, MS Agent, and live-effect voices.
 
-The page has three tabs:
+The page has two tabs:
 
-1. **Effect chain**: the preset gallery (every :data:`voiceforge.fx.PRESETS`, Mac-style novelty voices
+1. **Effects & preview**, one column with the chain and its preview, so a change is heard without changing
+   tabs; **▶ Preview**, **■ Stop** and **▶ A then B** stay in view in the page's action bar.
+
+   *Effect chain*: the preset gallery (every :data:`voiceforge.fx.PRESETS`, Mac-style novelty voices
    included; hover a preset for its description), the chain itself (add, remove, move up/down, switch an
    entry off) and the parameters of the selected effect. Each parameter becomes a slider, a check box or
    a list from its :class:`voiceforge.fx.ParamSpec` (tooltip = its help, range, unit and default).
    Extreme values mode (View menu, :mod:`voiceforge.limits`) widens the sliders to the parameters'
    extreme ranges, the hard limits of the effect library.
-2. **Preview & MS Agent**: render a line with any voice (Sam, Mary, Mike and the voices open in this
+
+   *Preview and MS Agent*: render a line with any voice (Sam, Mary, Mike and the voices open in this
    session, a TruVoice speaker, a TTS3000 voice), then run the chain over it. The effects run in
    VoiceForge (numpy), in the fxdsp C library (the code inside Fantasia X) or through the real
    FantasiaX.dll, exactly as MS Agent would hear it. A is the dry voice, B the voice with effects.
    **Speak in MS Agent** writes B as an LWV lip-sync file (word and phone timings from the engine) and
    lets an Agent character say it, so the effects work in Agent before Fantasia X is installed;
    **Export LWV** saves the file.
-3. **Fantasia X voices**: the modes of FantasiaX.json (base voice + chain + name): add, change,
+2. **Fantasia X voices**: the modes of FantasiaX.json (base voice + chain + name): add, change,
    remove, validate and save them; write the administrator install and uninstall scripts (never run
    here); the TTSModeID and an MS Agent script for each voice.
 
@@ -43,7 +47,7 @@ from ...errors import EngineError, ValidationError, VoiceForgeError
 from .. import plots
 from ..tooltip import tip, tip_tabs
 from ..widgets import (ClipPlayer, FlowRow, ParamSlider, TextPanel, button, check, combo, copy_text, entry, fmt_num,
-                       is_crash_error, spin, wrap_label)
+                       is_crash_error, page_part, spin, wrap_label)
 from .base import Page
 
 log = logging.getLogger('voiceforge.gui.pages.effects')
@@ -767,28 +771,33 @@ class EffectsPage(Page):
         nb = ttk.Notebook(body)
         nb.grid(row=0, column=0, sticky='nsew')
         self.notebook = nb
-        self._build_chain_tab(nb)
-        self._build_preview_tab(nb)
+        # the chain and its preview share the first tab (round 4), so a change is one click away from being heard
+        main = ttk.Frame(nb, padding=8)
+        nb.add(main, text='1  Effects & preview')
+        main.columnconfigure(0, weight=1)
+        self.tab_chain = self.tab_preview = main
+        self._build_chain_part(page_part(main, 0, 'Effect chain', 'Choose a preset or build your own chain of effects '
+                                         'and set each effect\'s parameters.', first=True))
+        self._build_preview_part(page_part(main, 1, 'Preview and MS Agent', 'Hear the chain on any voice (A = dry, B = '
+                                           'with effects), let an MS Agent character speak it, or save it as an LWV '
+                                           'lip-sync file. ▶ Preview stays in view at the bottom of the page.'))
         self._build_modes_tab(nb)
-        tip_tabs(nb, {self.tab_chain: 'Step 1: choose a preset or build your own chain of effects and set each '
-                                      'effect\'s parameters.',
-                      self.tab_preview: 'Step 2: hear the chain on any voice (A = dry, B = with effects), let an MS '
-                                        'Agent character speak it, or save it as an LWV lip-sync file.',
-                      self.tab_modes: 'Step 3: Fantasia X voices: live effects inside MS Agent. Edit the voices, '
+        tip_tabs(nb, {main: 'Step 1: build a chain of effects (or load a preset) and hear it on any voice (A = dry, B = '
+                            'with effects); let an MS Agent character speak it or save it as an LWV lip-sync file.',
+                      self.tab_modes: 'Step 2: Fantasia X voices: live effects inside MS Agent. Edit the voices, '
                                       'save FantasiaX.json and write the install script.'},
-                 general='The three steps of the Effects page.')
+                 general='The two steps of the Effects page.')
         self.fit_tabs = fit_notebook_to_tab(nb)
+        # the preview buttons under the page belong to tab 1; the Fantasia X voices tab has its own
+        nb.bind('<<NotebookTabChanged>>', lambda e: self.show_action_bar(str(nb.select()) != str(self.tab_modes)),
+                add='+')
         self._chain_changed(edited=False)
         self._load_voices()
         self._load_config()
 
-    # ================================================================== tab 1: chain
-    def _build_chain_tab(self, nb: ttk.Notebook) -> None:
+    # ================================================================== tab 1, upper part: the chain
+    def _build_chain_part(self, f: ttk.Frame) -> None:
         fx = _fx()
-        f = ttk.Frame(nb, padding=8)
-        nb.add(f, text='1  Effect chain')
-        self.tab_chain = f
-        f.columnconfigure(0, weight=1)
         ttk.Label(f, text='Presets', style='Section.TLabel').grid(row=0, column=0, sticky='w')
         wrap_label(ttk.Label(f, text='Ready-made chains, including old-Macintosh-style novelty voices. Hover a preset '
                                      'to read what it does; click it to load its chain, then change anything.',
@@ -1167,12 +1176,8 @@ class EffectsPage(Page):
         except ValidationError as e:
             self.app.show_exception(e, 'copying the chain')
 
-    # ================================================================== tab 2: preview
-    def _build_preview_tab(self, nb: ttk.Notebook) -> None:
-        f = ttk.Frame(nb, padding=8)
-        nb.add(f, text='2  Preview & MS Agent')
-        self.tab_preview = f
-        f.columnconfigure(0, weight=1)
+    # ================================================================== tab 1, lower part: the preview
+    def _build_preview_part(self, f: ttk.Frame) -> None:
         self.chain_state = wrap_label(ttk.Label(f, text='', style='Sub.TLabel', justify='left'))
         self.chain_state.grid(row=0, column=0, sticky='ew')
         vr = FlowRow(f, gap=6)
@@ -1204,8 +1209,9 @@ class EffectsPage(Page):
                                      'follow it. The same number gives the same result every time, also live in '
                                      'Fantasia X.', width=10))
         self.seed_var.trace_add('write', lambda *a: self._update_preview_state())
-        acts = FlowRow(f, gap=6)
-        acts.grid(row=5, column=0, sticky='ew', pady=(8, 0))
+        # Preview, Stop and A then B stay in view under the page while the chain above is edited
+        acts = FlowRow(self.action_bar(), gap=6)
+        acts.grid(row=0, column=0, sticky='ew')
         self.preview_btn = acts.add(button(acts, '▶ Preview', self.preview, 'Speak the line with the voice (A, dry), '
                                            'run the chain over it (B) and play B. The dry render is reused while the '
                                            'voice and the text stay the same.', style='Accent.TButton'))
@@ -1393,7 +1399,7 @@ class EffectsPage(Page):
             return
         probs = chain_problems(self.chain, extreme=True)              # previews allow extreme values
         if probs:
-            self.app.show_error('The chain has problems; fix them on the Effect chain tab.', problems=probs)
+            self.app.show_error('The chain has problems; fix them in the effect chain (tab 1).', problems=probs)
             return
         kind, value = split_key(key)
         text = self._text()
@@ -1573,7 +1579,7 @@ class EffectsPage(Page):
         self.app.set_status('saved %s (%s)' % (path, 'engine phone timings' if self.lwv_timeline() else
                                                'mouth from loudness'))
 
-    # ================================================================== tab 3: Fantasia X voices
+    # ================================================================== tab 2: Fantasia X voices
     def _fx_mod(self):
         from ... import fantasiax as FX
         return FX
@@ -1581,7 +1587,7 @@ class EffectsPage(Page):
     def _build_modes_tab(self, nb: ttk.Notebook) -> None:
         FX = self._fx_mod()
         f = ttk.Frame(nb, padding=8)
-        nb.add(f, text='3  Fantasia X voices')
+        nb.add(f, text='2  Fantasia X voices')
         self.tab_modes = f
         f.columnconfigure(0, weight=1)
         wrap_label(ttk.Label(f, text=FANTASIAX_INTRO, style='Sub.TLabel', justify='left')).grid(row=0, column=0,
@@ -1610,15 +1616,15 @@ class EffectsPage(Page):
         b1 = FlowRow(f, gap=4)
         b1.grid(row=3, column=0, sticky='ew', pady=(6, 0))
         b1.add(button(b1, '+ New from chain', self.new_mode, 'Add a voice: the base voice chosen below with the chain '
-                      'of the Effect chain tab. Its name and TTSModeID are made from the base and the chain.',
+                      'of tab 1. Its name and TTSModeID are made from the base and the chain.',
                       style='Accent.TButton'))
         self.edit_chain_btn = b1.add(button(b1, 'Edit its chain', self.edit_mode_chain, 'Load the selected voice\'s '
-                                            'chain into the Effect chain tab to change it; then come back and press '
-                                            'Use chain from tab 1.'))
+                                            'chain into tab 1 to change and hear it; then come back and press Use '
+                                            'chain from tab 1.'))
         self.use_chain_btn = b1.add(button(b1, 'Use chain from tab 1', self.use_editor_chain, 'Replace the selected '
-                                           'voice\'s effects with the chain of the Effect chain tab.'))
-        self.mode_preview_btn = b1.add(button(b1, '▶ Preview voice', self.preview_mode, 'Speak the line of the Preview '
-                                              'tab with the selected voice through the real FantasiaX.dll (no install '
+                                           'voice\'s effects with the chain of tab 1.'))
+        self.mode_preview_btn = b1.add(button(b1, '▶ Preview voice', self.preview_mode, 'Speak the line of tab 1 '
+                                              'with the selected voice through the real FantasiaX.dll (no install '
                                               'needed).'))
         self.remove_mode_btn = b1.add(button(b1, 'Remove', self.remove_mode, 'Delete the selected voice from the '
                                              'list (saved when you press Save).'))
@@ -1732,10 +1738,10 @@ class EffectsPage(Page):
 
     def _test_mode_tip(self) -> str:
         if getattr(self, 'installed_info', None):
-            return ('Let the character speak the Preview tab\'s line with the selected voice as its TTS voice. Works '
+            return ('Let the character speak tab 1\'s line with the selected voice as its TTS voice. Works '
                     'for voices that are in the installed FantasiaX.json (run the install script again after saving '
                     'changes).')
-        return 'Available after Fantasia X is installed. Before that, use Speak in MS Agent on the Preview tab.'
+        return 'Available after Fantasia X is installed. Before that, use Speak in MS Agent on tab 1.'
 
     def _load_config(self, cfg=None) -> None:
         FX = self._fx_mod()
@@ -2200,7 +2206,4 @@ class EffectsPage(Page):
             self.save_chain()
 
     def open_shortcut(self) -> None:
-        if str(self.notebook.select()) == str(self.tab_preview):
-            self.open_vce()
-        else:
-            self.open_chain()
+        self.open_chain()                              # the voice has its own Open .vce… button

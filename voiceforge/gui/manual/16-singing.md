@@ -2,7 +2,7 @@
 
 The **Sing** page makes the old voices sing: a tune from the library, a MIDI file or notes you type, with your own words. Sam, Mary, Mike and the Microsoft voices you design sing **exactly**: VoiceForge sets the pitch and the length of every note itself, through the same back end the engine uses. The TruVoice speakers and the TTS3000 voices sing too: each word is spoken by the engine, then tuned and stretched to its notes.
 
-The page has a **piano roll** at the top and three tabs below it: **1 Melody**, **2 Lyrics** and **3 Voice & render**.
+The page has a **piano roll** at the top and the three steps below it, one under the other: **1 Melody**, **2 Lyrics** and **3 Voice & render**. **♪ Sing**, **Cancel** and the progress bar stay at the bottom of the window while you scroll.
 
 ## Choose a melody
 
@@ -59,7 +59,7 @@ On **2 Lyrics**, type the words. Each note sings one syllable:
 - `twin-kle` sets where a word is split for the display;
 - spell sounds plainly, for example `dah` rather than `da`.
 
-Leave the box empty to sing every note on the **Vowel** of the Voice & render tab.
+Leave the box empty to sing every note on the **Vowel** chosen under **3 Voice & render**.
 
 The three lists decide what happens when the words and the notes do not match:
 

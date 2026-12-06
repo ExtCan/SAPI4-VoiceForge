@@ -37,7 +37,7 @@ log = logging.getLogger('voiceforge.gui.widgets')
 __all__ = ['button', 'entry', 'combo', 'check', 'radio', 'spin', 'wrap_label', 'FlowRow', 'ParamSlider', 'TextPanel',
            'ScrollFrame', 'ClipPlayer', 'VoiceChooser', 'LevelMeter', 'RecorderDialog', 'ErrorDialog', 'copy_text',
            'fmt_num', 'default_text', 'ExtremeBadge', 'BADGE_BG', 'BADGE_FG', 'badge_for_tier', 'LimitBadge',
-           'limit_bounds', 'is_crash_error', 'confirm_crash_twice']
+           'limit_bounds', 'is_crash_error', 'confirm_crash_twice', 'page_part']
 
 
 # =============================================================================================
@@ -115,6 +115,29 @@ def wrap_label(label: ttk.Label, margin: int = 4, minimum: int = 120, chars: int
     label.bind('<Configure>', update, add='+')
     label.bind('<Map>', update, add='+')
     return label
+
+
+def page_part(parent: tk.Misc, row: int, title: str, tooltip: str = '', first: bool = False) -> ttk.Frame:
+    """One titled part of a page that shows its steps one under the other instead of on notebook tabs.
+
+    The part is gridded at ``row`` of ``parent`` (column 0, stretching sideways): a line above it (not for the
+    ``first`` part), the ``title`` in the ``Part.TLabel`` style (smaller than the page heading, larger than the
+    ``Section.TLabel`` headings inside a part) with ``tooltip``, and a frame for the part's controls, which is
+    returned (column 0 stretches). ``frame.part_title`` is the title label."""
+    box = ttk.Frame(parent)
+    box.grid(row=row, column=0, sticky='ew', pady=(0 if first else 18, 0))
+    box.columnconfigure(0, weight=1)
+    if not first:
+        ttk.Separator(box, orient='horizontal').grid(row=0, column=0, sticky='ew', pady=(0, 10))
+    head = ttk.Label(box, text=title, style='Part.TLabel')
+    head.grid(row=1, column=0, sticky='w')
+    if tooltip:
+        tip(head, tooltip)
+    inner = ttk.Frame(box, padding=(0, 4, 0, 0))
+    inner.grid(row=2, column=0, sticky='ew')
+    inner.columnconfigure(0, weight=1)
+    inner.part_title = head                              # type: ignore[attr-defined]
+    return inner
 
 
 class FlowRow(ttk.Frame):

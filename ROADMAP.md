@@ -211,6 +211,8 @@ the user, who judges them by ear before the rest is built. Measurements alone ar
 
 1. **Speech Editor: add TruVoice.** The editor lists only the Microsoft voices.
 2. **Effects page:** the effect chain and the preview on one tab.
+   **Done 2026-12-06:** tab 1 *Effects & preview* holds both, with the preview buttons in the page's
+   action bar. The user also asked for the Sing page's three tabs on one page: done the same day.
 3. **Redo Hysterical, Laughter, Crying and Deranged.** Today they sound like a tremolo on the same
    speech. Rebuild them from real laughing and sobbing sounds, breaths, rhythm and intonation.
    **Done 2026-12-06:** 12 styles (three per effect, plus *classic* = the 1.0.0 sound), each
