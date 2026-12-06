@@ -246,6 +246,8 @@ class TestCollectorStaysOnTheTkThread(_Tk):
         not in main loop' for each)."""
         r = self.worker.JobRunner(self.root)
         TracedVar.freed_in.clear()
+        tk_gc = self.worker.tk_gc
+        before = tk_gc.collections                          # the count is process-wide
 
         def churn(job):
             keep = []
@@ -256,6 +258,9 @@ class TestCollectorStaysOnTheTkThread(_Tk):
                     keep.append((i,))                       # and long-lived objects, for the old generations
                 if i % 30000 == 0:
                     job.progress(i / 300000.0)
+            end = time.time() + 30                          # the churn takes about 30 ms, which can end
+            while tk_gc.collections == before and time.time() < end:    # before the Tk thread's next poll
+                time.sleep(0.005)
             return len(keep)
         gc.collect()
         for _ in range(20):
@@ -269,7 +274,7 @@ class TestCollectorStaysOnTheTkThread(_Tk):
         self.assertEqual(got, [100000])
         gc.collect()
         self.assertEqual(TracedVar.freed_in, ['MainThread'] * 20)
-        self.assertGreater(self.worker.tk_gc.collections, 0)          # the Tk thread collected meanwhile
+        self.assertGreater(tk_gc.collections, before)                 # the Tk thread collected meanwhile
         r.close()
 
 
