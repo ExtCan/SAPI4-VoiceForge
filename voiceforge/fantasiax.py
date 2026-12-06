@@ -866,6 +866,7 @@ def render(config_or_mode: Union[FantasiaXConfig, FantasiaXMode, dict], text: st
         ev = os.path.join(work, 'events.json')
         args = [exe, 'render', '--engine-dll', os.path.abspath(fxdll), '--engine-clsid', CLSID, '--voice', _braced(m.mode_guid),
                 '--text-file', tf, '--out', wav, '--timeout', '%g' % timeout]
+        args += sapi4.windows_temp_overlay(work)     # an L&H TTS3000 base: ~LHSAPI.DCT never in C:\Windows\Temp
         if events:
             args += ['--events', ev]
         if not tags:

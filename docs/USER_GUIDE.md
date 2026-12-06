@@ -56,6 +56,25 @@ traceback), `2` usage error (unknown option, missing argument), `130` interrupte
 
 ## 2. Commands
 
+### `setup` - first run: build the offline pronunciation data
+
+```
+voiceforge setup [--status] [--force] [--out DIR] [--threads N] [--words N] [--extra-words N] [--json]
+```
+Builds the offline pronunciation data (`lexicon.tsv.gz`, `lts.json.gz` and `frontend_tables.json.gz`
+in `voiceforge\ms\data`: how the Microsoft engine reads English words, numbers and abbreviations)
+from **your own** copy of the Microsoft engine. VoiceForge does not ship this engine-derived data.
+It takes a few minutes and installs nothing; the desktop program offers the same step on its Home
+page (**One-time setup**, **Build now**). The offline `python` speaking path, singing lyrics, the
+speech editor's offline mode and `adapt-script` need it; everything that runs the original engines
+works without it.
+
+`--status` only reports whether the data is there and can be built; `--force` rebuilds it.
+`--threads N` runs N engine renders in parallel (default: CPU cores minus 1, 2 to 8). `--words N`
+words go into the lexicon, most frequent first (default 20000); `--extra-words N` more words only
+train the letter-to-sound rules (default 40000). `--out DIR` writes the files elsewhere (the offline
+front end reads only `voiceforge\ms\data`).
+
 ### `unpack` - unpack the pack installers
 
 ```
@@ -354,6 +373,23 @@ lists the keys, ranges and help texts).
 `install` writes an administrator PowerShell script (TruVoice new-engine scripts also create the
 engine's registry entries, so that route cannot use `--apply`). `agent` prints the TTSModeID, the .acs
 Pitch / Speed, the `\Pit=..\ \Spd=..\` tag prefix and a VBScript or JScript example.
+
+### Effects, singing, the speech editor, MS Agent and dictionaries
+
+These commands came with the effects and performance tools. Each has `--help` with examples; the
+documents named here explain them in depth.
+
+| Command | What it does | Details |
+|---|---|---|
+| `fx` (`list`, `presets`, `apply`, `say`) | effects for any voice: list them, apply a chain or a preset to a WAV, or speak with the original engine and apply effects (word events steer them) | [EFFECTS.md](EFFECTS.md) |
+| `fantasiax` (`modes`, `preview`, `say`, `starter`, `install-script`, `snippet`) | Fantasia X, the live-effects engine for MS Agent: list and preview modes (nothing installed), write the starter set, write the elevated install scripts (never runs them), MS Agent code | [FANTASIA_X.md](FANTASIA_X.md) |
+| `sing` | make a voice sing a library tune, note notation or a MIDI file, with your lyrics | [SINGING.md](SINGING.md) |
+| `timeline` (`make`, `transfer`, `edit`, `render`, `words`) | the speech editor: a line word by word, "say it like I said it" from a recording, render to WAV or LWV | [PERFORMANCE.md](PERFORMANCE.md) |
+| `morph A B --t T -o OUT.vce` | blend two Microsoft voices that share their unit tree (Mary, Mike and voices made from them) | [PERFORMANCE.md](PERFORMANCE.md) |
+| `agent` (`chars`, `info`, `speak`, `lwv-info`, `make-lwv`) | MS Agent: list the characters, make one say a line or play an LWV, read and make lip-sync files | [the manual's MS Agent testing page](manual/21-ms-agent-testing.md), [formats/lwv.md](formats/lwv.md) |
+| `lexicon` (`where`, `list`, `add`, `lookup`, `test`, `install-script`, ...) | the original engines' pronunciation dictionaries: see and change the words, test them, and write the script that puts them where MS Agent reads them | [the manual's dictionary page](manual/19-dictionary.md), [formats/lexicons.md](formats/lexicons.md) |
+| `adapt-script` | choose the sentences to record for `adapt` | [the manual's adapting page](manual/06-adapting.md) |
+| `limits [ENGINE]` | the recommended, normal and extreme range of every parameter, and the values known to crash an engine | [the manual's extreme mode page](manual/20-extreme-mode.md) |
 
 ### `engines`, `gui` and `studio`
 

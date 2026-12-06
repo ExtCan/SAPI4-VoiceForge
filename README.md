@@ -192,6 +192,9 @@ engine pronounces English words. That data is not distributed: this step builds 
 55,000 words through the engine: up to 20,000 of the most frequent become the lexicon, and all of
 them train the letter-to-sound rules for unknown words.
 
+You can also start the program first (step 3): while the data is missing, its Home page shows a
+**One-time setup** box, and **Build now** does the same.
+
 ### 3. Start
 
 * Double-click **`VoiceForge.exe`** (release zip), or
@@ -293,6 +296,9 @@ Known limits:
 * Fantasia X has been tested with the exact sequence of calls MS Agent makes, but VoiceForge never
   installs it itself, so the final test inside MS Agent is yours.
 * Effects were tuned from measurements; tastes differ, so every parameter is adjustable.
+* 1.0.0 has a few known issues (lip-sync of TruVoice LWVs from the Effects page, cancelling a
+  performance in MS Agent, the singing range of TruVoice Adult Male #2); the
+  [changelog](CHANGELOG.md#known-issues) lists them with workarounds.
 
 ## Building from source and contributing
 

@@ -9,7 +9,7 @@ All notable changes to VoiceForge are listed here. The format follows
 Nothing yet. Add changes here (CONTRIBUTING.md); they move into a numbered section at the next
 release.
 
-## [1.0.0] - 2026-12-01
+## [1.0.0] - 2026-12-06
 
 The first public release. VoiceForge was built in three rounds before it was published; this entry
 sums them up.
@@ -77,14 +77,25 @@ sums them up.
 * **Extreme values mode**: every slider can go past the recommended range up to the engines' hard
   limits; values known to crash an engine are allowed for previews and WAV export only, and an
   install with them needs a double confirmation.
-* **First-run setup** (`voiceforge setup`): the offline front end's pronunciation data is no longer
-  shipped; it is built on your computer from your own copy of the Microsoft engine (about 55,000
+* **First-run setup** (`voiceforge setup`, or **Build now** on the Home page): the offline front
+  end's pronunciation data is no longer shipped; it is built on your computer from your own copy of
+  the Microsoft engine (about 55,000
   words, including Windows' English message text and regular inflections for the letter-to-sound
   rules, and titles such as "Ms." read in front of a name).
 * **Release**: MIT license, GitHub repository, CI on Windows (Python 3.9, 3.11 and 3.13),
   `tools/make_release.py` (the release zip, and `--check-repo`, which CI runs on the tracked files)
   and a legal audit of the repository content ([docs/LEGAL_AUDIT.md](docs/LEGAL_AUDIT.md)), which
   also lists the few small engine parameter tables in the source.
+
+### Known issues
+
+* LWV files made on the Effects page with a TruVoice voice (**Speak in MS Agent**, **Export LWV**)
+  keep the character's mouth open through pauses. The Microsoft voices are not affected.
+* Cancelling **Sing in MS Agent** or **Speak in MS Agent** stops VoiceForge's job but not the
+  character, which finishes the line; pressing the button again meanwhile queues a second
+  performance. Wait until the character has finished.
+* When TruVoice Adult Male #2 (Peedy's voice) sings, automatic transpose can put the tune about an
+  octave and a half too low. Set **Transpose** by hand.
 
 [Unreleased]: https://github.com/ExtCan/SAPI4-VoiceForge/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/ExtCan/SAPI4-VoiceForge/releases/tag/v1.0.0

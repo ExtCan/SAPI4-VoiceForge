@@ -1100,5 +1100,37 @@ class TestEngine(unittest.TestCase):
             shutil.rmtree(d, ignore_errors=True)
 
 
+class TestPreviewSandbox(unittest.TestCase):
+    """Previews add sapi4render's %WINDIR%\\TEMP overlay like every other render: an L&H TTS3000 base
+    rewrites C:\\Windows\\Temp\\~LHSAPI.DCT whenever one of its voices starts."""
+
+    @unittest.skipUnless(os.name == 'nt', 'Fantasia X runs on Windows only')
+    def test_render_overlays_the_windows_temp_folder(self):
+        from voiceforge.engines import sapi4
+        from voiceforge.errors import EngineError
+        tmp = tempfile.mkdtemp(prefix='vf_fxov_')
+        self.addCleanup(shutil.rmtree, tmp, True)
+        dll = os.path.join(tmp, 'FantasiaX.dll')
+        open(dll, 'wb').close()
+        cfg = fxx.FantasiaXConfig()
+        m = cfg.add_mode('sam', chain=[{'effect': 'passthrough'}], name='Sam (Fantasia X: overlay test)')
+        seen = []
+
+        def fake_run(args, **kw):
+            seen.append(list(args))
+            raise subprocess.TimeoutExpired(args, 1)
+
+        with mock.patch.object(sapi4, 'exe_path', return_value=os.path.join(tmp, 'sapi4render.exe')), \
+                mock.patch.object(fxx, '_registered', return_value='msttssyn.dll'), \
+                mock.patch.object(fxx.subprocess, 'run', side_effect=fake_run):
+            with self.assertRaises(EngineError):
+                fxx.render(cfg, 'Hello.', mode=m.name, dll=dll, events=False)
+        self.assertEqual(len(seen), 1)
+        cmd = seen[0]
+        self.assertIn('--overlay', cmd)
+        frm = cmd[cmd.index('--overlay') + 1].split('=', 1)[0]
+        self.assertEqual(os.path.normcase(frm), os.path.normcase(sapi4.windows_temp()))
+
+
 if __name__ == '__main__':
     unittest.main()

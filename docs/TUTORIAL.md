@@ -14,6 +14,12 @@ walks through each task; walkthrough 5 below uses it. The other walkthroughs sho
 Windows command prompt in the `VoiceForge` folder (`py -m voiceforge`). Most steps also have an
 equivalent in the browser-based Studio, named in *italics*; start it with `py -m voiceforge studio`.
 
+**Before you start:** build the offline pronunciation data once, from your own Microsoft engine. Run
+`py -m voiceforge setup` (a few minutes; it installs nothing), or press **Build now** in the
+*One-time setup* box at the top of the program's Home page. Everything that runs the original engines
+works without it; the offline speaking path, singing lyrics, the speech editor's offline mode and
+adapt's guided recording script need it.
+
 ---
 
 ## 1. Your first voice in five minutes

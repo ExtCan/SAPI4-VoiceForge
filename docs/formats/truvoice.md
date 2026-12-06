@@ -113,11 +113,27 @@ copied into the voice state but never used audibly); `0x100cc5e8` / `0x100cc5f8`
 two source tracks, always overridden by `pulse_shape` / `open_quotient`); `0x100cc608` and `0x101287f0`
 (byte flags OR-ed into tracks 20/21; changing them changed nothing).
 
-**Crash limits found** [C]: `base_speed` below 50. The combination
-`(1 + fric_scale/32768) * (1 + max(f3_scale, f4_scale)/100) > 1.72` (1.98 crashed, 1.72 rendered fine)
-reads past the engine's frequency table. Every other parameter was rendered at both ends of its range,
-alone and all together, on slots 0, 1, 8 and the 8 kHz twin, without a crash. `TruVoiceDLL.validate()`
-enforces all of this.
+**Crash limits found** [C] (kept in `voiceforge/limits.py`; `voiceforge limits truvoice` lists them
+with the evidence):
+
+* `base_speed` of 45 words/min or less crashes on every text. Above 250 the engine computes broken
+  segment durations, and words ending in b/d/g + s ("needs", "jobs") then crash it at most speeds, so
+  251 and more count as crashing too.
+* `f1_scale` from +653 %: the F1 code then indexes the frication amplitude table (0x100cf2e8) past the
+  next table (the first crash measured was at +668 %).
+* **The F3-F2 gap** (rule `truvoice.f3_gap`): for every frame with consonant noise the engine indexes
+  a 118-entry table (0x100cf4d0) with the distance between the F3 and F2 codes, and nothing bounds it.
+  A raised F3, a lowered F2 and brighter consonant noise (`fric_scale`) all widen that distance. With
+  the stock F2, F3 alone first crashes at +55 to +60 % depending on the slot, and from +77 % on every
+  text; F2 at -150 % crashes Adult Male #3 and both female voices, -300 % every voice. This rule
+  replaces the earlier estimate `(1 + fric_scale/32768) * (1 + max(f3_scale, f4_scale)/100) > 1.72`,
+  which missed crashes such as F3 +22 % with `fric_scale` 6000. F4 feeds only clamped lookups and
+  never crashes.
+
+Every other parameter was rendered at both ends of its range, alone and all together, on slots 0, 1,
+8 and the 8 kHz twin, without a crash. `TruVoiceDLL.validate()` applies these limits through
+`voiceforge.limits`; in extreme mode crash-tier values are allowed for previews, and installing them
+needs a double confirmation.
 
 **Slot 0 is special** (Adult Male #1, and the character slot of a one-mode engine):
 

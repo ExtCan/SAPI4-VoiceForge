@@ -19,10 +19,10 @@ from .base import Page
 __all__ = ['HomePage', 'SETUP_TEXT']
 
 #: what the first-run box explains (the first sentence comes from firstrun.status().summary)
-SETUP_TEXT = ('VoiceForge does not ship anything taken from the original engines, so it builds its offline '
-              'pronunciation data once, on this computer, from your own Microsoft engine (1-3 minutes). The '
-              'offline speaking path, singing lyrics, the speech editor\'s offline mode and the guided adapt script '
-              'need it. Nothing is installed and nothing leaves your computer.')
+SETUP_TEXT = ('VoiceForge does not ship the original engines\' word lists or pronunciations, so it builds its '
+              'offline pronunciation data once, on this computer, from your own Microsoft engine (a few minutes). '
+              'The offline speaking path, singing lyrics, the speech editor\'s offline mode and the guided adapt '
+              'script need it. Nothing is installed and nothing leaves your computer.')
 
 TILES = [
     ('Design a new voice\nPresets, sliders, A/B preview', 'designer',
@@ -187,7 +187,7 @@ class HomePage(Page):
         bar.grid(row=2, column=0, sticky='ew')
         bar.columnconfigure(3, weight=1)
         self.setup_btn = button(bar, 'Build now', self.build_setup, 'Build the offline pronunciation data from your '
-                                'Microsoft engine (1-3 minutes, in the background). Cancel stops it and writes '
+                                'Microsoft engine (a few minutes, in the background). Cancel stops it and writes '
                                 'nothing; the same as "voiceforge setup" on the command line.', style='Accent.TButton')
         self.setup_btn.grid(row=0, column=0, sticky='w')
         self.setup_cancel = button(bar, 'Cancel', self.cancel_setup, 'Stop building; nothing is written.')

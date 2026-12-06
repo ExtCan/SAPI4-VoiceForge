@@ -11,7 +11,7 @@ There are two families of voices:
 
 ## One-time setup
 
-VoiceForge does not ship anything taken from the original engines. The *offline pronunciation data* (how the Microsoft engine reads English words, numbers and abbreviations) is therefore built once, on your computer, from your own copy of the Microsoft engine. It takes one to three minutes and installs nothing.
+VoiceForge does not ship the original engines' word lists or pronunciations. The *offline pronunciation data* (how the Microsoft engine reads English words, numbers and abbreviations) is therefore built once, on your computer, from your own copy of the Microsoft engine. It takes a few minutes and installs nothing.
 
 While the data is missing, the [Home](page:home) page shows a **One-time setup** box at the top and the *Offline python path* line under *On this computer* has a ✗. Press **Build now**: the progress bar shows each stage and **Cancel** stops it without writing anything. When it is done the box disappears.
 

@@ -1,5 +1,10 @@
 # VoiceForge roadmap: round 3 (planned 2026-11-30, to build next session)
 
+**Status on 2026-12-06:** round 3 is built, verified and shipped as VoiceForge 1.0.0. Sections A
+to D are the plan as written before it was built; some figures there were superseded during the
+build (for example the TruVoice crash rule and the adapt speed-up), and `voiceforge/limits.py`,
+CHANGELOG.md and the docs hold the measured values. Round 4 is planned in section E.
+
 ## A. What you asked for
 
 ### A1. "Extreme values" mode
@@ -198,3 +203,50 @@ VoiceForge reads all of these from the user's own copy at run time. Also review 
 2. Extreme mode and values known to crash the engine: preview/export only (recommended), or
    allowed everywhere behind a double confirm?
 3. Which of B2-B13 to include in round 3.
+
+## E. Round 4 (requested 2026-12-02, after hands-on testing of 1.0.0)
+
+**Rule for this round:** an effect is done only when it sounds right. Short WAV candidates go to
+the user, who judges them by ear before the rest is built. Measurements alone are not enough.
+
+1. **Speech Editor: add TruVoice.** The editor lists only the Microsoft voices.
+2. **Effects page:** the effect chain and the preview on one tab.
+3. **Redo Hysterical, Laughter, Crying and Deranged.** Today they sound like a tremolo on the same
+   speech. Rebuild them from real laughing and sobbing sounds, breaths, rhythm and intonation.
+4. **MS Agent characters sound bitcrushed.** The cause is unknown. Reproduce it first, then check:
+   * the LWV path;
+   * sample-rate and bit-depth conversion;
+   * whether plain text-to-speech through Agent does it too.
+5. **Character Voices: the whisper effect is broken.** Reproduce it first. The likely place is the
+   TruVoice `EFFECTS` whisper in `voiceforge/tv/backend.py`, which is not confirmed; check
+   TTS3000 too.
+6. **A VST plugin for FL Studio**, so the voices can sing songs with instrumentals.
+7. **A new VoiceForge engine** that makes voices by synthesizing waveforms and noises.
+8. **Smoother phoneme loops**, as an option such as a smoothness slider, not a fixed change.
+   * **Where looping happens:**
+     * the Speech Editor's "Long sounds: loop" (`voiceforge/perform/timeline.py`,
+       `long_phones='loop'`);
+     * probably also long sung notes (`voiceforge/sing/render.py`).
+   * **Untested idea:**
+     * loop only the steady middle of the vowel;
+     * join the loop where the waveform lines up;
+     * crossfade in step with the pitch;
+     * vary each repeat slightly.
+
+     Keep the harsh loop available as an effect.
+
+9. **Known issues of 1.0.0** (from the release review; CHANGELOG.md lists them):
+   * TruVoice LWVs from the Effects page keep the mouth open through pauses: the dry timeline
+     drops the engine's silence mouth events (keep them as `_` phones; TruVoice's mouth events also
+     lead the audio by about 130 ms). Add a test with a `\Pau=1000\` pause.
+   * Cancelling Sing/Speak in MS Agent does not stop the character (`msagent.speak` has no cancel);
+     never let two Agent performances overlap.
+   * Auto-transpose for TruVoice Adult Male #2 sings about 1.5 octaves too low (its base pitch of
+     50 Hz is far below its measured speaking pitch of about 76 Hz); put a floor of about 65 Hz under
+     the TruVoice singing range.
+   * At 1024 x 700 the lower word controls of the Speech editor and Adapt's results still need
+     scrolling (the main buttons stay in view; Sing has a fixed action bar).
+
+**Suggested order:** bugs 4 and 5 first; then 1, 2 and 8; then 3, with listening tests. Plan the
+scope of 6 and 7 with the user before building them. Fold the known issues (9) in where they touch
+the same pages.

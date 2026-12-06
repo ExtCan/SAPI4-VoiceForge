@@ -23,7 +23,7 @@ BEGIN
             VALUE "FileDescription", "VoiceForge - make voices for the MS Agent speech engines"
             VALUE "FileVersion", "1.0.0"
             VALUE "InternalName", "VoiceForge"
-            VALUE "LegalCopyright", "VoiceForge contributors"
+            VALUE "LegalCopyright", "Copyright (c) 2026 ExtCan. MIT License."
             VALUE "OriginalFilename", "VoiceForge.exe"
             VALUE "ProductName", "VoiceForge"
             VALUE "ProductVersion", "1.0.0"

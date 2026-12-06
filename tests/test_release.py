@@ -151,6 +151,9 @@ class TestReleaseFiles(unittest.TestCase):
         holder = re.search(r'Copyright \(c\) \d{4} (.+)', lic).group(1).strip()
         self.assertIn('Copyright (c) 2026 %s' % holder, _read('README.md'))
         self.assertIn('"%s"' % holder, _read('pyproject.toml'))
+        for rc in (os.path.join('tools', 'launcher', 'launcher.rc'), os.path.join('tools', 'fantasiax', 'FantasiaX.rc')):
+            # the version information of VoiceForge.exe and FantasiaX.dll (Explorer: Properties, Details)
+            self.assertIn('"LegalCopyright", "Copyright (c) 2026 %s. MIT License."' % holder, _read(rc))
 
     def test_legal_audit_lists_the_engine_tables_in_the_source(self):
         """Every engine parameter table kept in the source is named in LEGAL_AUDIT section 3."""

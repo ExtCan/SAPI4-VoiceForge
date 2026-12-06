@@ -5,9 +5,14 @@ VoiceForge rests on a set of reverse-engineered specifications. Two copies exist
 * **`docs/formats/*.md`** are the curated references that go with the package. They fold in later
   corrections, including the reviewer's notes and findings made while the modules were built, and
   they name the VoiceForge module and tests that implement each part. Read these first.
-* **`../Decompiled/notes/*.md`** are the original research notes. They describe the evidence trail:
-  harnesses, oracles, disassembly addresses and dumps. Where a curated copy exists, it supersedes the
-  note; corrections are marked **[review]**, **(corrected)** or **[new]** in the curated copy.
+* **The original research notes** (`Decompiled/notes/*.md`, in the maintainers' working folder next
+  to the repository) describe the evidence trail: harnesses, oracles, disassembly addresses and
+  dumps. They are not published. Where a curated copy exists, it supersedes the note; corrections are
+  marked **[review]**, **(corrected)** or **[new]** in the curated copy.
+
+Other paths under `Decompiled/` (reference renders, listening demos, research output) and `build_tmp/`
+(the builders' scratch scripts and logs) that the documents cite are in that working folder too and
+are not published either ([LEGAL_AUDIT.md](LEGAL_AUDIT.md), section 2).
 
 Status tags used throughout: **[C]** confirmed by disassembly and by working code or a measurement on
 the real engine; **[D]** disassembly only; **[H]** hypothesis. Addresses are virtual addresses in
@@ -90,17 +95,20 @@ English build adds voice-quality floats. The document covers the exported API, t
 codec (26,711 segments), how `VoiceFont.save()` repacks the database into a new PE section with
 relocations and checksum, and the measured effect of every edit.
 
-## Research notes (`../Decompiled/notes/`)
+## Research notes (not published)
+
+What each original research note covers. The notes stay outside the repository; most are
+superseded by the curated references above.
 
 | Note | Summary |
 |---|---|
-| [package-inventory.md](../../Decompiled/notes/package-inventory.md) | What the 20 installers of the pack contain. `MS Voices/` holds Sam, Mary and Mike plus the engine. `Character Voices` holds the L&H TTS3000 packs for 9 languages: voice DLLs, language core, grapheme-to-phoneme, text processing, SAPI 4 wrapper and TTS manager. `DLL Installers` holds MS Agent UI translations for 8 languages, which contain no voice data. Also covers how the installers unpack and where they install. |
-| [ms-header.md](../../Decompiled/notes/ms-header.md) | The original header/variant/discovery research, with the prototype `header.py`, the compound-file writer, and the Windows cross-checks against `StgOpenStorage` and the engine's mode enumeration. Superseded by `docs/formats/ms-header.md`. |
-| [ms-inventory.md](../../Decompiled/notes/ms-inventory.md) | The Inventory research: an in-process harness ran the DLL's own unit decoder on all 10,031 units, plus the byte-identical round trip. Superseded by the curated copy, which also corrects the AltUnits opcode remark. |
-| [ms-cart.md](../../Decompiled/notes/ms-cart.md) | The CART research, with the 32-bit oracle that calls the engine's tree loader, lookup and AltUnits code directly. Superseded by the curated copy (nNodes/nShorts need only be at least the real totals). |
-| [ms-dsp.md](../../Decompiled/notes/ms-dsp.md) | The back-end research: the DSP probe harness, the golden SHA-1 vectors and the bit-exact prototype. The curated copy adds the reverb jitter and the segment builder. |
-| [sapi4-oracle.md](../../Decompiled/notes/sapi4-oracle.md) | The SAPI 4 oracle: the reconstructed SAPI 4 ABI, every installed mode, the attribute ranges, the engine to audio-destination protocol, the notifications each engine sends (phonemes, words, mouth shapes), which control tags each engine honours, loading unregistered voices, and the registry-write guard. The reference renders are in `Decompiled/reference/sapi4oracle/`. |
-| [lh-truvoice.md](../../Decompiled/notes/lh-truvoice.md) | The original L&H research: API, segment database, units, prosody, synthesiser, speaker model, the `vfharness` ground truth, and a prototype-versus-DLL comparison. Superseded by `docs/formats/lh-truvoice.md`, which corrects the French RMS-table locator and the phone tables of the opt builds. |
+| `package-inventory.md` | What the 20 installers of the pack contain. `MS Voices/` holds Sam, Mary and Mike plus the engine. `Character Voices` holds the L&H TTS3000 packs for 9 languages: voice DLLs, language core, grapheme-to-phoneme, text processing, SAPI 4 wrapper and TTS manager. `DLL Installers` holds MS Agent UI translations for 8 languages, which contain no voice data. Also covers how the installers unpack and where they install. |
+| `ms-header.md` | The original header/variant/discovery research, with the prototype `header.py`, the compound-file writer, and the Windows cross-checks against `StgOpenStorage` and the engine's mode enumeration. Superseded by `docs/formats/ms-header.md`. |
+| `ms-inventory.md` | The Inventory research: an in-process harness ran the DLL's own unit decoder on all 10,031 units, plus the byte-identical round trip. Superseded by the curated copy, which also corrects the AltUnits opcode remark. |
+| `ms-cart.md` | The CART research, with the 32-bit oracle that calls the engine's tree loader, lookup and AltUnits code directly. Superseded by the curated copy (nNodes/nShorts need only be at least the real totals). |
+| `ms-dsp.md` | The back-end research: the DSP probe harness, the golden SHA-1 vectors and the bit-exact prototype. The curated copy adds the reverb jitter and the segment builder. |
+| `sapi4-oracle.md` | The SAPI 4 oracle: the reconstructed SAPI 4 ABI, every installed mode, the attribute ranges, the engine to audio-destination protocol, the notifications each engine sends (phonemes, words, mouth shapes), which control tags each engine honours, loading unregistered voices, and the registry-write guard. The reference renders are in `Decompiled/reference/sapi4oracle/`. |
+| `lh-truvoice.md` | The original L&H research: API, segment database, units, prosody, synthesiser, speaker model, the `vfharness` ground truth, and a prototype-versus-DLL comparison. Superseded by `docs/formats/lh-truvoice.md`, which corrects the French RMS-table locator and the phone tables of the opt builds. |
 
 ## Related documents
 

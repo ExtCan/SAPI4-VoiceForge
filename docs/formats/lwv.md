@@ -153,7 +153,7 @@ desktop pixels), mouth region found automatically (`msagent.mouth_activity`):
 | Merlin + Sam's render with the engine's own phone/word timings | 8 | natural speech lip-sync; balloon in step |
 | Peedy + TruVoice render (11025 Hz) | 7 | |
 
-Frame-by-frame check (`build_tmp/A1-agent/align_check.py`): Merlin's mouth in each frame of the
+Frame-by-frame check (a development script, not in the repository): Merlin's mouth in each frame of the
 `lwv_sam` run was classified against the 7 reference mouths from the calibration run and compared
 with the mouth the file predicts for that moment (`LwvFile.mouth_track()`, 30 slots/s): **83 % of
 frames match the predicted slot exactly and 95 % within ±1 slot (33 ms)** once the frames are

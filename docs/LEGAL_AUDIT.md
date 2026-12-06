@@ -53,6 +53,7 @@ refuses to build a zip that contains it.
 | A hunspell `en_US.dic` word list | found on the build machine, never in the repository | third-party word list | the old letter-to-sound tree used its stems as query words; that tree is no longer shipped, and `voiceforge setup` does not use hunspell (it collects words from the Python documentation, VoiceForge's docs and the user's pack and engine) |
 | Our own built binaries (`VoiceForge.exe`, `sapi4render.exe`, `vfharness.exe`, `lhtext.exe`, `agentspeak.exe`, `FantasiaX.dll`, `fxdsp64.dll`) and research oracles | `tools/`, `research/*/oracle/` | binaries do not belong in git | built from source with MSVC (each tool has `build.cmd`; CI builds them) and attached to the GitHub release as `VoiceForge-<version>-win.zip` |
 | Builders' scratch | `build_tmp/` | working files, logs, listings, renders | not needed |
+| The original research notes, reference renders and listening demos | outside the repository (`Decompiled/notes`, `Decompiled/reference`, `Decompiled/demo`) | working notes that quote dumps and disassembly; audio made with the original voices | the curated specifications in `docs/formats/` replace the notes; renders are made on the user's computer |
 
 ## 3. What is in the repository, and why
 

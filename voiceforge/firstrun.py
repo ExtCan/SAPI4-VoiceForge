@@ -1,6 +1,6 @@
 """First-run setup: build the offline pronunciation data from *your own* Microsoft engine.
 
-VoiceForge does not ship any data taken from the original engines. The offline ("python") speaking
+VoiceForge does not ship the engines' word lists or pronunciations. The offline ("python") speaking
 path, the singing lyrics aligner, the speech editor's offline mode and the guided adapt script need
 three files in ``voiceforge/ms/data/`` that describe how the Microsoft engine (msttssyn.dll) reads
 English text:
