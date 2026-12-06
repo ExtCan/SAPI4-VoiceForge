@@ -33,6 +33,7 @@ P_BUBBLE = 6
 P_SCHED = 7
 P_JUMP = 8
 P_CRACKLE_AMP = 9
+P_EMOTION = 10          # the emotion styles (voiceforge.fx.emotion): sub-streams in the voice field
 
 
 def stream(effect_index: int, purpose: int, voice: int = 0) -> int:

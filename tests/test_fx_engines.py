@@ -18,6 +18,7 @@ import unittest
 
 import numpy as np
 
+from tests import streaming_chain
 from voiceforge import fx, paths, tv
 from voiceforge.fx import measure as M
 from voiceforge.fx import native
@@ -168,7 +169,10 @@ class TestOnEngineRenders(unittest.TestCase):
         for v in [w for w in VOICES if w in ('Mary', 'TruVoice')]:
             x, sr, ev = render(v)
             for name in pitch:
-                js = fx.chain_to_json([{'effect': 'bitcrush'}, {'effect': name}])
+                chain = streaming_chain([{'effect': 'bitcrush'}, {'effect': name}])
+                if len(chain) < 2:
+                    continue
+                js = fx.chain_to_json(chain)
                 a = fx.apply(x, sr, json.loads(js), events=ev)
                 b = native.apply(x, sr, js, events=ev, block=[441, 37, 2048])
                 d = np.abs(a.astype(np.int64) - b.astype(np.int64))
@@ -182,7 +186,10 @@ class TestOnEngineRenders(unittest.TestCase):
             for name in fx.PRESETS:
                 y = fx.apply(x, sr, fx.preset_chain(name), events=ev)
                 with self.subTest(voice=v, preset=name):
-                    self.assertEqual(len(y), len(x))
+                    if fx.changes_length(fx.preset_chain(name)):     # an emotion style: longer
+                        self.assertGreater(len(y), len(x))
+                    else:
+                        self.assertEqual(len(y), len(x))
                     self.assertGreater(M.rms_db(y), -40.0)
                     self.assertLess(np.mean(np.abs(y.astype(np.int32)) >= 32767), 0.005)
 
@@ -191,6 +198,8 @@ class TestOnEngineRenders(unittest.TestCase):
         for v in VOICES[:1] + VOICES[-1:]:
             x, sr, ev = render(v)
             for name in fx.PRESETS:
+                if fx.changes_length(fx.preset_chain(name)):     # whole-line styles: not in C yet
+                    continue
                 js = fx.chain_to_json(fx.preset_chain(name))
                 import json
                 a = fx.apply(x, sr, json.loads(js), events=ev)

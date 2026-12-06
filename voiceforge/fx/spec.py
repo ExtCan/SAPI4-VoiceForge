@@ -134,6 +134,24 @@ def _choice(key: str, label: str, choices: Sequence[str], default: str, help: st
 
 
 _EVENTS_WORD = 'word events (engine word timings) when present, an internal clock otherwise'
+_EVENTS_TEXT = 'the text (it finds the phrase breaks); word timings are not needed'
+_EVENTS_STYLE = 'the text (phrase breaks); classic style: word events when present, an internal clock otherwise'
+
+#: the emotion styles (voiceforge.fx.emotion.STYLES); the new styles first, 'classic' (1.0.0) last
+STYLE_CHOICES: dict[str, tuple[str, ...]] = {
+    'laughter': ('between words', 'through words', 'belly laugh'),
+    'hysterical': ('losing it', 'giggle fit', 'wheezing', 'classic'),
+    'crying': ('sobbing', 'tearful', 'bawling', 'classic'),
+    'deranged': ('unhinged', 'creepy', 'manic', 'classic'),
+}
+#: parameters only 1.0.0 entries of these effects have: an entry with one of them but no 'style'
+#: is a 1.0.0 entry (a saved chain, FantasiaX.json, a preset) and keeps the classic style
+LEGACY_STYLE_KEYS: dict[str, tuple[str, ...]] = {
+    'hysterical': ('intensity', 'laugh_rate'),
+    'crying': ('intensity', 'sob_rate'),
+    'deranged': ('range', 'glide', 'wobble', 'interval'),
+}
+LEGACY_INTENSITY = 70.0     # the 1.0.0 default of hysterical / crying intensity
 
 _SPECS = [
     EffectSpec('pitch_shift', 'Pitch shift', 'pitch', 'Moves the voice up or down while keeping its vowels (PSOLA).', (
@@ -183,14 +201,20 @@ _SPECS = [
         _p('lift', 'Pitch lift', 0, 7, 3.0, 'st', 'Pitch raise in semitones (people shout higher).', -12, 12, 0.1),
         _p('compression', 'Compression', 1, 12, 4.0, 'ratio', 'Compressor ratio (evens out the loudness).', 1, 40, 0.5),
     ), pitch=True),
-    EffectSpec('hysterical', 'Hysterical', 'voice', 'Laughing while talking: bursts of "ha-ha" pitch and loudness pulses with breath.', (
-        _pct('intensity', 'Intensity', 70.0, 'How strong and how frequent the laugh bursts are.'),
-        _p('laugh_rate', 'Laugh rate', 2, 9, 4.5, 'Hz', '"Ha"s per second inside a burst.', 0.5, 20, 0.1),
-    ), events=_EVENTS_WORD, pitch=True),
-    EffectSpec('crying', 'Crying', 'voice', 'Sobbing: shaky falling pitch, catches in the voice and gasps.', (
-        _pct('intensity', 'Intensity', 70.0, 'How strong the sobbing is.'),
-        _p('sob_rate', 'Sob rate', 0.2, 3, 0.8, 'Hz', 'Sobs per second when the engine gives no word timings.', 0.05, 8, 0.05),
-    ), events=_EVENTS_WORD, pitch=True),
+    EffectSpec('laughter', 'Laughter', 'voice', 'Laughing with the voice\'s own "ha-ha": between the words, through the words, or a big belly laugh. The line gets longer.', (
+        _choice('style', 'Style', STYLE_CHOICES['laughter'], STYLE_CHOICES['laughter'][0], 'How it laughs: between the words, through the words (the vowels break into "ha"s) or a big belly laugh.'),
+        _p('intensity', 'Intensity', 0, 150, 100.0, '%', 'Strength of the melody, breath and laughs (100 % = as designed; the timing stays the same).', 0, 200),
+    ), live=False, events=_EVENTS_TEXT, pitch=True),
+    EffectSpec('hysterical', 'Hysterical', 'voice', 'A laughing fit: losing it, a giggle fit or a wheezing silent laugh. "classic" is the 1.0.0 laugh wobble.', (
+        _choice('style', 'Style', STYLE_CHOICES['hysterical'], STYLE_CHOICES['hysterical'][0], 'losing it (builds up), giggle fit, wheezing (the silent laugh), or classic (the 1.0.0 effect, same length).'),
+        _p('intensity', 'Intensity', 0, 150, 100.0, '%', 'How strong: melody, breath and laughs (100 % = as designed). Classic: strength and frequency of the bursts.', 0, 200),
+        _p('laugh_rate', 'Laugh rate', 2, 9, 4.5, 'Hz', 'Classic style only: "ha"s per second inside a burst.', 0.5, 20, 0.1),
+    ), events=_EVENTS_STYLE, pitch=True),
+    EffectSpec('crying', 'Crying', 'voice', 'Crying: sobbing, tearful (quiet weeping) or bawling. "classic" is the 1.0.0 shaky voice.', (
+        _choice('style', 'Style', STYLE_CHOICES['crying'], STYLE_CHOICES['crying'][0], 'sobbing, tearful (quiet weeping), bawling (wailing), or classic (the 1.0.0 effect, same length).'),
+        _p('intensity', 'Intensity', 0, 150, 100.0, '%', 'How strong: melody, shaking, breath and sobs (100 % = as designed). Classic: how strong the sobbing is.', 0, 200),
+        _p('sob_rate', 'Sob rate', 0.2, 3, 0.8, 'Hz', 'Classic style only: sobs per second when the engine gives no word timings.', 0.05, 8, 0.05),
+    ), events=_EVENTS_STYLE, pitch=True),
     EffectSpec('rasp', 'Rasp', 'voice', 'Rough, raspy, old voice: period jitter, shimmer, creak and breath noise.', (
         _p('jitter', 'Jitter', 0, 10, 2.0, '%', 'Random period-to-period pitch variation.', 0, 30, 0.1),
         _p('shimmer', 'Shimmer', 0, 6, 1.5, 'dB', 'Random period-to-period loudness variation.', 0, 12, 0.1),
@@ -260,12 +284,14 @@ _SPECS = [
         _p('decay', 'Decay', 50, 800, 250.0, 'ms', 'How quickly each bounce dies away.', 10, 3000, 5),
         _p('interval', 'Clock', 200, 1500, 500.0, 'ms', 'Time between bounces when the engine gives no word timings.', 50, 5000, 10),
     ), events=_EVENTS_WORD, pitch=True),
-    EffectSpec('deranged', 'Deranged', 'pitch', 'Wild random pitch jumps and wobbles.', (
-        _p('range', 'Range', 0, 12, 7.0, 'st', 'Largest random jump in semitones.', 0, 24, 0.1),
-        _p('glide', 'Glide', 0, 300, 60.0, 'ms', 'Slide time to each new random pitch.', 0, 2000, 1),
-        _p('wobble', 'Wobble', 0, 6, 1.5, 'st', 'Extra random wobble within each word.', 0, 12, 0.1),
-        _p('interval', 'Clock', 100, 1000, 300.0, 'ms', 'Time between jumps when the engine gives no word timings.', 50, 5000, 10),
-    ), events=_EVENTS_WORD, pitch=True),
+    EffectSpec('deranged', 'Deranged', 'pitch', 'Deranged: unhinged, creepy or manic. "classic" is the 1.0.0 random pitch jumps.', (
+        _choice('style', 'Style', STYLE_CHOICES['deranged'], STYLE_CHOICES['deranged'][0], 'unhinged, creepy (low, whispered, then a shout), manic, or classic (the 1.0.0 pitch jumps, same length).'),
+        _p('intensity', 'Intensity', 0, 150, 100.0, '%', 'How strong: pitch swings, whispers, shouts and inserted sounds (100 % = as designed). Not used by classic.', 0, 200),
+        _p('range', 'Range', 0, 12, 7.0, 'st', 'Classic style only: largest random jump in semitones.', 0, 24, 0.1),
+        _p('glide', 'Glide', 0, 300, 60.0, 'ms', 'Classic style only: slide time to each new random pitch.', 0, 2000, 1),
+        _p('wobble', 'Wobble', 0, 6, 1.5, 'st', 'Classic style only: extra random wobble within each word.', 0, 12, 0.1),
+        _p('interval', 'Clock', 100, 1000, 300.0, 'ms', 'Classic style only: time between jumps when the engine gives no word timings.', 50, 5000, 10),
+    ), events=_EVENTS_STYLE, pitch=True),
     EffectSpec('harmony', 'Harmony', 'pitch', 'Adds one or two extra voices at fixed intervals (detuned trio, organum, choir).', (
         _p('voices', 'Extra voices', 1, 2, 2, 'voices', 'How many extra voices are added.', 1, 2),
         _p('interval2', 'Interval 1', -24, 24, 4.0, 'st', 'Pitch of the first extra voice in semitones.', -36, 36, 0.1),
@@ -398,6 +424,10 @@ def validate_effect(entry: dict, extreme: bool = False) -> dict:
             problems.append('%s has no parameter %r (has: %s)' % (spec.name, k, ', '.join(sorted(known))))
     for p in spec.params:
         out[p.key] = _coerce(spec, p, src[p.key], extreme, problems) if p.key in src else p.default
+    if spec.name in LEGACY_STYLE_KEYS and 'style' not in src and any(k in src for k in LEGACY_STYLE_KEYS[spec.name]):
+        out['style'] = 'classic'
+        if 'intensity' not in src and spec.name != 'deranged':
+            out['intensity'] = LEGACY_INTENSITY
     if 'enabled' in src and not src['enabled']:
         out['enabled'] = False
     for k in ('notes', 'bpm'):

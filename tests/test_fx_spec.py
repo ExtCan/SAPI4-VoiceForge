@@ -51,7 +51,9 @@ class TestSpecs(unittest.TestCase):
     def test_presets_listed_and_valid_in_recommended_range(self):
         names = ['Laughing', 'Sheep', 'Underwater', 'Spring', 'Deranged', 'Alien trio', 'Ring-mod robot', 'Bell choir',
                  'Organ chant', 'Funeral singer', 'Victory singer', 'Cello song', 'Raspy old man', 'Whisper', 'Shouting',
-                 'Crying', 'Hysterical', 'Autotune pop', 'Robot monotone in A', 'Chipmunk chorus', '8-bit']
+                 'Crying', 'Hysterical', 'Autotune pop', 'Robot monotone in A', 'Chipmunk chorus', '8-bit',
+                 'Laughing between words', 'Laughing through words', 'Belly laugh', 'Losing it', 'Giggle fit',
+                 'Wheezing laugh', 'Sobbing', 'Tearful', 'Bawling', 'Unhinged', 'Creepy', 'Manic']
         self.assertEqual(sorted(names), sorted(fx.PRESETS))
         for n in names:
             p = fx.PRESETS[n]

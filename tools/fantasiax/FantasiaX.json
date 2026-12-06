@@ -367,6 +367,7 @@
    "chain": [
     {
      "effect": "hysterical",
+     "style": "classic",
      "intensity": 100.0,
      "laugh_rate": 5.0
     }
@@ -443,6 +444,8 @@
    "chain": [
     {
      "effect": "deranged",
+     "style": "classic",
+     "intensity": 100.0,
      "range": 9.0,
      "glide": 50.0,
      "wobble": 2.0,
@@ -845,6 +848,7 @@
    "chain": [
     {
      "effect": "hysterical",
+     "style": "classic",
      "intensity": 70.0,
      "laugh_rate": 4.5
     }

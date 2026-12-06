@@ -49,7 +49,8 @@ def generate() -> str:
     ]
     for k, v in consts:
         out.append('#define %-22s %s' % (k, _num(v)))
-    for k in ('P_JITTER', 'P_SHIMMER', 'P_NOISE', 'P_CRACKLE', 'P_PHASE', 'P_BUBBLE', 'P_SCHED', 'P_JUMP', 'P_CRACKLE_AMP'):
+    for k in ('P_JITTER', 'P_SHIMMER', 'P_NOISE', 'P_CRACKLE', 'P_PHASE', 'P_BUBBLE', 'P_SCHED', 'P_JUMP', 'P_CRACKLE_AMP',
+              'P_EMOTION'):
         out.append('#define FX_%-19s %d' % (k, getattr(rng, k)))
     out.append('')
     out.append('static const int fx_reverb_combs[%d] = {%s};' % (len(stages.REVERB_COMBS), ', '.join(map(str, stages.REVERB_COMBS))))
@@ -106,6 +107,13 @@ def generate() -> str:
     for e in spec.EFFECTS.values():
         out.append('    {%s, %d, fx_p_%s},' % (_cstr(e.name), len(e.params), e.name))
     out.append('};')
+    out.append('/* 1.0.0 entries of the emotion effects: no "style" but one of these keys -> style "classic" */')
+    out.append('#define FX_LEGACY_INTENSITY %s' % _num(spec.LEGACY_INTENSITY))
+    out.append('static const char *const fx_legacy_style[][6] = {')
+    for name, keys in spec.LEGACY_STYLE_KEYS.items():
+        row = [name] + list(keys)
+        out.append('    {%s},' % ', '.join([_cstr(k) for k in row] + ['0'] * (6 - len(row))))
+    out.append('    {0}};')
     out.append('static const char *const fx_aliases[][2] = {')
     for a, n in spec.ALIASES.items():
         out.append('    {%s, %s},' % (_cstr(a), _cstr(n)))

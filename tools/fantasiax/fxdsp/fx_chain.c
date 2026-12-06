@@ -90,6 +90,39 @@ static void entry_params(fx_entry *en) {
     }
 }
 
+/* spec.validate_effect's legacy rule: a 1.0.0 entry of an emotion effect (no "style" but one of its
+ * old parameters, as every saved 1.0.0 chain has) keeps the classic style and the old intensity. */
+static void legacy_style(fx_entry *en) {
+    const fx_effect_spec *sp = en->spec;
+    for (int r = 0; fx_legacy_style[r][0]; r++) {
+        if (strcmp(fx_legacy_style[r][0], sp->name)) continue;
+        if (entry_value(en->obj, "style")) return;
+        int old = 0;
+        for (int k = 1; k < 6 && fx_legacy_style[r][k]; k++)
+            if (entry_value(en->obj, fx_legacy_style[r][k])) old = 1;
+        if (!old) return;
+        for (int i = 0; i < sp->nparams && i < 16; i++) {
+            const fx_param_spec *p = &sp->params[i];
+            if (!strcmp(p->key, "style")) {
+                for (int c = 0; c < p->nchoices; c++)
+                    if (!strcmp(p->choices[c], "classic")) en->v[i] = c;
+            } else if (!strcmp(p->key, "intensity") && strcmp(sp->name, "deranged") && !entry_value(en->obj, "intensity")) {
+                en->v[i] = FX_LEGACY_INTENSITY;
+            }
+        }
+        return;
+    }
+}
+
+/* 1 when the entry has no "style" parameter or its style is "classic" (the 1.0.0 streaming effect) */
+static int style_is_classic(const fx_entry *en) {
+    for (int i = 0; i < en->spec->nparams; i++) {
+        const fx_param_spec *p = &en->spec->params[i];
+        if (!strcmp(p->key, "style") && p->nchoices > 0) return !strcmp(p->choices[(int)en->v[i]], "classic");
+    }
+    return 1;
+}
+
 static double P(const fx_entry *en, const char *key) {
     for (int i = 0; i < en->spec->nparams; i++)
         if (!strcmp(en->spec->params[i].key, key)) return en->v[i];
@@ -239,6 +272,10 @@ static int expand(fx_items *L, const fx_entry *e, int eff, const fx_json *obj) {
     } else if (!strcmp(name, "boing")) {
         fx_modspec *m = add_mod(new_psola(L, "boing"), MOD_BOING, eff);
         m->p[0] = P(e, "depth"); m->p[1] = P(e, "freq"); m->p[2] = P(e, "decay"); m->p[3] = P(e, "interval");
+    } else if ((!strcmp(name, "laughter") || !strcmp(name, "hysterical") || !strcmp(name, "crying") ||
+                !strcmp(name, "deranged")) && !style_is_classic(e)) {
+        fx_set_error("effect %s: this style needs the whole-utterance engine, which this build does not have", name);
+        return 0;
     } else if (!strcmp(name, "deranged")) {
         fx_modspec *m = add_mod(new_psola(L, "deranged"), MOD_DERANGED, eff);
         m->p[0] = P(e, "range"); m->p[1] = P(e, "glide"); m->p[2] = P(e, "wobble"); m->p[3] = P(e, "interval");
@@ -444,6 +481,7 @@ static int compile_chain(fx_chain *ch) {
         const fx_json *enb = fx_json_get(o, "enabled");
         if (enb && (enb->type == FJ_NULL || ((enb->type == FJ_BOOL || enb->type == FJ_NUM) && enb->num == 0.0))) continue;
         entry_params(&en);
+        legacy_style(&en);
         if (!expand(L, &en, eff, o)) ok = 0;
     }
     if (L->full) { fx_set_error("the effect chain is too long"); ok = 0; }

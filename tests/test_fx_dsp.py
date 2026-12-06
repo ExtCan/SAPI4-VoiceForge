@@ -35,7 +35,10 @@ class TestGeneral(unittest.TestCase):
             for ch in chains:
                 y = fx.apply(x, sr, ch)
                 self.assertEqual(y.dtype, np.int16)
-                self.assertEqual(len(y), len(x), (sr, ch))
+                if fx.changes_length(ch):          # an emotion style: the line gets longer
+                    self.assertGreater(len(y), len(x), (sr, ch))
+                else:
+                    self.assertEqual(len(y), len(x), (sr, ch))
             self.assertEqual(len(fx.apply(x[:1], sr, fx.preset_chain('Bell choir'))), 1)
             self.assertEqual(len(fx.apply(x[:0], sr, fx.preset_chain('Bell choir'))), 0)
 

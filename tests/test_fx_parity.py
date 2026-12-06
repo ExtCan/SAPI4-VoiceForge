@@ -10,6 +10,11 @@ flush/reset reuse and the flush return contract, reported latency, JSON forms, w
 types and errors, quantised (bitcrushed) input before every pitch effect, and the octave fit on a
 spurious onset and at the octave boundary.
 
+The emotion styles of Laughter, Hysterical, Crying and Deranged (voiceforge.fx.emotion) are not
+streaming effects: they need the whole line and make it longer. These streaming tests use their
+classic style (laughter has none and is left out); the C library rejects the other styles with a
+clear error until it has the whole-utterance engine.
+
 Skipped when the DLL is missing and cannot be built (non-Windows, no MSVC) or with VOICEFORGE_FAST=1
 and no prebuilt DLL.
 """
@@ -20,6 +25,7 @@ import unittest
 
 import numpy as np
 
+from tests import streaming_chain
 from voiceforge import fx
 from voiceforge.errors import EngineError, VoiceForgeError
 from voiceforge.fx import measure as M
@@ -94,14 +100,19 @@ class TestParityEffects(ParityBase):
             x = speechlike(sr)
             ev = word_events(len(x), sr)
             for name in fx.EFFECTS:
+                chain = streaming_chain([{'effect': name}])
+                if not chain:
+                    continue
                 with self.subTest(effect=name, sr=sr):
-                    self.check(x, sr, [{'effect': name}], events=ev, label='%s@%d' % (name, sr))
+                    self.check(x, sr, chain, events=ev, label='%s@%d' % (name, sr))
 
     def test_every_preset(self):
         sr = 22050
         x = speechlike(sr, 2)
         ev = word_events(len(x), sr, 0.27)
         for name in fx.PRESETS:
+            if fx.changes_length(fx.preset_chain(name)):
+                continue
             with self.subTest(preset=name):
                 self.check(x, sr, fx.preset_chain(name), events=ev, seed=1234, label=name)
         x8 = speechlike(8000, 3)
@@ -129,6 +140,7 @@ class TestParityEffects(ParityBase):
                         v = rnd.uniform(lo, hi)
                         e[p.key] = int(round(v)) if p.is_int else v
                 chain.append(e)
+            chain = streaming_chain(chain)
             ev = word_events(len(x), sr, rnd.uniform(0.1, 0.6)) if rnd.random() < 0.5 else None
             blocks = rnd.choice([(1,), (7, 300), (4096,), (33, 1, 999)])
             with self.subTest(trial=trial, sr=sr, chain=[c['effect'] for c in chain]):
@@ -148,8 +160,11 @@ class TestParityEffects(ParityBase):
             ev = word_events(len(x), sr)
             for name in pitch:
                 for k, crush in enumerate(crushes):
+                    chain = streaming_chain([crush, {'effect': name}])
+                    if len(chain) < 2:
+                        continue
                     with self.subTest(sr=sr, effect=name, crush=k):
-                        self.check(x, sr, [crush, {'effect': name}], events=ev, label='crush%d>%s@%d' % (k, name, sr))
+                        self.check(x, sr, chain, events=ev, label='crush%d>%s@%d' % (k, name, sr))
 
     def test_octave_fit_after_a_spurious_onset(self):
         """The fitted-octave presets on a voice that starts with a high blip (the case the octave fit
@@ -179,6 +194,7 @@ class TestStreamingContract(ParityBase):
     def test_latency_matches_reference(self):
         for sr in (8000, 11025, 22050, 48000):
             for chain in [[{'effect': n}] for n in fx.EFFECTS] + [fx.preset_chain(n) for n in fx.PRESETS]:
+                chain = streaming_chain(chain)
                 with native.NativeChain(sr, chain) as ch:
                     self.assertEqual(ch.latency, fx.latency(chain, sr), (sr, chain))
 
@@ -262,6 +278,30 @@ class TestStreamingContract(ParityBase):
         # values beyond the hard limits are clamped, not rejected
         with native.NativeChain(sr, '[{"effect": "vibrato", "depth": 99999, "rate": -5}]') as ch:
             self.assertGreater(ch.latency, 0)
+
+    def test_emotion_styles_classic_and_legacy(self):
+        """A 1.0.0 entry (one of its old parameters, no 'style') is the classic style on both sides,
+        with the old default intensity; the new styles are refused with a clear message until the
+        C library has the whole-utterance engine."""
+        sr = 11025
+        x = speechlike(sr, 6)
+        ev = word_events(len(x), sr)
+        for js in ('[{"effect": "crying", "intensity": 80}]', '[{"effect": "hysterical", "laugh_rate": 5}]',
+                   '[{"effect": "deranged", "range": 9, "interval": 280}]', '[{"effect": "crying", "sob_rate": 2}]',
+                   '[{"effect": "hysterical", "style": "classic", "intensity": 120}]'):
+            with self.subTest(js=js):
+                self.assertFalse(fx.changes_length(json.loads(js)))
+                self.check(x, sr, js, events=ev, label=js)
+        self.assertTrue(np.array_equal(native.apply(x, sr, '[{"effect": "crying", "sob_rate": 2}]', events=ev),
+                                       native.apply(x, sr, '[{"effect": "crying", "style": "classic", "intensity": 70,'
+                                                           ' "sob_rate": 2}]', events=ev)))
+        for js in ('[{"effect": "laughter"}]', '[{"effect": "crying"}]', '[{"effect": "deranged", "style": "manic"}]',
+                   '[{"effect": "echo"}, {"effect": "hysterical", "style": "wheezing", "intensity": 70}]'):
+            with self.subTest(js=js):
+                self.assertTrue(fx.changes_length(json.loads(js)))
+                with self.assertRaises(VoiceForgeError) as cm:
+                    native.NativeChain(sr, js)
+                self.assertIn('whole-utterance', str(cm.exception))
 
     def test_version_and_stage_names(self):
         self.assertRegex(native.version(), r'^\d+\.\d+\.\d+$')

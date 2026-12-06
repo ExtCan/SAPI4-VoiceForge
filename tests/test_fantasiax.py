@@ -17,6 +17,7 @@ from unittest import mock
 
 import numpy as np
 
+from tests import streaming_chain
 from voiceforge import fantasiax as fxx
 from voiceforge import paths
 from voiceforge.errors import InstallError, ValidationError
@@ -977,8 +978,9 @@ class TestEngine(unittest.TestCase):
             self.skipTest('this FantasiaX.dll was built without fxdsp (or voiceforge.fx is missing)')
         from voiceforge import fx
         audible = {'pitch_shift': {'semitones': 5.0}, 'eq': {'low_gain': 6.0, 'high_gain': 9.0, 'highcut': 6000.0}}
-        items = [('effect ' + n, [dict({'effect': n}, **audible.get(n, {}))]) for n in fx.EFFECTS]
-        items += [('preset ' + n, fx.preset_chain(n)) for n in fx.PRESETS]
+        items = [('effect ' + n, streaming_chain([dict({'effect': n}, **audible.get(n, {}))])) for n in fx.EFFECTS]
+        items = [it for it in items if it[1]]
+        items += [('preset ' + n, fx.preset_chain(n)) for n in fx.PRESETS if not fx.changes_length(fx.preset_chain(n))]
         self.assertEqual(self._live_matrix('sam', items, TEXT), [])
 
     @unittest.skipIf(FAST, 'slow (VOICEFORGE_FAST=1)')
@@ -988,7 +990,7 @@ class TestEngine(unittest.TestCase):
         if not fxx.dll_info(fxx.dll_path(build=False))['fxdsp'] or not _fx_available():
             self.skipTest('this FantasiaX.dll was built without fxdsp (or voiceforge.fx is missing)')
         from voiceforge import fx
-        items = [('preset ' + n, fx.preset_chain(n)) for n in fx.PRESETS]
+        items = [('preset ' + n, fx.preset_chain(n)) for n in fx.PRESETS if not fx.changes_length(fx.preset_chain(n))]
         self.assertEqual(self._live_matrix('truvoice_m1', items, TEXT), [])
 
     def test_lip_sync_energy_alignment(self):

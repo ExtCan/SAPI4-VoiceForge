@@ -38,6 +38,7 @@
 #define FX_P_SCHED             7
 #define FX_P_JUMP              8
 #define FX_P_CRACKLE_AMP       9
+#define FX_P_EMOTION           10
 
 static const int fx_reverb_combs[8] = {1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617};
 static const int fx_reverb_allpasses[4] = {556, 441, 341, 225};
@@ -75,7 +76,11 @@ typedef struct { const char *name; int nparams; const fx_param_spec *params; } f
 static const char *const fx_ch_autotune_key[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 static const char *const fx_ch_autotune_scale[] = {"major", "minor", "harmonic_minor", "chromatic", "pentatonic", "minor_pentatonic", "blues", "dorian", "mixolydian", "whole_tone"};
 static const char *const fx_ch_ring_mod_shape[] = {"sine", "square", "triangle"};
+static const char *const fx_ch_laughter_style[] = {"between words", "through words", "belly laugh"};
+static const char *const fx_ch_hysterical_style[] = {"losing it", "giggle fit", "wheezing", "classic"};
+static const char *const fx_ch_crying_style[] = {"sobbing", "tearful", "bawling", "classic"};
 static const char *const fx_ch_sing_unit[] = {"auto", "syllable", "word", "onset", "tempo"};
+static const char *const fx_ch_deranged_style[] = {"unhinged", "creepy", "manic", "classic"};
 static const fx_param_spec fx_p_pitch_shift[3] = {
     {"semitones", 0.0, -24.0, 24.0, 0, 0, 0, 0, 0},
     {"cents", 0.0, -100.0, 100.0, 0, 0, 0, 0, 0},
@@ -123,12 +128,18 @@ static const fx_param_spec fx_p_shout[4] = {
     {"lift", 3.0, -12.0, 12.0, 0, 0, 0, 0, 0},
     {"compression", 4.0, 1.0, 40.0, 0, 0, 0, 0, 0},
 };
-static const fx_param_spec fx_p_hysterical[2] = {
-    {"intensity", 70.0, 0.0, 100.0, 0, 0, 0, 0, 0},
+static const fx_param_spec fx_p_laughter[2] = {
+    {"style", 0.0, 0.0, 2.0, 1, 3, fx_ch_laughter_style, 0, 0},
+    {"intensity", 100.0, 0.0, 200.0, 0, 0, 0, 0, 0},
+};
+static const fx_param_spec fx_p_hysterical[3] = {
+    {"style", 0.0, 0.0, 3.0, 1, 4, fx_ch_hysterical_style, 0, 0},
+    {"intensity", 100.0, 0.0, 200.0, 0, 0, 0, 0, 0},
     {"laugh_rate", 4.5, 0.5, 20.0, 0, 0, 0, 0, 0},
 };
-static const fx_param_spec fx_p_crying[2] = {
-    {"intensity", 70.0, 0.0, 100.0, 0, 0, 0, 0, 0},
+static const fx_param_spec fx_p_crying[3] = {
+    {"style", 0.0, 0.0, 3.0, 1, 4, fx_ch_crying_style, 0, 0},
+    {"intensity", 100.0, 0.0, 200.0, 0, 0, 0, 0, 0},
     {"sob_rate", 0.8, 0.05, 8.0, 0, 0, 0, 0, 0},
 };
 static const fx_param_spec fx_p_rasp[4] = {
@@ -200,7 +211,9 @@ static const fx_param_spec fx_p_boing[4] = {
     {"decay", 250.0, 10.0, 3000.0, 0, 0, 0, 0, 0},
     {"interval", 500.0, 50.0, 5000.0, 0, 0, 0, 0, 0},
 };
-static const fx_param_spec fx_p_deranged[4] = {
+static const fx_param_spec fx_p_deranged[6] = {
+    {"style", 0.0, 0.0, 3.0, 1, 4, fx_ch_deranged_style, 0, 0},
+    {"intensity", 100.0, 0.0, 200.0, 0, 0, 0, 0, 0},
     {"range", 7.0, 0.0, 24.0, 0, 0, 0, 0, 0},
     {"glide", 60.0, 0.0, 2000.0, 0, 0, 0, 0, 0},
     {"wobble", 1.5, 0.0, 12.0, 0, 0, 0, 0, 0},
@@ -213,7 +226,7 @@ static const fx_param_spec fx_p_harmony[5] = {
     {"level", 70.0, 0.0, 100.0, 0, 0, 0, 0, 0},
     {"detune", 8.0, 0.0, 100.0, 0, 0, 0, 0, 0},
 };
-#define FX_N_EFFECTS 23
+#define FX_N_EFFECTS 24
 static const fx_effect_spec fx_effects[FX_N_EFFECTS] = {
     {"pitch_shift", 3, fx_p_pitch_shift},
     {"vibrato", 2, fx_p_vibrato},
@@ -224,8 +237,9 @@ static const fx_effect_spec fx_effects[FX_N_EFFECTS] = {
     {"bitcrush", 3, fx_p_bitcrush},
     {"ring_mod", 3, fx_p_ring_mod},
     {"shout", 4, fx_p_shout},
-    {"hysterical", 2, fx_p_hysterical},
-    {"crying", 2, fx_p_crying},
+    {"laughter", 2, fx_p_laughter},
+    {"hysterical", 3, fx_p_hysterical},
+    {"crying", 3, fx_p_crying},
     {"rasp", 4, fx_p_rasp},
     {"whisperize", 3, fx_p_whisperize},
     {"echo", 4, fx_p_echo},
@@ -236,9 +250,16 @@ static const fx_effect_spec fx_effects[FX_N_EFFECTS] = {
     {"underwater", 4, fx_p_underwater},
     {"sing", 10, fx_p_sing},
     {"boing", 4, fx_p_boing},
-    {"deranged", 4, fx_p_deranged},
+    {"deranged", 6, fx_p_deranged},
     {"harmony", 5, fx_p_harmony},
 };
+/* 1.0.0 entries of the emotion effects: no "style" but one of these keys -> style "classic" */
+#define FX_LEGACY_INTENSITY 70.0
+static const char *const fx_legacy_style[][6] = {
+    {"hysterical", "intensity", "laugh_rate", 0, 0, 0},
+    {"crying", "intensity", "sob_rate", 0, 0, 0},
+    {"deranged", "range", "glide", "wobble", "interval", 0},
+    {0}};
 static const char *const fx_aliases[][2] = {
     {"pitch", "pitch_shift"},
     {"pitchshift", "pitch_shift"},

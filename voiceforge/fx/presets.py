@@ -118,6 +118,68 @@ PRESETS: dict[str, dict[str, Any]] = {
         'events': 'word timings put the giggles on word starts',
         'chain': [{'effect': 'hysterical', 'intensity': 70}],
     },
+    # the round-4 emotion styles (voiceforge.fx.emotion): real laughs, sobs and breaths from the voice's
+    # own syllables, new rhythm and melody; they make the line longer and need no engine events
+    'Laughing between words': {
+        'description': 'Ha-ha laughs before, between and after the words; the words stay clear and smiling.',
+        'events': '',
+        'chain': [{'effect': 'laughter', 'style': 'between words'}],
+    },
+    'Laughing through words': {
+        'description': 'Talking while laughing: the vowels break into "ha" pulses, giggles in the pauses.',
+        'events': '',
+        'chain': [{'effect': 'laughter', 'style': 'through words'}],
+    },
+    'Belly laugh': {
+        'description': 'Long, hearty laughs that build up and die down, and a laughing shake in the words.',
+        'events': '',
+        'chain': [{'effect': 'laughter', 'style': 'belly laugh'}],
+    },
+    'Losing it': {
+        'description': "Tries to stay straight, but the laugh breaks through more and more until it can't stop.",
+        'events': '',
+        'chain': [{'effect': 'hysterical', 'style': 'losing it'}],
+    },
+    'Giggle fit': {
+        'description': 'Quick, high giggles burst in between the words; fast, high and bouncy.',
+        'events': '',
+        'chain': [{'effect': 'hysterical', 'style': 'giggle fit'}],
+    },
+    'Wheezing laugh': {
+        'description': "The silent laugh that can't breathe: airy pushes, squeaky breaths in, strained words.",
+        'events': '',
+        'chain': [{'effect': 'hysterical', 'style': 'wheezing'}],
+    },
+    'Sobbing': {
+        'description': 'Jerky sob intakes, a shaking voice that cracks and catches, sobs between the phrases.',
+        'events': '',
+        'chain': [{'effect': 'crying', 'style': 'sobbing'}],
+    },
+    'Tearful': {
+        'description': 'Quiet weeping: wobbly, breathy and stuffed up, with sniffles and a shaky sigh.',
+        'events': '',
+        'chain': [{'effect': 'crying', 'style': 'tearful'}],
+    },
+    'Bawling': {
+        'description': 'Loud wailing: stretched, breaking "waaah"s, big gasps and sobs.',
+        'events': '',
+        'chain': [{'effect': 'crying', 'style': 'bawling'}],
+    },
+    'Unhinged': {
+        'description': 'A stutter, wild swoops, rushed and dragged words, a whisper, a shout and a manic cackle.',
+        'events': '',
+        'chain': [{'effect': 'deranged', 'style': 'unhinged'}],
+    },
+    'Creepy': {
+        'description': 'Slow, low and gravelly, half whispered and sing-song, then a sudden shout and a chuckle.',
+        'events': '',
+        'chain': [{'effect': 'deranged', 'style': 'creepy'}],
+    },
+    'Manic': {
+        'description': 'Fast, high and jumpy: giggles jammed in, words said twice, panting.',
+        'events': '',
+        'chain': [{'effect': 'deranged', 'style': 'manic'}],
+    },
     'Autotune pop': {
         'description': 'Hard-snapped to C major, doubled and shiny.',
         'events': '',

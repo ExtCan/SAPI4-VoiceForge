@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Optional, Sequence
+from typing import Any, Optional, Sequence
 
 import numpy as np
 
@@ -38,10 +38,13 @@ IR_MAX = 1 << 17
 
 @dataclass
 class Ctx:
-    """What every stage gets: sample rate, seed, events (aligned positions)."""
+    """What every stage gets: sample rate, seed, events (aligned positions); the emotion styles also
+    the line's text and the syllable kit (voiceforge.fx.emotion)."""
     sr: int
     seed: int
     events: list[Event] = field(default_factory=list)
+    text: Optional[str] = None
+    kit: Any = None
 
 
 class Stage:

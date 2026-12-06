@@ -17,10 +17,14 @@ autotune       psola [autotune]
 monotone       psola [monotone]
 sing           psola [sing]
 boing          psola [boing]
-deranged       psola [deranged]
+deranged       psola [deranged] (style 'classic'; the other styles: emotion)
 harmony        psola voices (main + 1..2 intervals, +/- detune)
-hysterical     psola [laugh pitch] -> ampmod 'hyst' -> noise 'hyst' (breath on each "ha")
-crying         psola [sob pitch + shake] -> ampmod 'cry' -> noise 'cry' (gasps + breathiness)
+hysterical     psola [laugh pitch] -> ampmod 'hyst' -> noise 'hyst' (breath on each "ha") (style 'classic')
+crying         psola [sob pitch + shake] -> ampmod 'cry' -> noise 'cry' (gasps + breathiness) (style 'classic')
+laughter       emotion (every style)
+hysterical,    emotion: the round-4 styles (voiceforge.fx.emotion) - a whole-utterance stage that changes
+crying,        the length (n samples in, m out, plus a position map); fx.apply runs the chain in
+deranged       segments around it (see fx.apply_ex)
 rasp           psola rasp (jitter, shimmer, creak) -> noise (aspiration following the voice)
 shout          psola [lift] -> biquad (HP 120, +F1 700, presence 2.5 k, shelf 5 k) -> dynamics -> drive
 tremolo        ampmod 'tremolo'
@@ -46,6 +50,7 @@ from . import rng
 from .events import Event
 from .music import notes_of, scale_mask
 from .spec import NOTE_NAMES, SCALES, effect_name, validate_effect
+from .emotion import EmotionStage, is_utterance_style
 from .stages import (BQ_BP, BQ_HP, BQ_HSHELF, BQ_LP, BQ_LSHELF, BQ_PEAK, AmpModStage, BiquadStage, BubbleStage,
                      DynamicsStage, EchoStage, ModDelayStage, NoiseStage, PsolaStage, ReverbStage, ShapeStage, Stage,
                      WhisperStage, biquad)
@@ -119,6 +124,8 @@ def _expand(e: dict, eff: int, sr: int, seed: int, events: Sequence[Event]) -> l
     elif name == 'boing':
         out.append(psola('boing', lambda: P.BoingMod(e['depth'], e['freq'], e['decay'], e['interval'], events, sr,
                                                      seed, eff)))
+    elif name in ('laughter', 'hysterical', 'crying', 'deranged') and is_utterance_style(name, e['style']):
+        out.append(EmotionStage(eff, name, e['style'], e['intensity']))
     elif name == 'deranged':
         out.append(psola('deranged', lambda: P.DerangedMod(e['range'], e['glide'], e['wobble'], e['interval'],
                                                            events, sr, seed, eff)))
@@ -234,12 +241,13 @@ def _expand(e: dict, eff: int, sr: int, seed: int, events: Sequence[Event]) -> l
 
 
 def compile_chain(chain: Sequence[dict], sr: int, seed: int = 1, events: Sequence[Event] = (),
-                  extreme: bool = True) -> list[Stage]:
-    """Validated chain -> stage list (see the module docstring)."""
+                  extreme: bool = True, eff_base: int = 0) -> list[Stage]:
+    """Validated chain -> stage list (see the module docstring). ``eff_base``: the chain index of
+    the first entry (a part of a longer chain keeps the random streams of its entries)."""
     if sr < 4000:
         raise ValueError('sample rate %d is too low (4000 Hz minimum)' % sr)
     items: list[Any] = []
-    for eff, raw in enumerate(chain or []):
+    for eff, raw in enumerate(chain or [], start=eff_base):
         e = validate_effect(raw, extreme=extreme)
         if e.get('enabled') is False:
             continue

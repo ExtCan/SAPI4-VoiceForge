@@ -85,3 +85,19 @@ def pack_missing() -> bool:
 
 #: Class or method decorator: skip when the pack is missing.
 needs_pack = _unittest.skipIf(pack_missing(), 'needs the MS Agent voice pack (VOICEFORGE_PACK)')
+
+
+def streaming_chain(chain: list) -> list:
+    """``chain`` with every emotion style (voiceforge.fx.emotion: whole-line, longer output) switched
+    to the classic one, the streaming 1.0.0 effect of the same length; an effect without a classic
+    style (laughter) is left out. For the tests of the streaming C library and of Fantasia X live,
+    which do not run the emotion styles yet."""
+    from voiceforge import fx
+    out = []
+    for e in chain:
+        if fx.changes_length([e]):
+            if 'classic' not in fx.emotion.STYLES.get(fx.validate_effect(e, extreme=True)['effect'], ()):
+                continue
+            e = dict(e, style='classic')
+        out.append(e)
+    return out

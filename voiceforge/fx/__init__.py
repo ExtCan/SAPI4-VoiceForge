@@ -12,7 +12,9 @@ tests feed both the same input and require matching output.
 
 * :data:`EFFECTS` - ``name -> EffectSpec`` (params with ``key, label, min, max, default, unit, help,
   extreme_min, extreme_max``, ``live`` flag); :data:`PRESETS` - ``name -> {chain, description, events}``;
-* :func:`apply` - int16 in, int16 out, same length (effects never change the length);
+* :func:`apply` - int16 in, int16 out; the same length unless the chain has an emotion style
+  (Laughter, and the non-classic styles of Hysterical, Crying and Deranged make the line longer:
+  :func:`apply_ex` also returns the position map that moves events and bookmarks);
 * :func:`pitch_track`, :func:`psola`, :func:`time_stretch` - the tracker and PSOLA, also for
   singing (voiceforge.sing) and other modules;
 * :func:`chain_to_json` / :func:`chain_from_json` - the JSON the C library and FantasiaX.json use;
@@ -36,10 +38,13 @@ from .pitch import pitch_track, psola, psola_latency, time_stretch
 from .presets import PRESETS, preset, preset_chain, preset_names
 from .spec import EFFECTS, NOTE_NAMES, SCALES, EffectSpec, ParamSpec, effect_name, validate_chain, validate_effect
 from .stages import Ctx
+from . import emotion
+from .emotion import EmotionStage, Kit, PosMap
 
 log = logging.getLogger('voiceforge.fx')
 
-__all__ = ['EFFECTS', 'PRESETS', 'EffectSpec', 'ParamSpec', 'apply', 'apply_float', 'pitch_track', 'psola',
+__all__ = ['EFFECTS', 'PRESETS', 'EffectSpec', 'ParamSpec', 'apply', 'apply_ex', 'apply_float', 'pitch_track', 'psola',
+           'emotion', 'Kit', 'PosMap', 'changes_length', 'text_of_events',
            'time_stretch', 'chain_to_json', 'chain_from_json', 'validate_chain', 'validate_effect', 'latency',
            'events_from_render', 'normalize_events', 'preset', 'preset_chain', 'preset_names', 'describe_chain',
            'melody_names', 'resolve_melody', 'EV_MARK', 'EV_TEXT', 'EV_WORD', 'EV_PHONE', 'EV_SYLLABLE',
@@ -64,25 +69,71 @@ def to_int16(y: np.ndarray) -> np.ndarray:
     return np.clip(np.floor(np.asarray(y, dtype=np.float64) * 32768.0 + 0.5), -32768, 32767).astype(np.int16)
 
 
-def apply_float(x: np.ndarray, sr: int, chain: Sequence[dict], events: Optional[Iterable[Any]] = None,
-                seed: int = 1) -> np.ndarray:
-    """Like :func:`apply` on a float signal (full scale 1.0); returns float (unclipped)."""
+def _is_utterance(entry: Any) -> bool:
+    try:
+        e = validate_effect(entry, extreme=True)
+    except Exception:
+        return False
+    return e.get('enabled') is not False and e['effect'] in emotion.STYLES and \
+        emotion.is_utterance_style(e['effect'], e['style'])
+
+
+def changes_length(chain: Sequence[dict]) -> bool:
+    """True when ``chain`` has an emotion style (the output is longer than the input)."""
+    return any(_is_utterance(e) for e in (chain or []))
+
+
+def text_of_events(events: Iterable[Any]) -> str:
+    """The text of the EV_TEXT events (what Fantasia X gets from the engine), joined."""
+    return ' '.join(e.text for e in normalize_events(events) if e.type == EV_TEXT and e.text)
+
+
+def apply_ex(x: np.ndarray, sr: int, chain: Sequence[dict], events: Optional[Iterable[Any]] = None, seed: int = 1,
+             text: Optional[str] = None, kit: Any = None) -> tuple[np.ndarray, PosMap]:
+    """:func:`apply_float` that also returns the position map (input sample -> output sample).
+
+    The chain runs in parts: the streaming stages before an emotion style, the style itself (the
+    whole utterance, longer output), then the rest of the chain on the longer signal with the
+    events moved through the map. ``text`` (default: the EV_TEXT events) lets the styles find the
+    phrase breaks; ``kit`` (a :class:`Kit` or the path of a .vfkit file) gives them the base voice's
+    own syllables (without it they use the line's longest vowel)."""
     sr = int(sr)
+    seed &= 0xFFFFFFFF
+    chain = list(chain or [])
     evs = normalize_events(events)
-    stages = compile_chain(list(chain or []), sr, seed & 0xFFFFFFFF, evs)
-    ctx = Ctx(sr, seed & 0xFFFFFFFF, evs)
+    txt = text if text is not None else (text_of_events(evs) or None)
     y = np.asarray(x, dtype=np.float64)
-    for st in stages:
-        y = st.run(y, ctx)
-        if len(y) != len(x):                 # pragma: no cover - a stage broke the contract
-            raise AssertionError('stage %s changed the length' % st.describe())
-    return y
+    pmap = PosMap.identity(len(y))
+    start = 0
+    for i in range(len(chain) + 1):
+        if i < len(chain) and not _is_utterance(chain[i]):
+            continue
+        part = chain[start:i]
+        if part:
+            n = len(y)
+            for st in compile_chain(part, sr, seed, evs, eff_base=start):
+                y = st.run(y, Ctx(sr, seed, evs, txt, kit))
+                if len(y) != n:                 # pragma: no cover - a stage broke the contract
+                    raise AssertionError('stage %s changed the length' % st.describe())
+        if i < len(chain):
+            for st in compile_chain([chain[i]], sr, seed, evs, eff_base=i):
+                y, m = st.perform(y, Ctx(sr, seed, evs, txt, kit))
+                pmap = pmap.then(m)
+                evs = normalize_events(m.move_events(evs))
+        start = i + 1
+    return y, pmap
+
+
+def apply_float(x: np.ndarray, sr: int, chain: Sequence[dict], events: Optional[Iterable[Any]] = None,
+                seed: int = 1, text: Optional[str] = None, kit: Any = None) -> np.ndarray:
+    """Like :func:`apply` on a float signal (full scale 1.0); returns float (unclipped)."""
+    return apply_ex(x, sr, chain, events, seed, text, kit)[0]
 
 
 def apply(pcm: np.ndarray, sr: int, chain: Sequence[dict], events: Optional[Iterable[Any]] = None,
-          seed: int = 1) -> np.ndarray:
+          seed: int = 1, text: Optional[str] = None, kit: Any = None) -> np.ndarray:
     """Run an effect ``chain`` over mono ``pcm`` (int16, or float in [-1, 1]); returns int16 of
-    the same length.
+    the same length (longer with an emotion style: see :func:`apply_ex` for the position map).
 
     * ``chain``: list of ``{'effect': name, param: value, ...}`` (missing params take their
       defaults; ``'enabled': False`` skips an entry). Values may use the extreme range; outside it
@@ -94,7 +145,7 @@ def apply(pcm: np.ndarray, sr: int, chain: Sequence[dict], events: Optional[Iter
       same output - also in the C library."""
     if len(np.asarray(pcm)) == 0:
         return np.zeros(0, dtype=np.int16)
-    return to_int16(apply_float(_to_float(pcm), sr, chain, events, seed))
+    return to_int16(apply_float(_to_float(pcm), sr, chain, events, seed, text, kit))
 
 
 def latency(chain: Sequence[dict], sr: int) -> int:

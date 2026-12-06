@@ -374,6 +374,14 @@ def chain_problems(chain: Any, extreme: bool = False) -> list[str]:
             continue
         if not getattr(fx.EFFECTS[name], 'live', True):
             probs.append('effect %d: %s works in renders only, not live in Fantasia X' % (i + 1, name))
+        elif name in fx.emotion.STYLES:
+            try:
+                style = fx.validate_effect(e, extreme=True).get('style')
+            except ValidationError:
+                style = None
+            if style and fx.emotion.is_utterance_style(name, style):
+                probs.append('effect %d: %s style %r works in renders only so far, not live in Fantasia X '
+                             '(the classic style runs live)' % (i + 1, name, style))
     try:
         fx.validate_chain([e for _, e in others], extreme=extreme)
     except ValidationError as err:
