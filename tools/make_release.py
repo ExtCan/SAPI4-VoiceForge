@@ -216,6 +216,14 @@ def _private_markers() -> list:
     return sorted(out)
 
 
+def zip_order(files: list) -> list:
+    """The order to write ``(rel, data, mtime)`` entries in: every file inside a folder first, the top-level
+    files last. Git Bash's ``unzip`` (MSYS, like Cygwin) resolves a name without extension to a ``.exe`` file
+    of the same name, case-insensitively, so once ``VoiceForge.exe`` is out it refuses to create the
+    ``voiceforge`` package folder ("exists but is not directory")."""
+    return sorted(files, key=lambda f: ('/' not in f[0], f[0]))
+
+
 def check_zip(path: str, top: str = '') -> list:
     """Problems with the zip's content (empty list = fine)."""
     problems = []
@@ -418,7 +426,7 @@ def main(argv=None) -> int:
     tmp = zpath + '.part'
     t0 = time.time()
     with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-        for rel, data, mtime in files:
+        for rel, data, mtime in zip_order(files):
             zi = zipfile.ZipInfo(top + rel, date_time=time.localtime(max(mtime, 315532800))[:6])
             zi.compress_type = zipfile.ZIP_DEFLATED
             zi.external_attr = 0o644 << 16

@@ -96,6 +96,14 @@ class TestZipCheck(unittest.TestCase):
         for what in ('engine-derived data', 'RIFF', 'forbidden file type', 'unexpected executable', 'ms/data'):
             self.assertIn(what, text)
 
+    def test_top_level_files_are_written_last(self):
+        """Git Bash's unzip takes 'voiceforge' for VoiceForge.exe once that is out: the package folder first."""
+        files = [('README.md', b'', 0), ('VoiceForge.exe', b'MZ', 0), ('docs/a.md', b'', 0),
+                 ('voiceforge/__init__.py', b'', 0), ('voiceforge/ms/x.py', b'', 0)]
+        order = [f[0] for f in MR.zip_order(files)]
+        self.assertEqual(order[-2:], ['README.md', 'VoiceForge.exe'])
+        self.assertLess(order.index('voiceforge/__init__.py'), order.index('VoiceForge.exe'))
+
     def test_clean_zip_passes(self):
         top = 'VoiceForge-9.9.9/'
         files = {top + rel: b'MZ' for rel, _ in MR.BINARIES}
