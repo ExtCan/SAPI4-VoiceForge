@@ -94,9 +94,9 @@ ROUTES: Tuple[Tuple[str, str, str], ...] = (
 #: one-line help shown under the Fantasia X tab
 FANTASIAX_INTRO = ('Fantasia X is a SAPI 4 speech engine that runs an original voice underneath and applies an '
                    'effect chain to its sound live, so MS Agent characters can speak with effects. Each Fantasia '
-                   'X voice (a "mode") is a base voice, a chain and a name. Edit them here, save FantasiaX.json, '
-                   'then write the install script and run it once as administrator. Previews never need the '
-                   'install.')
+                   'X voice (a "mode") is a base voice, a chain and a name. Wave Synth voices come here from the '
+                   'Wave Synth page (Live in MS Agent…). Edit them here, save FantasiaX.json, then write the '
+                   'install script and run it once as administrator. Previews never need the install.')
 
 GENDERS = (('(as the base voice)', None), ('neutral', 0), ('female', 1), ('male', 2))
 
@@ -216,6 +216,9 @@ def chain_label(chain: Sequence[dict], preset: Optional[str] = None) -> str:
     """A short name for a chain: the preset's name, else the effect labels ('Vibrato, Echo')."""
     if preset:
         return preset
+    from ...fantasiax import is_wavesynth
+    if is_wavesynth(list(chain or [])):
+        return 'Wave Synth voice'
     names = []
     for e in active_chain(chain):
         try:
@@ -1667,7 +1670,8 @@ class EffectsPage(Page):
                       style='Accent.TButton'))
         self.edit_chain_btn = b1.add(button(b1, 'Edit its chain', self.edit_mode_chain, 'Load the selected voice\'s '
                                             'chain into tab 1 to change and hear it; then come back and press Use '
-                                            'chain from tab 1.'))
+                                            'chain from tab 1. A Wave Synth voice opens on the Wave Synth page '
+                                            'instead; its Live in MS Agent… button stores the changes here.'))
         self.use_chain_btn = b1.add(button(b1, 'Use chain from tab 1', self.use_editor_chain, 'Replace the selected '
                                            'voice\'s effects with the chain of tab 1.'))
         self.mode_preview_btn = b1.add(button(b1, '▶ Preview voice', self.preview_mode, 'Speak the line of tab 1 '
@@ -2012,6 +2016,11 @@ class EffectsPage(Page):
         m = self._mode()
         if m is None:
             return
+        FX = self._fx_mod()
+        if FX.is_wavesynth(m.chain):                # a Wave Synth voice is edited on its own page
+            page = self.app.show_page('wavesynth')
+            page.open_live_voice(m)
+            return
         self.set_chain(m.chain, preset=None)
         self.notebook.select(self.tab_chain)
         self.app.set_status('Editing the chain of %s: press "Use chain from tab 1" on the Fantasia X voices tab to '
@@ -2028,6 +2037,60 @@ class EffectsPage(Page):
             return
         self._dirty()
         self.app.set_status('%s now uses: %s' % (m.name, chain_label(self.chain)))
+
+    def add_wavesynth_voice(self, voice: Dict[str, Any], voice_name: str = '', mode_guid: Optional[str] = None):
+        """A Wave Synth voice as a Fantasia X voice (the Wave Synth page's Live in MS Agent…): the voice of
+        ``mode_guid`` gets the new settings (its name and TTSModeID stay, so MS Agent characters keep it), else
+        a new one is added. Shows it on the Fantasia X voices tab; returns the mode (None on a problem)."""
+        FX = self._fx_mod()
+        try:
+            old = None
+            if mode_guid:
+                try:
+                    old = self.cfg.mode(mode_guid)
+                except KeyError:
+                    old = None
+            if old is not None:
+                m = self.cfg.update_mode(old.mode_guid, extreme=True, **self._wavesynth_changes(old, voice))
+            else:
+                from ... import wavesynth as W
+                reader = dict(W.READERS)[W.validate(voice)['reader']]
+                vn = (voice_name or '').strip() or 'My voice'
+                # a voice once made live (and removed from the list since) keeps its name
+                name = self._unique_name(vn if vn.lower().startswith('wave synth:') else
+                                         'Wave Synth: %s (%s)' % (vn, reader))
+                m = self.cfg.add_wavesynth(voice, voice_name, name=name)
+        except (ValidationError, KeyError) as e:
+            self.app.show_exception(e, 'adding the Wave Synth voice')
+            return None
+        self.mode_sel = m.mode_guid
+        self._dirty()
+        self.notebook.select(self.tab_modes)
+        return m
+
+    def _wavesynth_changes(self, old: Any, voice: Dict[str, Any]) -> Dict[str, Any]:
+        """What a Fantasia X voice made from a Wave Synth voice gets when its settings change: the chain, the
+        description made from them (unless written by hand) and, with another reader, that reader and the parts
+        of the name and the gender that came from the old one. The TTSModeID stays."""
+        FX = self._fx_mod()
+        from ... import wavesynth as W
+        v = W.validate(voice)
+        new = FX.stock_base(v['reader'])
+        ch: Dict[str, Any] = {'chain': FX.wavesynth_chain(v)}
+        if (old.description or '').startswith('Wave Synth voice, read by') or not old.description:
+            ch['description'] = 'Wave Synth voice, read by %s: %s' % (new['label'], W.describe(v))
+        was = next((FX.stock_base(k) for k, _ in W.READERS
+                    if FX.stock_base(k)['mode_guid'].upper() == (old.base.mode_guid or '').upper()), None)
+        if was is None or was['key'] != new['key']:
+            ch['base'] = FX.BaseVoice(new['kind'], new['mode_guid'])
+            if was is not None and old.name.endswith(' (%s)' % was['label']):
+                name = old.name[:-len(' (%s)' % was['label'])] + ' (%s)' % new['label']
+                taken = {m.name.lower() for m in self.cfg.modes if m.mode_guid != old.mode_guid}
+                if name.lower() not in taken:
+                    ch['name'] = name
+            if was is None or old.gender == was['gender']:
+                ch['gender'] = new['gender']
+        return ch
 
     def remove_mode(self) -> None:
         m = self._mode()
@@ -2237,9 +2300,24 @@ class EffectsPage(Page):
         def done(r) -> None:
             if not r.ok:
                 self.app.show_error(agent_mode_failure(m.name, r.error, fx_installed), details=r.stderr or '')
-            else:
-                self.app.set_status('%s spoke with %s' % (char, m.name))
+                return
+            self.app.set_status('%s spoke with %s' % (char, m.name))
+            why = self._wavesynth_live_problem(m)
+            if why:
+                self.app.show_error('%s spoke, but %s' % (char, why))
         self.app.run_job('testing %s in MS Agent' % m.name, work, done, busy=[self.test_mode_btn])
+
+    def _wavesynth_live_problem(self, m: Any) -> str:
+        """Why MS Agent speaks the Wave Synth voice ``m`` with its reader's own voice (or older settings): the
+        installed Fantasia X, its FantasiaX.json, the reader's build; '' when nothing is known to be wrong."""
+        FX = self._fx_mod()
+        if not FX.is_wavesynth(m.chain):
+            return ''
+        try:
+            why = FX.agent_problem(m) or FX.wavesynth_reader_problem(m.base, self.cfg.base_dir() if self.cfg else None)
+        except (VoiceForgeError, OSError, ValueError):
+            return ''
+        return why
 
     def _copy(self, text: str, what: str) -> None:
         if text:

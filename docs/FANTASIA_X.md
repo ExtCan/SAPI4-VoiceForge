@@ -84,6 +84,24 @@ Remove the ones you do not want before installing (`cfg.remove_mode(name)`), or 
 `fantasiax.load_config(starter=False)`. `fantasiax.starter_config()` rebuilds the list and
 `py -m voiceforge.fantasiax starter --out FILE` writes it.
 
+### Wave Synth voices
+
+A Fantasia X voice can also be a [Wave Synth](WAVESYNTH.md) voice: Sam, Mary or Mike reads each line,
+and the Wave Synth, VoiceForge's own voice engine, speaks it with the reader's timing, so the mouth
+follows the words. Every preset and tool works, and the sound is the Wave Synth page's (FantasiaX 1.3.0
+or newer). The Wave Synth page's **Live in MS Agent…** adds one; so do:
+
+```python
+cfg.add_wavesynth(wavesynth.preset('Robot'), 'Robot')           # 'Wave Synth: Robot (Sam)'
+cfg.add_wavesynth(dict(wavesynth.preset('Smooth'), reader='mary'), 'Smooth')
+```
+
+and `voiceforge fantasiax add-wavesynth Robot` (or a `.wsv` voice file). The chain of such a voice
+holds one `wavesynth` element, nothing else; its base voice is its reader. MS Agent's speed and pitch
+for the character and `\Pit=N\` tags move it as they move the reader. It needs the 1999 build of
+the Microsoft voices' engine (`msttssyn.dll` 4.0.4.2512); `fantasiax.wavesynth_reader_problem()` says
+when another one is installed. With another build, that voice speaks with the reader's own voice.
+
 ### Your own Microsoft voices
 
 Point the base at a folder that holds a copy of `msttssyn.dll` and your `.vce` file:
@@ -223,6 +241,7 @@ not touched.
 | A Fantasia X voice is missing from the voice list | Its base voice must be installed (a mode whose base cannot be loaded is hidden). Check the voice list with `fantasiax.load_config(path).problems()`. Restart the program. |
 | The voice speaks without the effects | `fantasiax.dll_info()['fxdsp']` must be True (the DLL must be built with the effect library `tools/fantasiax/fxdsp`). Write a log (below). |
 | "This voice cannot be used" / MS Agent stays silent | `fantasiax.agent_problem(mode)` says whether Fantasia X is installed at all and whether the installed `FantasiaX.json` lists the mode. Run the install script again as administrator; restart all Agent programs. Write a log. |
+| A Wave Synth voice speaks with Sam's (Mary's, Mike's) own voice | The installed `FantasiaX.dll` must be 1.3.0 or newer (`fantasiax.dll_info(path)['wavesynth']`; `agent_problem` says so), and `msttssyn.dll` the 1999 build (`fantasiax.wavesynth_reader_problem()`). The log names each line that fell back, and why. |
 | Something else | Set the environment variable `FANTASIAX_LOG` to a file path (and `FANTASIAX_TRACE=1` for detail) for the program, then try again: Fantasia X writes what it loaded, skipped and why. |
 
 ## 8. Good to know
@@ -284,5 +303,13 @@ Measured on this project's reference PC with the original engines, without insta
   Agent needs, speed and pitch set by Agent, buffer notifications) was replayed with starter voices
   on Sam, Mary and TruVoice Male #3 and #7: speech completes, events are identical to the plain
   voice on the same path and the audio equals the offline effect.
+* **Wave Synth voices** (FantasiaX 1.3.0): all 16 presets and the tools, read by Sam, Mary and Mike,
+  spoken through `FantasiaX.dll` on MS Agent's way of calling a voice and on one central with
+  several lines, are identical to the Wave Synth page's sound for the same line
+  (`tests/test_wavesynth_live.py`; the vocoder is within 2 of 32768). Their events are at the
+  places the reader's events map to. Lines after a stop in the middle of a line, at 0 to 200 ms,
+  are still the Wave Synth's. MS Agent's speed and pitch for the character, and pitch tags in and
+  across lines, give the expected pitch (measured: Classic at Agent pitch 70 and 150 speaks at 75 and
+  160 Hz, its own pitch being 105 Hz).
 * Not tested: the real MS Agent server with an installed Fantasia X, because that needs the
   administrator install, which VoiceForge never performs itself.

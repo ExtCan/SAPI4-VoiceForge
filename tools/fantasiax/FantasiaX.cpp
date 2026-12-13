@@ -29,6 +29,11 @@
 //     queued and each held bookmark goes to the output position the chain maps its input position
 //     to, so the mouth still moves with the words. A bookmark between utterances goes to the end of
 //     the output so far. The client hears the line about 0.1-0.5 s later than the base engine alone.
+//   * Wave Synth modes (a "wavesynth" chain on a Microsoft reader: Sam, Mary or Mike) are whole-
+//     utterance chains too. At Select, msttssyn.dll's BackEnd::Segment is patched in memory (wshook.h)
+//     so that the reader's phones (name, length, pitch points, loudness) are copied as it speaks;
+//     at UnClaim the chain takes the phones whose samples add up to the utterance and speaks them
+//     with the Wave Synth (fxdsp/wsdsp.h): the reader's timing and lip-sync, the Wave Synth's sound.
 //
 // Nothing here writes the registry. It only reads HKCR\CLSID\{base}\InprocServer32 to find a base
 // engine DLL when FantasiaX.json does not name one.
@@ -38,6 +43,9 @@
 #include "sapi4x.h"
 #include "fxjson.h"
 #include "fxchain.h"
+#ifdef FX_HAVE_FXDSP
+#include "wshook.h"
+#endif
 #include <stdio.h>
 #include <stdarg.h>
 #include <wctype.h>
@@ -52,7 +60,7 @@
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "uuid.lib")
 
-#define FANTASIAX_VERSION "1.2.0"
+#define FANTASIAX_VERSION "1.3.0"
 
 static HMODULE g_hInst = NULL;
 static CRITICAL_SECTION g_cs;              // module cache, log file
@@ -183,6 +191,7 @@ struct ModeCfg {
     std::string chainJson = "[]";
     unsigned seed = 1;
     std::wstring kit;            // the base voice's syllable kit (.vfkit) for the emotion styles (optional)
+    bool waveSynth = false;      // a Wave Synth mode: the chain speaks the reader's phones (wshook.h)
 };
 
 struct Config {
@@ -254,6 +263,11 @@ static bool ParseMode(const fxjson::Value &m, const std::string &text, const std
     if (v && v->t != fxjson::Value::Null) {
         if (!v->isArr()) { why = "chain must be an array"; return false; }
         out.chainJson = text.substr(v->begin, v->end - v->begin);
+    }
+    out.waveSynth = FxChainIsWaveSynth(out.chainJson);
+    if (out.waveSynth && out.base.clsid != CLSID_MSTTSEngine) {
+        why = "the Wave Synth reads with a Microsoft voice (Sam, Mary or Mike): base.kind must be msttssyn";
+        return false;
     }
     return true;
 }
@@ -355,6 +369,18 @@ static void *g_delegateVtbl[32] = {
     (void *)FxThunk27, (void *)FxThunk28, (void *)FxThunk29, (void *)FxThunk30, (void *)FxThunk31,
 };
 
+// ITTSAttributesW / ITTSAttributesA (the same slots): as above, but PitchSet (slot 4) also tells the central,
+// whose Wave Synth follows the pitch MS Agent asks the reader for
+static HRESULT STDMETHODCALLTYPE FxAttrPitchSet(FxDelegate *self, WORD pitch);
+static void *g_attrVtbl[32] = {
+    (void *)FxDelegateQI, (void *)FxDelegateAddRef, (void *)FxDelegateRelease,
+    (void *)FxThunk3, (void *)FxAttrPitchSet, (void *)FxThunk5, (void *)FxThunk6, (void *)FxThunk7, (void *)FxThunk8,
+    (void *)FxThunk9, (void *)FxThunk10, (void *)FxThunk11, (void *)FxThunk12, (void *)FxThunk13, (void *)FxThunk14,
+    (void *)FxThunk15, (void *)FxThunk16, (void *)FxThunk17, (void *)FxThunk18, (void *)FxThunk19, (void *)FxThunk20,
+    (void *)FxThunk21, (void *)FxThunk22, (void *)FxThunk23, (void *)FxThunk24, (void *)FxThunk25, (void *)FxThunk26,
+    (void *)FxThunk27, (void *)FxThunk28, (void *)FxThunk29, (void *)FxThunk30, (void *)FxThunk31,
+};
+
 // Interfaces a Fantasia X central forwards to the base central (everything else but IUnknown and
 // ITTSCentralW is refused, so e.g. IMarshal never exposes the base object). The ANSI ones matter:
 // MS Agent 2.0 sets pitch and speed through ITTSAttributesA (AgentSvr.exe 0x41552f) and treats a
@@ -426,18 +452,28 @@ class CFxAudio : public IAudio, public IAudioDest {
     std::wstring m_kit;
     std::vector<int16_t> m_ubuf;                        // the utterance so far
     std::deque<std::pair<long long, DWORD>> m_umarks;   // its bookmarks (utterance input position, id)
-    std::deque<std::string> m_texts;                    // TextData texts not used yet, oldest first
+    std::deque<std::pair<std::string, double>> m_texts; // TextData texts not used yet, oldest first, with the
+                                                        // reader's pitch then (a ratio to its own; Wave Synth)
     long long m_uttBase = 0;                            // m_in where the utterance starts
     bool m_claimed = false;                             // between Claim and UnClaim
+    bool m_ws = false;                                  // a Wave Synth mode that hears the reader's phones
+    long long m_wsLines = 0, m_wsDry = 0;               // its utterances, and those spoken with the reader's voice
+    double m_wsPitch = 0.0;                             // the Wave Synth's pitch for the last line (Hz)
 public:
     bool ok = false;
 
+    // waveSynth: 0 = not a Wave Synth mode; 1 = one whose reader's phones are heard (wshook.h);
+    // -1 = one whose phones cannot be heard (the reader then speaks with its own voice)
     CFxAudio(IUnknown *client, const std::string &chainJson, unsigned seed, const std::string &modeName,
-             const std::wstring &kit)
+             const std::wstring &kit, int waveSynth)
         : m_chainJson(chainJson), m_seed(seed), m_modeName(modeName), m_kit(kit) {
         InitializeCriticalSection(&m_cs);
         InterlockedIncrement(&g_objects);
-        m_wantChain = !FxChainIsEmpty(chainJson);
+        m_wantChain = !FxChainIsEmpty(chainJson) && waveSynth >= 0;
+#ifdef FX_HAVE_FXDSP
+        m_ws = waveSynth > 0;
+        if (m_ws) WsHookOpen(this);
+#endif
         if (client) {
             m_unk = client; m_unk->AddRef();
             client->QueryInterface(IID_IAudio, (void **)&m_ra);
@@ -448,6 +484,13 @@ public:
     ~CFxAudio() {
         if (m_notify) { m_notify->Detach(); m_notify->Release(); }
         delete m_chain;
+#ifdef FX_HAVE_FXDSP
+        if (m_ws) {
+            WsHookClose(this);
+            FxLog("mode '%s': %lld line(s) spoken by the Wave Synth, %lld with the reader's own voice", m_modeName.c_str(),
+                  m_wsLines - m_wsDry, m_wsDry);
+        }
+#endif
         if (m_ra) m_ra->Release();
         if (m_rd) m_rd->Release();
         if (m_unk) m_unk->Release();
@@ -455,14 +498,16 @@ public:
         InterlockedDecrement(&g_objects);
     }
     bool Active() const { return m_chain != NULL; }
+    bool WaveSynth() const { return m_ws; }
 
     // ITTSCentral::TextData (before the base engine gets it). A whole-utterance chain takes one text
     // per utterance, in order (the engine speaks each TextData as one Claim .. UnClaim); the chain may
-    // not exist yet. Returns true when the text was queued for an utterance.
-    bool TextEvent(const std::string &utf8) {
+    // not exist yet. pitch: the reader's pitch now, as a ratio to its own (a Wave Synth follows it).
+    // Returns true when the text was queued for an utterance.
+    bool TextEvent(const std::string &utf8, double pitch = 1.0) {
         EnterCriticalSection(&m_cs);
         bool queued = false;
-        if (m_wantChain && (!m_chain || m_utt) && m_texts.size() < 64) { m_texts.push_back(utf8); queued = true; }
+        if (m_wantChain && (!m_chain || m_utt) && m_texts.size() < 64) { m_texts.push_back(std::make_pair(utf8, pitch)); queued = true; }
         if (m_chain && !m_utt) m_chain->Event(FXEV_TEXT, m_in - m_chainBase, utf8.c_str());
         LeaveCriticalSection(&m_cs);
         return queued;
@@ -502,6 +547,9 @@ public:
         }
         m_utt = m_chain->IsUtterance();
         if (!m_utt) m_texts.clear();                   // only whole utterances use the queued texts
+#ifdef FX_HAVE_FXDSP
+        if (m_chain->NeedsSegments() && m_ws) m_chain->SetSegmentSource(&CFxAudio::TakeSegments, this);
+#endif
         if (m_utt) {
             // whole utterances: no streaming latency, the output is placed after each run
             m_lat = 0;
@@ -519,6 +567,37 @@ public:
     }
 
     size_t Queued() const { return m_q.size() - m_qHead; }
+
+#ifdef FX_HAVE_FXDSP
+    // FxSegmentSource of a Wave Synth chain: the reader's phones of the utterance (caller holds m_cs)
+    static bool TakeSegments(void *ctx, long long n, std::vector<unsigned char> &recs, std::vector<int> &nout, std::string &why) {
+        const CFxAudio *a = (const CFxAudio *)ctx;
+        std::vector<long long> marks;
+        marks.reserve(a->m_umarks.size());
+        for (auto &mk : a->m_umarks) marks.push_back(mk.first);      // the utterance's bookmarks: phone boundaries
+        bool ok = WsHookTake(ctx, n, marks, recs, nout, why);
+        if (ok && LogLevel() >= 2) {
+            std::string s;
+            for (size_t i = 0; i < nout.size(); i++) {
+                char name[17]; memcpy(name, &recs[i * WSHOOK_RECORD_BYTES], 16); name[16] = 0;
+                s += std::string(i ? " " : "") + (name[0] ? name : "_") + ":" + std::to_string(nout[i]);
+            }
+            // FNV-1a of what the Wave Synth reads from the records (the name up to its NUL, unit, length and
+            // the points in use), to compare runs: the other bytes are whatever the engine's memory held
+            unsigned h = 2166136261u;
+            auto mix = [&h](const unsigned char *p, size_t k) { for (size_t i = 0; i < k; i++) { h ^= p[i]; h *= 16777619u; } };
+            for (size_t i = 0; i < nout.size(); i++) {
+                const unsigned char *r = &recs[i * WSHOOK_RECORD_BYTES];
+                size_t nl = 0; while (nl < 16 && r[nl]) nl++;
+                int np = 0; memcpy(&np, r + 0x18, 4); np = np < 0 ? 0 : np > 5 ? 5 : np;
+                mix(r, nl); mix(r + 0x10, 2); mix(r + 0x14, 8);
+                mix(r + 0x1c, 4 * (size_t)np); mix(r + 0x30, 2 * (size_t)np); mix(r + 0x3c, 4 * (size_t)np);
+            }
+            FxTrace("phones (%u, %lld samples, fnv %08x): %s", (unsigned)nout.size(), n, h, s.c_str());
+        }
+        return ok;
+    }
+#endif
 
     // Give the real destination every bookmark that is due and as much queued audio as it takes.
     // Caller holds m_cs. Bookmarks are placed at exactly their output position.
@@ -600,9 +679,17 @@ public:
         long long base = m_written + (long long)Queued();     // output position of the utterance's first sample
         bool haveText = !m_texts.empty();                     // this utterance's TextData
         std::string text;
-        if (haveText) { text = m_texts.front(); m_texts.pop_front(); }
+        double pitch = 1.0;
+        if (haveText) { text = m_texts.front().first; pitch = m_texts.front().second; m_texts.pop_front(); }
         if (n > 0 || !m_umarks.empty()) {
             if (haveText) m_chain->Event(FXEV_TEXT, 0, text.c_str());
+            if (haveText && m_chain->NeedsSegments()) {        // a Wave Synth: the reader's pitch for this text
+                double hz = m_chain->SetPitchScale(pitch);
+                if (hz != m_wsPitch && (m_wsPitch != 0.0 || pitch != 1.0))
+                    FxLog("mode '%s': the pitch asked for is %.2f times the reader's own: the Wave Synth speaks at %.1f Hz",
+                          m_modeName.c_str(), pitch, hz);
+                m_wsPitch = hz;
+            }
             DWORD t0 = GetTickCount();
             long long m = m_chain->Utterance(m_ubuf.data(), n);
             bool ok = m >= 0;
@@ -623,6 +710,9 @@ public:
             }
             FxTrace("utterance: %lld samples in, %lld out, %u bookmark(s), %lu ms", n, m, (unsigned)m_umarks.size(),
                     GetTickCount() - t0);
+            std::string note = ok ? m_chain->Note() : std::string();
+            if (m_chain->NeedsSegments() && n > 0) { m_wsLines++; if (!note.empty()) m_wsDry++; }
+            if (!note.empty()) FxLog("mode '%s': %s", m_modeName.c_str(), note.c_str());
             if (m_chain->Faults()) FxLog("mode '%s': fxdsp reported fault(s) %d", m_modeName.c_str(), m_chain->Faults());
         }
         m_ubuf.clear();
@@ -649,6 +739,9 @@ public:
     // ---- IAudio
     STDMETHODIMP Flush() {
         EnterCriticalSection(&m_cs);
+#ifdef FX_HAVE_FXDSP
+        if (m_ws) WsHookFlush(this);           // the reader drops what it had made: so do its phones
+#endif
         bool unclaim = false;
         if (m_chain || Queued() || !m_marks.empty()) {
             // held bookmarks go to the real destination, whose Flush reports them as flushed
@@ -818,6 +911,50 @@ STDMETHODIMP CFxDestNotify::FreeSpace(DWORD b, BOOL eof) {
     return m_eng->FreeSpace(b, eof);
 }
 
+// The pitch tags of a tagged text, as Microsoft's readers keep them: \Pit=N\ asks for pitch N until the next
+// tag (also in later texts), \Rst\ for the reader's own pitch `own` again. now: the pitch asked for before
+// the text, then after it. line: the line's pitch, for the Wave Synth, which sets the middle of each line's
+// intonation from it: the pitch asked for at each spoken character (not a space, not in a tag), averaged on
+// a log scale, to 1/1000 Hz. A line without tags, or with them only before its first word, gets just that
+// pitch; one that changes in the middle gets what lies in the middle of its intonation
+// (voiceforge.wavesynth.native.tag_pitch does the same in Python).
+static void TagPitch(const WCHAR *w, size_t n, double own, double &now, double &line) {
+    std::vector<std::pair<double, size_t>> runs;            // (pitch, spoken characters), in the text's order
+    auto spoken = [&](WCHAR c) {
+        if (iswspace(c)) return;
+        if (runs.empty() || runs.back().first != now) runs.push_back(std::make_pair(now, (size_t)0));
+        runs.back().second++;
+    };
+    for (size_t i = 0; i < n; i++) {
+        if (w[i] != L'\\') { spoken(w[i]); continue; }
+        size_t j = i + 1;
+        while (j < n && w[j] != L'\\') j++;
+        if (j >= n) {                                        // no closing backslash: not a tag, spoken
+            for (; i < n; i++) spoken(w[i]);
+            break;
+        }
+        std::wstring t;
+        for (size_t k = i + 1; k < j; k++) if (!iswspace(w[k])) t += (WCHAR)towlower(w[k]);
+        if (t.compare(0, 4, L"pit=") == 0 && t.size() > 4) {
+            double v = _wtof(t.c_str() + 4);
+            if (v > 0 && v < 65536) now = v;
+        } else if (t == L"rst") {
+            now = own;
+        }
+        i = j;
+    }
+    line = runs.empty() ? now : runs[0].first;
+    bool mixed = false;
+    for (auto &r : runs) mixed = mixed || r.first != line;
+    if (mixed) {
+        double sum = 0;
+        size_t count = 0;
+        for (auto &r : runs) { sum += (double)r.second * log(r.first); count += r.second; }
+        // to 1/1000 Hz: the same number as in Python, whose log and exp may differ in the last bit
+        line = floor(exp(sum / (double)count) * 1000.0 + 0.5) / 1000.0;
+    }
+}
+
 // =============================================================================================
 // the central (one per Select)
 // =============================================================================================
@@ -828,11 +965,22 @@ class CFxCentral : public ITTSCentralW {
     TTSMODEINFOW m_mi;
     std::vector<FxDelegate *> m_dels;
     CRITICAL_SECTION m_cs;
+    // a Wave Synth mode follows the pitch the client asks the reader for, as the reader keeps it: from
+    // ITTSAttributes::PitchSet (MS Agent's pitch for the character) and the \Pit=N\ tags of the texts
+    // queued so far (a tag lasts until the next one; \Rst\ is the reader's own pitch again). The reader's
+    // own pitch is read before the client can change it; 0: not followed.
+    double m_pitch0 = 0, m_pitchNow = 0;
 public:
     CFxCentral(ITTSCentralW *base, CFxAudio *audio, const TTSMODEINFOW &mi) : m_base(base), m_audio(audio), m_mi(mi) {
         InitializeCriticalSection(&m_cs);
         InterlockedIncrement(&g_objects);
         if (m_audio) m_audio->AddRef();
+        ITTSAttributesW *attr = NULL;
+        WORD p = 0;
+        if (m_audio && m_audio->WaveSynth() && SUCCEEDED(m_base->QueryInterface(IID_ITTSAttributesW, (void **)&attr)) && attr) {
+            if (SUCCEEDED(attr->PitchGet(&p)) && p) m_pitch0 = m_pitchNow = p;
+            attr->Release();
+        }
     }
     ~CFxCentral() {
         for (auto *d : m_dels) { d->inner->Release(); delete d; }
@@ -853,7 +1001,8 @@ public:
             IUnknown *inner = NULL;
             HRESULT hr = m_base->QueryInterface(riid, (void **)&inner);
             if (FAILED(hr) || !inner) { LeaveCriticalSection(&m_cs); return FAILED(hr) ? hr : E_NOINTERFACE; }
-            found = new FxDelegate{ g_delegateVtbl, inner, this, riid };
+            bool attr = riid == IID_ITTSAttributesW || riid == IID_ITTSAttributesA;
+            found = new FxDelegate{ attr ? g_attrVtbl : g_delegateVtbl, inner, this, riid };
             m_dels.push_back(found);
         }
         LeaveCriticalSection(&m_cs);
@@ -864,6 +1013,16 @@ public:
     STDMETHODIMP_(ULONG) AddRef() { return InterlockedIncrement(&m_ref); }
     STDMETHODIMP_(ULONG) Release() { LONG r = InterlockedDecrement(&m_ref); if (!r) delete this; return r; }
 
+    // ITTSAttributes::PitchSet went to the reader: the texts queued after it start at this pitch (also when
+    // the reader refuses it: the Wave Synth is not bound to the reader's range)
+    void OnPitchSet(WORD pitch, HRESULT hr) {
+        if (!m_pitch0 || !pitch) return;
+        EnterCriticalSection(&m_cs);
+        m_pitchNow = pitch;
+        LeaveCriticalSection(&m_cs);
+        FxTrace("PitchSet(%u) -> 0x%08lx", (unsigned)pitch, hr);
+    }
+
     STDMETHODIMP Inject(LPCWSTR tag) { return m_base->Inject(tag); }
     STDMETHODIMP ModeGet(PTTSMODEINFOW p) { if (!p) return E_POINTER; *p = m_mi; return S_OK; }
     STDMETHODIMP Phoneme(VOICECHARSET cs, DWORD fl, SDATA t, PSDATA out) { return m_base->Phoneme(cs, fl, t, out); }
@@ -873,7 +1032,15 @@ public:
         if (m_audio && t.pData && t.dwSize >= 2) {
             const WCHAR *w = (const WCHAR *)t.pData; size_t n = t.dwSize / 2;
             while (n && !w[n - 1]) n--;
-            queued = m_audio->TextEvent(W2U(w, n));
+            double pitch = 1.0;                // the line's pitch asked for (TagPitch), over the reader's own
+            if (m_pitch0) {
+                EnterCriticalSection(&m_cs);
+                double line = m_pitchNow;
+                if (fl & TTSDATAFLAG_TAGGED) TagPitch(w, n, m_pitch0, m_pitchNow, line);
+                pitch = line / m_pitch0;
+                LeaveCriticalSection(&m_cs);
+            }
+            queued = m_audio->TextEvent(W2U(w, n), pitch);
         }
         HRESULT hr = m_base->TextData(cs, fl, t, sink, iid);
         if (FAILED(hr) && queued) m_audio->TextRefused();
@@ -888,6 +1055,12 @@ public:
 };
 
 static HRESULT STDMETHODCALLTYPE FxDelegateQI(FxDelegate *self, REFIID riid, void **ppv) { return self->outer->QueryInterface(riid, ppv); }
+static HRESULT STDMETHODCALLTYPE FxAttrPitchSet(FxDelegate *self, WORD pitch) {
+    typedef HRESULT(STDMETHODCALLTYPE * PitchSetFn)(IUnknown *, WORD);
+    HRESULT hr = ((PitchSetFn)(*(void ***)self->inner)[4])(self->inner, pitch);
+    self->outer->OnPitchSet(pitch, hr);
+    return hr;
+}
 static ULONG STDMETHODCALLTYPE FxDelegateAddRef(FxDelegate *self) { return self->outer->AddRef(); }
 static ULONG STDMETHODCALLTYPE FxDelegateRelease(FxDelegate *self) { return self->outer->Release(); }
 
@@ -973,12 +1146,45 @@ struct ModeSet {
     }
 };
 
+// The module of a base engine that OpenBaseEnum loaded (NULL when it came from CoCreateInstance)
+static HMODULE BaseModule(const BaseSpec &b) {
+    if (b.dll.empty()) return NULL;
+    EnterCriticalSection(&g_cs);
+    auto it = g_mods.find(Lower(b.dll));
+    HMODULE m = it != g_mods.end() ? it->second : NULL;
+    LeaveCriticalSection(&g_cs);
+    return m;
+}
+
+// A Wave Synth mode needs the reader's phones: 1 when they can be heard (the engine is patched in
+// memory, wshook.h), -1 when not (the mode then speaks with the reader's own voice), 0 for other modes.
+static int WaveSynthReady(const FxMode *m) {
+    if (!m->cfg.waveSynth) return 0;
+#ifdef FX_HAVE_FXDSP
+    std::string why;
+    HMODULE mod = BaseModule(m->cfg.base);
+    if (!mod) why = "its engine was not loaded from a file";
+    else if (WsHookInstall(mod, why)) {
+        static volatile LONG said = 0;
+        if (!InterlockedExchange(&said, 1)) FxLog("Wave Synth: hearing the phones of %s", W2U(ModulePath(mod)).c_str());
+        return 1;
+    }
+    FxLog("mode '%s': the Wave Synth cannot hear the reader's phones (%s); it speaks with the reader's own voice",
+          W2U(m->cfg.name).c_str(), why.c_str());
+#else
+    FxLog("mode '%s': this FantasiaX.dll has no Wave Synth (built without the effect library); it speaks with the reader's own voice",
+          W2U(m->cfg.name).c_str());
+#endif
+    return -1;
+}
+
 static HRESULT SelectMode(ModeSet *set, const GUID &g, ITTSCentralW **pp, IUnknown *audio) {
     if (!pp) return E_POINTER;
     *pp = NULL;
     const FxMode *m = set->Find(g);
     if (!m) { FxLog("Select %s: not a Fantasia X mode", GuidStr(g).c_str()); return E_INVALIDARG; }
-    CFxAudio *proxy = new CFxAudio(audio, m->cfg.chainJson, m->cfg.seed, W2U(m->cfg.name), m->cfg.kit);
+    int ws = WaveSynthReady(m);
+    CFxAudio *proxy = new CFxAudio(audio, m->cfg.chainJson, m->cfg.seed, W2U(m->cfg.name), m->cfg.kit, ws);
     IUnknown *give = audio;
     if (proxy->ok) give = static_cast<IAudio *>(proxy);
     else {

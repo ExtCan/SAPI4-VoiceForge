@@ -161,6 +161,8 @@ To make your own:
 5. **▶ Preview voice** speaks the line of tab 1 with the selected voice through `FantasiaX.dll`, without installing it.
 6. Press **Save FantasiaX.json**. VoiceForge keeps its working copy in `fantasiax\FantasiaX.json` inside the work folder; nothing is installed by saving.
 
+**Wave Synth voices** come from the [Wave Synth](wave-synth#live-in-ms-agent) page: its **Live in MS Agent…** adds the voice there to this list, read by Sam, Mary or Mike (the **Effects** column says *Wave Synth voice*). Fantasia X then lets the reader read each line and the Wave Synth speak it, with the reader's timing, so the mouth follows the words. **Edit its chain** opens such a voice on the Wave Synth page; a Wave Synth voice has no effect chain of its own.
+
 Good to know:
 
 - The TTSModeID is made from the base voice and the first name, so the same voice gets the same TTSModeID on every computer. **Renaming keeps it**, so programs that use the voice keep working.
@@ -219,4 +221,5 @@ With **View > Extreme values** on, the effect sliders reach past their recommend
 - **Speak in MS Agent is greyed out**: MS Agent 2.0 is not installed on this computer; **Export LWV…** still works.
 - **Test in MS Agent says Fantasia X is not installed**: MS Agent can only use a Fantasia X voice after the install. Press **Save FantasiaX.json**, then **Write install scripts…** and run `Install-FantasiaX.ps1` once as administrator. Previews never need the install.
 - **Test in MS Agent fails although Fantasia X is installed**: the voice is probably not in the installed `FantasiaX.json` yet (you added or renamed it after the install). Save, write the install scripts again and run the install once more.
+- **A Wave Synth voice speaks with Sam's (Mary's, Mike's) own voice in MS Agent**: the installed Fantasia X is older than the Wave Synth, or the reader is not the 1999 version (`msttssyn.dll` 4.0.4.2512) that Fantasia X listens to. **Test in MS Agent** and the install plan say which. Install again with this version's Fantasia X.
 - More help: [Troubleshooting](troubleshooting).

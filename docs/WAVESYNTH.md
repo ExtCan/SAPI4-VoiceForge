@@ -277,9 +277,43 @@ is a pause), the words as `[text, [phone indexes]]`, and the pitch curve (`f0_ti
 * **Speak in MS Agent** (the program) hands the sound and the same timeline to
   `voiceforge.agent.msagent.speak()`: the character says the line with lip-sync and the words in its
   balloon. Nothing has to be installed besides MS Agent 2.0.
-* **Live in MS Agent: not yet.** For a character to speak any text a program gives it, MS Agent needs
-  the Wave Synth as a SAPI 4 engine of its own. That engine is planned (a 32-bit DLL that lets the
-  Microsoft engine read the text and replaces its sound, keeping its timing). It is not built yet.
+* **Live in MS Agent.** A Wave Synth voice can be a voice of [Fantasia X](FANTASIA_X.md), VoiceForge's
+  SAPI 4 engine, so that MS Agent characters (and any SAPI 4 program) speak every line with it. The
+  program's **Live in MS Agent…** adds the voice to the Fantasia X voices (the Effects & Fantasia X
+  page); `voiceforge fantasiax add-wavesynth PRESET|FILE.wsv` does the same. After **Write install
+  scripts…** and one run of `Install-FantasiaX.ps1` as administrator, a character uses it through its
+  TTSModeID.
+
+  How it works: the voice's reader (Sam, Mary or Mike, Microsoft's `msttssyn.dll`) reads each line under
+  Fantasia X as usual. Fantasia X keeps the reader's synthesis segments of the line (the phones, their
+  lengths and the pitch points, the same data `--dump-segments` gives) and the Wave Synth speaks them,
+  in C (`tools/fantasiax/fxdsp/ws_*.c`), at the stream's 22,050 Hz. The reader's timing is kept, so the
+  word and mouth positions are moved onto the new sound (`ws_map_pos`) and lip-sync and bookmarks work.
+  * **The same sound as the page.** The C engine is a port of `engine.py`. For every preset and tool it
+    gives the samples of numpy's `render_settings()` resampled to 22,050 Hz (`native.live_render`).
+    The vocoder can differ by 1 or 2 steps out of 32,767: numpy's FFT filter cuts its resonators'
+    responses off at 1e-9, while the C engine runs them in full. Cutting at 1e-15 instead gives the
+    same samples.
+  * **Speed and pitch.** MS Agent's speed for the character (`ITTSAttributes::SpeedSet`) changes the
+    reader's timing. MS Agent's pitch (`ITTSAttributes::PitchSet`) moves the voice's **Pitch** by the
+    same ratio over the reader's own pitch (Sam 100, Mary 169, Mike 113), within 40 to 400 Hz
+    (`native.live_pitch`; `ws_set_pitch`). It does so also where the reader itself refuses the pitch
+    (Sam takes about 50 to 200, Mary 120 to 300, Mike 60 to 200).
+  * **Pitch tags** (`\Pit=N\`, `\Rst\`) are followed as the readers keep them: a tag lasts into
+    the next texts, and `\Rst\` is the reader's own pitch again. A line's pitch is the pitch asked
+    for at each spoken character, averaged on a log scale, to 1/1000 Hz (`native.tag_pitch`; the same
+    code in `FantasiaX.cpp`, `TagPitch`). A line with no tag, or with tags only before its first
+    word, gets exactly that pitch. The Wave Synth sets the middle of each line's intonation to the
+    voice's pitch, so a tag in the middle of a line moves the rest of the line against the start;
+    the average puts the line about where the reader's own intonation is. `wavesynth.render()` follows
+    the tags in a line's text in the same way (`native.line_pitch_ratio`), so the page sounds like MS
+    Agent.
+  * **Needs** `msttssyn.dll` 4.0.4.2512 (January 1999), the engine of Sam, Mary and Mike, because
+    Fantasia X takes the segments from its code (`tools/fantasiax/wshook.cpp`, patched in memory, never
+    on disk). With another build, an older FantasiaX.dll or a line whose segments cannot be matched to
+    its audio, that line is spoken with the reader's own voice, and Fantasia X's log says why. The
+    program warns about the first two (`fantasiax.wavesynth_reader_problem`, the install plan, **Test in
+    MS Agent**).
 
 ## Command line
 
@@ -308,7 +342,8 @@ when something is wrong.
 
 ## Notes for developers
 
-* The package (`voiceforge/wavesynth/`) uses only numpy and the standard library:
+* The package (`voiceforge/wavesynth/`) uses only numpy and the standard library (`native.py`, the bridge
+  to the C engine for the tests, also uses ctypes):
   * `line.py`: the reader's line;
   * `phones.py`: the phone table;
   * `score.py`: the per-sample tracks;
@@ -328,8 +363,14 @@ when something is wrong.
   * `tests/test_wavesynth.py`: lines, phones, every preset (length, level, peaks, the same output every
     time), every tool (keeps the timing, changes the sound, off means off), pitch tools, settings,
     voice files, and the building blocks measured (filter gains, LFO shapes, waves);
-  * `tests/test_gui_wavesynth.py`: the page;
-  * `tests/test_cli.py` (`TestWaveSynthCommands`): the command line.
+  * `tests/test_gui_wavesynth.py`: the page, and **Live in MS Agent…** with the Effects page;
+  * `tests/test_cli.py` (`TestWaveSynthCommands`): the command line;
+  * `tests/test_wavesynth_native.py`: the C engine (`fxdsp64.dll`) against numpy, for every preset, tool
+    and rate, and the building blocks one by one;
+  * `tests/test_wavesynth_live.py`: the Wave Synth in Fantasia X: the configuration, the pitch rules, how
+    Fantasia X matches segments to lines (`wshook_test.exe`, no engine needed) and, with Sam, Mary and
+    Mike installed, whole lines through `FantasiaX.dll` against numpy: several lines on one central, a
+    stop in the middle of a line, MS Agent's calls with speed and pitch, pitch tags, and the preview.
 * A new setting needs:
   * a `Param` in `voice.PARAMS` (with its help: the program's tooltip);
   * its conversion in `to_engine()` and its work in `engine.py`;

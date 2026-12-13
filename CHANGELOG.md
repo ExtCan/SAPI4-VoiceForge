@@ -6,8 +6,8 @@ All notable changes to VoiceForge are listed here. The format follows
 
 ## [Unreleased]
 
-A new voice engine, the Wave Synth. Long sounds loop smoothly. The known issues of 1.0.0 are fixed,
-and three problems found on the way.
+A new voice engine, the Wave Synth, also live in MS Agent. Long sounds loop smoothly. The known
+issues of 1.0.0 are fixed, and four problems found on the way.
 
 ### Added
 
@@ -30,8 +30,18 @@ and three problems found on the way.
     off switches the tool on; settings that do nothing for the way the vowels are made are greyed
     out.
   * Command line: `voiceforge wavesynth presets|settings|speak|save|line`.
-  * Live in MS Agent (a SAPI 4 engine of its own) comes later; until then, use LWV files or Speak
-    in MS Agent.
+  * **Live in MS Agent.** **Live in MS Agent…** on the page makes the voice a Fantasia X voice
+    (**Wave Synth: Robot (Sam)**, for example), so MS Agent characters and other SAPI 4 programs
+    speak every line with it once Fantasia X is installed. The reader reads, Fantasia X follows
+    its phones, and the Wave Synth speaks them with the reader's timing, so the mouth follows the
+    words. Every preset and tool sounds as on the page, sample for sample (the Vocoder within 2
+    steps of 32,767, which cannot be heard). MS Agent's speed and pitch for the character move it
+    as they move the reader, and so do `\Pit=N\` and `\Rst\` tags, on the page too. **Edit its
+    chain** on the Effects page opens such a voice on the Wave Synth page again, and the button
+    then updates it, keeping its name and TTSModeID. Command line: `voiceforge fantasiax
+    add-wavesynth PRESET|FILE.wsv`. It needs Microsoft Sam, Mary and Mike in their 1999 version
+    (`msttssyn.dll` 4.0.4.2512) and Fantasia X 1.3.0 (below). The button, the install plan and
+    **Test in MS Agent** say when either is missing.
 
 * **Smoothness: long sounds without the "o-o-o-o"** (Microsoft voices). A sound stretched past what
   one recorded unit can hold used to be played as copies of the unit, and every copy started again
@@ -49,8 +59,16 @@ and three problems found on the way.
     `voiceforge sing ... --smoothness N`.
   * TruVoice and TTS3000 are not affected: they never looped.
 
+### Changed
+
+* **Fantasia X 1.3.0** (`FantasiaX.dll`) has the Wave Synth voices. Install it again (**Write
+  install scripts…**, then `Install-FantasiaX.ps1` as administrator) to use them. Everything else
+  works as in 1.2.0.
+
 ### Fixed
 
+* **A Wave Synth line shorter than its echo** no longer fails: a line between half and the whole
+  echo delay long (with a long delay and a short word) stopped with an error instead of speaking.
 * **A greyed-out slider looks greyed out.** Its knob stayed blue, as if it could be moved; now it is
   grey, like its value.
 * **TruVoice lip-sync files from the Effects page close the mouth in pauses** (**Export LWV** and

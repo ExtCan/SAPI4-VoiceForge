@@ -455,7 +455,8 @@ def effects(y: np.ndarray, fs: int, voice: dict, trng) -> np.ndarray:
         D = max(1, int(float(ec.get('delay', 0.18)) * fs))
         fb, mix = float(ec.get('feedback', 0.35)), float(ec.get('mix', 0.35))
         wet = np.zeros(n)
-        wet[D:] = y[:n - D]
+        if D < n:                                      # (a line shorter than the delay has no echo in it)
+            wet[D:] = y[:n - D]
         for a in range(D, n, D):                       # feedback, one delay length at a time
             b = min(n, a + D)
             wet[a:b] += fb * wet[a - D:b - D]

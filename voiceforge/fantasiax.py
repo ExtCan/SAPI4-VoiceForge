@@ -35,11 +35,17 @@ This module edits that file and plans the installation:
   the original engine (:func:`crash_findings`) need ``confirm_crash=2`` (ROADMAP.md D.3);
 * :func:`agent_snippet`: code that makes an MS Agent character use a mode; :func:`agent_problem`
   says why MS Agent cannot use a mode yet (not installed, mode not in the installed file);
+* Wave Synth voices (:mod:`voiceforge.wavesynth`) live in MS Agent: :meth:`FantasiaXConfig.add_wavesynth`
+  makes a mode whose chain is one ``wavesynth`` element (:func:`wavesynth_chain`). Its Microsoft reader
+  (Sam, Mary or Mike) reads the text as usual; FantasiaX.dll takes the reader's phones of each line from
+  the engine (it patches msttssyn.dll 4.0.4.2512 in memory, never on disk: tools/fantasiax/wshook.cpp)
+  and speaks them with the Wave Synth in C, exactly as the Wave Synth page sounds;
+  :func:`wavesynth_reader_problem` says when the installed reader cannot be heard;
 * :data:`STARTER_SET` / :func:`starter_config`: twenty ready-made modes (fun presets on Sam, Mary
   and Mike, and on the TruVoice voices of Genie, Peedy, Merlin and Robby). They ship as
   ``tools/fantasiax/FantasiaX.json`` (:func:`bundled_config_path`) and :func:`load_config` starts
   from them until the user saves a list of their own;
-* :func:`write_scripts` and ``python -m voiceforge.fantasiax starter|modes|say|install-script``.
+* :func:`write_scripts` and ``python -m voiceforge.fantasiax starter|modes|add-wavesynth|say|install-script``.
 
 How MS Agent finds a TTS engine (verified by disassembly of AgentSvr.exe 2.0 and speech.dll, see
 docs/formats/fantasiax.md section 4): speech.dll's TTS enumerator lists the engines named by the
@@ -71,7 +77,7 @@ import tempfile
 import threading
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable, Optional, Union
+from typing import Any, Callable, Iterable, Optional, Tuple, Union
 
 import numpy as np
 
@@ -117,6 +123,12 @@ BUILTIN_EFFECTS: dict[str, dict] = {
     'gain': {'label': 'Gain', 'help': 'Makes the voice louder or quieter by a fixed number of decibels.',
              'params': {'db': (-96.0, 48.0, 0.0, 'dB', 'Volume change in decibels; -6 halves the amplitude.')}},
 }
+
+#: The chain element of a Wave Synth voice (:func:`wavesynth_chain`): the only element of its chain.
+WAVESYNTH_EFFECT = 'wavesynth'
+#: msttssyn.dll whose phones FantasiaX.dll can hear (tools/fantasiax/wshook.cpp: PE TimeDateStamp, image size)
+WAVESYNTH_READER_BUILD = (0x369BD86F, 0xD2000)
+_WAVESYNTH_KEYS = ('effect', 'voice', 'settings', 'seed', 'enabled', 'label')
 
 #: Help texts of the per-mode settings (the GUI builds tooltips from them).
 MODE_FIELDS_HELP = {
@@ -334,6 +346,9 @@ class FantasiaXMode:
         if _is_guid(self.mode_guid) and _is_guid(self.base.mode_guid) and _braced(self.mode_guid) == _braced(self.base.mode_guid):
             p.append('%s: mode_guid equals the base mode GUID' % where)
         p += ['%s: %s' % (where, x) for x in self.chain_problems(extreme)]
+        if is_wavesynth(self.chain) and self.base.kind != 'msttssyn':
+            p.append('%s: the Wave Synth reads with a Microsoft voice (Sam, Mary, Mike or another msttssyn voice), '
+                     'not with %s' % (where, self.base.kind))
         return p
 
 
@@ -380,6 +395,8 @@ def chain_problems(chain: Any, extreme: bool = False) -> list[str]:
         return []
     if not isinstance(chain, list):
         return ['the chain must be a list of effects']
+    if is_wavesynth(chain):
+        return _wavesynth_problems(chain)
     probs: list[str] = []
     builtin = [isinstance(e, dict) and e.get('effect') in BUILTIN_EFFECTS for e in chain]
     if any(builtin) and not all(builtin):
@@ -423,6 +440,11 @@ def normalize_chain(chain: list) -> list:
     chains are kept as they are."""
     if not chain or all(isinstance(e, dict) and e.get('effect') in BUILTIN_EFFECTS for e in chain):
         return copy.deepcopy(list(chain or []))
+    if is_wavesynth(chain):             # the engine settings made again from the page's voice
+        e = chain[0]
+        if isinstance(e.get('voice'), dict):
+            return wavesynth_chain(e['voice'], e.get('seed'))
+        return json.loads(json.dumps(chain))
     fx = _fx()
     if fx is None:
         raise ValidationError('voiceforge.fx is not available to complete the chain', ['voiceforge.fx missing'])
@@ -431,12 +453,99 @@ def normalize_chain(chain: list) -> list:
 
 def chain_latency(chain: list, sample_rate: int) -> int:
     """Samples of look-ahead the live chain has at ``sample_rate`` (Fantasia X removes it again)."""
-    if not chain:
+    if not chain or is_wavesynth(chain):     # the Wave Synth speaks whole lines: no look-ahead
         return 0
     if all(isinstance(e, dict) and e.get('effect') in BUILTIN_EFFECTS for e in chain):
         return int(sum(e.get('samples', (e.get('params') or {}).get('samples', 0)) for e in chain if e['effect'] == 'latency_test'))
     fx = _fx()
     return int(fx.latency(chain, sample_rate)) if fx is not None else 0
+
+
+def is_wavesynth(chain: Any) -> bool:
+    """True when ``chain`` holds a Wave Synth voice (a ``wavesynth`` element)."""
+    return isinstance(chain, list) and any(isinstance(e, dict) and e.get('effect') == WAVESYNTH_EFFECT for e in chain)
+
+
+def wavesynth_chain(voice: Optional[dict], seed: Any = None) -> list:
+    """The chain of a Wave Synth voice live in Fantasia X: one ``wavesynth`` element holding the page's
+    settings (``voice``, :func:`voiceforge.wavesynth.validate`), the engine settings FantasiaX.dll reads
+    (``settings``, :func:`voiceforge.wavesynth.to_engine`) and the seed (``seed``,
+    :data:`voiceforge.wavesynth.SEED`: the page's sound)."""
+    from . import wavesynth as W
+    v = W.validate(voice)
+    sd = W.SEED if seed is None else seed
+    if isinstance(sd, bool) or not isinstance(sd, int) or not 0 <= sd <= 0xFFFFFFFF:
+        raise ValidationError('the Wave Synth seed must be a whole number 0..4294967295', ['bad seed %r' % (sd,)])
+    return [{'effect': WAVESYNTH_EFFECT, 'voice': v, 'settings': json.loads(json.dumps(W.to_engine(v))), 'seed': sd}]
+
+
+def _wavesynth_problems(chain: list) -> list[str]:
+    from . import wavesynth as W
+    if len(chain) != 1:
+        return ['the Wave Synth must be the only effect of its chain']
+    e = chain[0]
+    probs = ['wavesynth has no parameter %r' % k for k in e if k not in _WAVESYNTH_KEYS]
+    v, st, sd = e.get('voice'), e.get('settings'), e.get('seed', W.SEED)
+    if v is None and st is None:
+        probs.append('wavesynth needs the Wave Synth voice ("voice")')
+    if v is not None:
+        if not isinstance(v, dict):
+            probs.append('wavesynth "voice" must be the settings of a Wave Synth voice')
+        else:
+            try:
+                W.validate(v)
+            except ValidationError as err:
+                probs.append('wavesynth voice: %s' % err)
+    if st is not None and not isinstance(st, dict):
+        probs.append('wavesynth "settings" must be an object')
+    if isinstance(sd, bool) or not isinstance(sd, int) or not 0 <= sd <= 0xFFFFFFFF:
+        probs.append('wavesynth "seed" must be a whole number 0..4294967295')
+    return probs
+
+
+def _pe_build(path: str) -> Optional[tuple[int, int]]:
+    """(TimeDateStamp, SizeOfImage) of a PE file, or None."""
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(4096)
+        pe = int.from_bytes(head[0x3C:0x40], 'little')
+        if head[:2] != b'MZ' or head[pe:pe + 4] != b'PE\0\0':
+            return None
+        return int.from_bytes(head[pe + 8:pe + 12], 'little'), int.from_bytes(head[pe + 24 + 56:pe + 24 + 60], 'little')
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def wavesynth_voice(spec: str) -> Tuple[dict, str]:
+    """(settings, name) of a Wave Synth voice given as a preset name (any case) or a ``.wsv`` voice file, for
+    :meth:`FantasiaXConfig.add_wavesynth`. Raises ValidationError when it is neither."""
+    from . import wavesynth as W
+    if os.path.isfile(spec):
+        v, name = W.load_voice(spec)
+        return v, name or os.path.splitext(os.path.basename(spec))[0]
+    name = W.find_preset(spec)
+    if name is None:
+        raise ValidationError('%r is neither a Wave Synth preset nor a voice file' % spec,
+                              ['presets: %s' % ', '.join(W.preset_names())])
+    return W.preset(name), name
+
+
+def wavesynth_reader_problem(base: Optional[BaseVoice] = None, rel_to: Optional[str] = None) -> str:
+    """Why FantasiaX.dll could not hear the phones of a Wave Synth mode's reader ('' when it can, or when
+    it cannot be told): it knows Microsoft's msttssyn.dll 4.0.4.2512 (Sam, Mary and Mike of the SAPI 4
+    runtime) only; with another build the reader speaks with its own voice."""
+    if base is not None and base.kind != 'msttssyn':
+        return 'the Wave Synth reads with a Microsoft voice (Sam, Mary or Mike)'
+    dll = (base.resolved_dll(rel_to) if base is not None and base.dll else None) or _registered(MS_ENGINE_CLSID)
+    if not dll:
+        return ''
+    if not os.path.isfile(dll):
+        return 'the Microsoft voices\' engine (%s) is missing' % dll
+    b = _pe_build(dll)
+    if b is not None and b != WAVESYNTH_READER_BUILD:
+        return ('%s is not the build of msttssyn.dll the Wave Synth knows (4.0.4.2512 of the SAPI 4 runtime), so '
+                'the voice would speak with its reader\'s own voice' % dll)
+    return ''
 
 
 #: live (32-bit FantasiaX.dll) vs numpy reference: at most this share of the samples may differ
@@ -568,6 +677,22 @@ class FantasiaXConfig:
             raise ValidationError('cannot add mode %r: %s' % (name, '; '.join(probs)), probs)
         self.modes.append(m)
         return m
+
+    def add_wavesynth(self, voice: Optional[dict], voice_name: str = '', name: Optional[str] = None,
+                      mode_guid: Optional[str] = None, seed: Any = None, gender: Optional[int] = None,
+                      age: Optional[int] = None, description: str = '') -> FantasiaXMode:
+        """Add a Wave Synth voice (:mod:`voiceforge.wavesynth` settings) as a mode, read by its reader
+        (Sam, Mary or Mike). ``name`` defaults to 'Wave Synth: <voice_name> (<Reader>)'; the GUID to
+        :func:`mode_guid_for` (reader, name). Raises ValidationError on problems."""
+        from . import wavesynth as W
+        v = W.validate(voice)
+        reader = dict(W.READERS)[v['reader']]
+        if name is None:
+            name = 'Wave Synth: %s (%s)' % ((voice_name or '').strip() or 'My voice', reader)
+        if not description:
+            description = 'Wave Synth voice, read by %s: %s' % (reader, W.describe(v))
+        return self.add_mode(v['reader'], chain=wavesynth_chain(v, seed), name=name, mode_guid=mode_guid,
+                             gender=gender, age=age, description=description)
 
     def remove_mode(self, key: str) -> FantasiaXMode:
         m = self.mode(key)
@@ -785,15 +910,17 @@ def dll_path(build: bool = True) -> Optional[str]:
 
 
 def dll_info(path: Optional[PathLike] = None) -> dict:
-    """``{path, size, sha256, fxdsp}`` of a FantasiaX.dll; ``fxdsp`` tells whether the effect library
-    is compiled in (otherwise only the built-in test effects run live)."""
+    """``{path, size, sha256, fxdsp, wavesynth}`` of a FantasiaX.dll; ``fxdsp`` tells whether the effect
+    library is compiled in (otherwise only the built-in test effects run live), ``wavesynth`` whether it
+    speaks Wave Synth voices (FantasiaX 1.3.0 and later)."""
     p = os.fspath(path) if path is not None else dll_path(build=False)
     if not p or not os.path.isfile(p):
         raise EngineError('FantasiaX.dll not found (build it with tools/fantasiax/build.cmd)')
     with open(p, 'rb') as f:
         data = f.read()
     return {'path': os.path.abspath(p), 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest().upper(),
-            'fxdsp': b'FantasiaX-backends: builtin+fxdsp' in data}
+            'fxdsp': b'FantasiaX-backends: builtin+fxdsp' in data,
+            'wavesynth': b'FantasiaX-backends: builtin+fxdsp+wavesynth' in data}
 
 
 # =============================================================================================
@@ -875,9 +1002,16 @@ def render(config_or_mode: Union[FantasiaXConfig, FantasiaXMode, dict], text: st
     fxdll = os.fspath(dll) if dll is not None else dll_path()
     if not fxdll or not os.path.isfile(fxdll):
         raise EngineError('FantasiaX.dll is missing and could not be built (needs MSVC x86: tools/fantasiax/build.cmd)')
-    if _uses_fxdsp(m.chain) and not dll_info(fxdll)['fxdsp']:
+    info = dll_info(fxdll)
+    if _uses_fxdsp(m.chain) and not info['fxdsp']:
         msg = ('%s was built without the fxdsp effect library, so %r would speak without its effects; rebuild it '
                'with tools/fantasiax/build.cmd while the effect library tools/fantasiax/fxdsp is present' % (fxdll, m.name))
+        if not allow_dry:
+            raise EngineError(msg)
+        log.warning('%s', msg)
+    elif is_wavesynth(m.chain) and not info['wavesynth']:
+        msg = ('%s is older than the Wave Synth, so %r would speak with its reader\'s own voice; rebuild it with '
+               'tools/fantasiax/build.cmd' % (fxdll, m.name))
         if not allow_dry:
             raise EngineError(msg)
         log.warning('%s', msg)
@@ -968,7 +1102,7 @@ def needs_kit(chain: Any) -> bool:
     """True when ``chain`` holds an emotion style (the new styles of Laughter, Hysterical, Crying and
     Deranged), which makes its laughs, giggles and sobs from the base voice's own syllables."""
     fx = _fx()
-    if fx is None or not isinstance(chain, list):
+    if fx is None or not isinstance(chain, list) or is_wavesynth(chain):
         return False
     try:
         return any(isinstance(e, dict) and e.get('effect') not in BUILTIN_EFFECTS and fx.changes_length([e])
@@ -1514,6 +1648,12 @@ def plan_install(config: FantasiaXConfig, target_dir: Optional[PathLike] = None,
     if uses_fx and not info['fxdsp']:
         plan.warnings.append('this FantasiaX.dll was built without the fxdsp effect library: modes with effects '
                              'will speak without them until it is rebuilt with tools/fantasiax/fxdsp present')
+    ws = [m for m in config.modes if is_wavesynth(m.chain)]
+    if ws and info['fxdsp'] and not info['wavesynth']:
+        plan.warnings.append('this FantasiaX.dll is older than the Wave Synth: its Wave Synth voices will speak with '
+                             'their reader\'s own voice until it is rebuilt (tools/fantasiax/build.cmd)')
+    for why in sorted({wavesynth_reader_problem(m.base, rel) for m in ws} - {''}):
+        plan.warnings.append(why)
     tgt_dll = os.path.join(tdir, DLL_NAME)
     tgt_cfg = os.path.join(tdir, CONFIG_NAME)
     for p in [tgt_dll, tgt_cfg] + [s.dst for s in base_steps if s.dst]:
@@ -1813,10 +1953,27 @@ def agent_problem(mode: Union[FantasiaXMode, str]) -> str:
     except (ValidationError, OSError, ValueError) as e:
         return 'the installed %s cannot be read (%s). Run Install-FantasiaX.ps1 again as administrator.' % (inst['config'], e)
     try:
-        cfg.mode(guid if _is_guid(guid) else name)
+        there = cfg.mode(guid if _is_guid(guid) else name)
     except KeyError:
         return ('%s is not in the installed %s: it was added or changed after the last install. Write the install scripts '
                 'again and run Install-FantasiaX.ps1 as administrator.' % (name, inst['config']))
+    if is_wavesynth(there.chain):
+        try:
+            old_dll = not dll_info(inst['dll'])['wavesynth']
+        except (EngineError, OSError):
+            old_dll = False
+        if old_dll:
+            return ('the installed Fantasia X (%s) is older than the Wave Synth, so %s speaks with its reader\'s own voice. '
+                    'Write the install scripts again and run Install-FantasiaX.ps1 as administrator.' % (inst['dll'], name))
+        if isinstance(mode, FantasiaXMode) and is_wavesynth(mode.chain):
+            try:
+                same = (json.dumps(normalize_chain(mode.chain), sort_keys=True) ==
+                        json.dumps(normalize_chain(there.chain), sort_keys=True))
+            except (ValidationError, TypeError, ValueError):
+                same = True
+            if not same:
+                return ('the installed %s has older settings of %s: it was changed after the last install. Write the '
+                        'install scripts again and run Install-FantasiaX.ps1 as administrator.' % (inst['config'], name))
     return ''
 
 
@@ -1903,7 +2060,7 @@ def write_scripts(config: FantasiaXConfig, out_dir: Optional[PathLike] = None, t
 # command line: py -m voiceforge.fantasiax ...
 # =============================================================================================
 def main(argv: Optional[list] = None) -> int:
-    """``py -m voiceforge.fantasiax starter|modes|say|install-script`` (see ``--help``)."""
+    """``py -m voiceforge.fantasiax starter|modes|add-wavesynth|say|install-script`` (see ``--help``)."""
     import argparse
     ap = argparse.ArgumentParser(prog='python -m voiceforge.fantasiax',
                                  description='Fantasia X, the live-effects SAPI 4 engine: modes, previews and install scripts.')
@@ -1913,6 +2070,11 @@ def main(argv: Optional[list] = None) -> int:
     s.add_argument('--out', help='File to write (default: tools/fantasiax/FantasiaX.json, next to the DLL).')
     s = sub.add_parser('modes', help='List the modes of a FantasiaX.json.')
     s.add_argument('--config', help='FantasiaX.json to read (default: the working file, else the starter set).')
+    s = sub.add_parser('add-wavesynth', help='Add a Wave Synth voice (a preset or a .wsv voice file) to a FantasiaX.json, '
+                                             'so MS Agent speaks with it live once installed.')
+    s.add_argument('voice', help='A Wave Synth preset (e.g. Robot; py -m voiceforge.wavesynth presets) or a .wsv file.')
+    s.add_argument('--name', help='The voice name SAPI 4 programs list (default: "Wave Synth: <voice> (<reader>)").')
+    s.add_argument('--config', help='FantasiaX.json to change (default: the working file, else the starter set).')
     s = sub.add_parser('say', help='Speak text with a mode through FantasiaX.dll (no install, no registry) into a WAV.')
     s.add_argument('mode', help='Mode name or GUID.')
     s.add_argument('text', help='Text to speak (SAPI 4 tags such as \\Pau=300\\ allowed).')
@@ -1936,6 +2098,17 @@ def main(argv: Optional[list] = None) -> int:
         elif a.cmd == 'modes':
             for m in load_config(a.config):
                 sys.stdout.write('%s  %-48s %s\n' % (m.mode_guid, m.name, ', '.join(str(e.get('effect')) for e in m.chain)))
+        elif a.cmd == 'add-wavesynth':
+            v, vname = wavesynth_voice(a.voice)
+            cfg = load_config(a.config)
+            m = cfg.add_wavesynth(v, vname, name=a.name)
+            p = save_config(cfg, a.config)
+            sys.stdout.write('%s  %s\n' % (m.mode_guid, m.name))
+            log.info('added %s to %s; write the install scripts and run Install-FantasiaX.ps1 as administrator to use it in '
+                     'MS Agent (TTSModeID %s)', m.name, p, m.mode_guid)
+            why = wavesynth_reader_problem(m.base, cfg.base_dir())
+            if why:
+                log.warning('%s', why)
         elif a.cmd == 'say':
             r = render(load_config(a.config), a.text, mode=a.mode, out_wav=a.out, events=False, kit_progress=kit_cb)
             log.info('wrote %s (%.2f s at %d Hz)', a.out, len(r.pcm) / float(r.rate), r.rate)
@@ -1956,6 +2129,7 @@ def main(argv: Optional[list] = None) -> int:
 __all__ = ['CLSID', 'ENGINE_NAME', 'DLL_NAME', 'CONFIG_NAME', 'MODE_NAMESPACE', 'BUILTIN_EFFECTS', 'STOCK_BASES',
            'MODE_FIELDS_HELP', 'BaseVoice', 'FantasiaXMode', 'FantasiaXConfig', 'FantasiaXPlan', 'stock_base',
            'chain_problems', 'normalize_chain', 'chain_latency', 'LIVE_MAX_DIFF_FRACTION', 'live_parity_problem',
+           'WAVESYNTH_EFFECT', 'is_wavesynth', 'wavesynth_chain', 'wavesynth_voice', 'wavesynth_reader_problem',
            'mode_guid_for', 'default_mode_name',
            'default_config_path', 'load_config', 'save_config', 'dll_path', 'dll_info', 'render', 'preview',
            'default_target_dir', 'plan_install', 'plan_uninstall', 'write_install_script', 'write_uninstall_script',

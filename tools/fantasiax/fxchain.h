@@ -11,6 +11,10 @@
 //       gain {db}               scales by 10^(db/20), rounds half away from zero, clips to int16
 //   * "fxdsp": D1's streaming C library (tools/fantasiax/fxdsp/fxdsp.h), when it is compiled in
 //     (FX_HAVE_FXDSP). It receives the mode's "chain" JSON verbatim.
+//   * "wavesynth": the Wave Synth (fxdsp/wsdsp.h, compiled in with fxdsp), a chain of one element
+//     {"effect": "wavesynth", "settings": {voiceforge.wavesynth.to_engine()}, "seed": 7}. It speaks each
+//     utterance of a Microsoft reader with the Wave Synth from the reader's phones (wshook.h), whole
+//     utterances at a time; the reader's own audio only gives the length.
 //
 // The calls mirror fxdsp.h: create(sr, chain_json, seed), latency, process(in, n, out) with
 // n samples in and n samples out, event(type, sample_pos, utf8), flush (the last `latency`
@@ -18,6 +22,7 @@
 #pragma once
 #include <stdint.h>
 #include <string>
+#include <vector>
 
 // Event types Fantasia X passes to FxChain::Event (= FX_EV_* of fxdsp.h, voiceforge.fx.events).
 // Positions are input samples since the chain was created, flushed or reset, and every event is
@@ -29,6 +34,12 @@ enum FxEventType {
     // 2 word, 3 phone, 4 syllable, 5 sentence: not available at write time through SAPI 4 (the
     // engines report them only when the audio plays); event-driven effects use their clocks.
 };
+
+// Where a Wave Synth chain gets the phones of the utterance it is given (n samples of the reader's PCM):
+// the Microsoft engine's synthesis segments of that utterance (0x50-byte records, wsdsp.h) and the samples
+// each became, adding up to n. False + why when they are not known.
+typedef bool (*FxSegmentSource)(void *ctx, long long n, std::vector<unsigned char> &recs, std::vector<int> &nout,
+                                std::string &why);
 
 class FxChain {
 public:
@@ -52,6 +63,17 @@ public:
     virtual long long Read(long long, int16_t *, long long) { return 0; }
     virtual long long MapPos(long long pos) const { return pos; }
     virtual bool SetKit(const std::string &, std::string &err) { err = "no whole-utterance engine"; return false; }
+
+    // The Wave Synth (a whole-utterance chain): Fantasia X tells it where the phones come from. Note() says
+    // what went wrong with the last utterance ("" = nothing): e.g. its phones were not found, so the
+    // reader's own audio was given back.
+    virtual bool NeedsSegments() const { return false; }
+    virtual void SetSegmentSource(FxSegmentSource, void *) {}
+    virtual std::string Note() const { return std::string(); }
+    // the reader's pitch for the next utterance, as a ratio to its own (MS Agent's pitch for the character,
+    // ITTSAttributes::PitchSet): a Wave Synth chain moves its pitch by the same ratio; returns the pitch it
+    // will speak with (Hz), 0 for other chains
+    virtual double SetPitchScale(double) { return 0.0; }
 };
 
 // Creates the chain for `chainJson` (the JSON array stored as a mode's "chain" in FantasiaX.json).
@@ -65,5 +87,8 @@ FxChain *FxChainCreate(int sampleRate, const std::string &chainJson, unsigned se
 // fails in FxChainCreate and is logged there).
 bool FxChainIsEmpty(const std::string &chainJson);
 
-// "builtin" or "builtin+fxdsp <version>": what this build can run.
+// True when `chainJson` has a "wavesynth" element (the mode needs a Microsoft reader and its phones).
+bool FxChainIsWaveSynth(const std::string &chainJson);
+
+// "builtin", or "builtin+fxdsp+wavesynth": what this build can run.
 const char *FxChainBackends();

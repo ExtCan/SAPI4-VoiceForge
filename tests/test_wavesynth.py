@@ -262,6 +262,17 @@ class TestTools(unittest.TestCase):
                 self.assertEqual(len(pcm), self.line.spans(rate)[-1][1] + int(TAIL * rate))
                 self.assertLessEqual(int(np.max(np.abs(pcm.astype(int)))), CEILING)
 
+    def test_a_line_shorter_than_the_echo(self):
+        """Regression: a line between half and the whole echo delay long raised a numpy broadcast error."""
+        from voiceforge.wavesynth.line import PhoneLine
+        for secs in (0.1, 0.25, 0.4, 0.7, 1.2):
+            with self.subTest(secs=secs):
+                ln = PhoneLine.from_phones([('HH', 0.05), ('AY1', secs)])
+                v = voice(echo_on=True, echo_delay=1000, echo_feedback=50, echo_mix=60)
+                pcm, rate = W.render(ln, v)
+                self.assertEqual(len(pcm), ln.spans(rate)[-1][1] + int(TAIL * rate))
+                self.assertLessEqual(int(np.max(np.abs(pcm.astype(int)))), CEILING)
+
     def test_speed_moves_the_lip_sync_too(self):
         v = voice(speed=150)
         pcm, rate = W.render(self.line, v)

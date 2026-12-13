@@ -2442,6 +2442,20 @@ def cmd_fantasiax(args) -> int:
         for m in cfg:
             out('%s  %-50s %s' % (m.mode_guid, m.name, ' + '.join(str(e.get('effect')) for e in m.chain) or '(dry)'))
         return 0
+    if args.xcmd == 'add-wavesynth':
+        voice, vname = FX.wavesynth_voice(args.voice)
+        m = cfg.add_wavesynth(voice, vname, name=args.name)
+        p = FX.save_config(cfg, args.config)
+        if out.json:
+            out.data(m.to_dict())
+            return 0
+        out('added %s (TTSModeID %s) to %s' % (m.name, m.mode_guid, p))
+        why = FX.wavesynth_reader_problem(m.base, cfg.base_dir())
+        if why:
+            out('note: ' + why)
+        out('to use it in MS Agent: voiceforge fantasiax install-script, then run Install-FantasiaX.ps1 once as '
+            'administrator')
+        return 0
     if args.xcmd == 'starter':
         p = FX.write_starter_config(args.output)
         out('wrote %d starter modes to %s' % (len(FX.STARTER_SET), p))
@@ -3097,6 +3111,15 @@ def build_parser() -> argparse.ArgumentParser:
     add_confirm_crash_option(t)
     t.add_argument('--target', metavar='DIR', help='install folder (default %%ProgramFiles(x86)%%\\VoiceForge\\FantasiaX)')
     t.add_argument('--json', action='store_true', help='print JSON')
+    t = xs.add_parser('add-wavesynth', help='add a Wave Synth voice (a preset or a .wsv file), for MS Agent live',
+                      parents=[common], formatter_class=_Fmt,
+                      description='Adds a Wave Synth voice as a Fantasia X voice: its reader (Sam, Mary or Mike) reads,\n'
+                                  'the Wave Synth speaks, live in MS Agent once Fantasia X is installed. The same as\n'
+                                  'Live in MS Agent... on the Wave Synth page.')
+    t.add_argument('voice', help='a Wave Synth preset ("voiceforge wavesynth presets") or a .wsv voice file')
+    t.add_argument('--name', help='the voice name programs list (default "Wave Synth: <voice> (<reader>)")')
+    t.add_argument('--config', metavar='FILE.json', help='FantasiaX.json to change (default: your working file)')
+    t.add_argument('--json', action='store_true', help='print the new mode as JSON')
     t = xs.add_parser('starter', help='write the starter set of 20 modes as a FantasiaX.json', parents=[common],
                       formatter_class=_Fmt)
     t.add_argument('-o', '--output', metavar='FILE.json', help='file to write (default: next to FantasiaX.dll)')

@@ -382,7 +382,7 @@ with examples; the documents named here explain them in depth.
 | Command | What it does | Details |
 |---|---|---|
 | `fx` (`list`, `presets`, `apply`, `say`) | effects for any voice: list them, apply a chain or a preset to a WAV, or speak with the original engine and apply effects (word events steer them) | [EFFECTS.md](EFFECTS.md) |
-| `fantasiax` (`modes`, `preview`, `say`, `starter`, `install-script`, `snippet`) | Fantasia X, the live-effects engine for MS Agent: list and preview modes (nothing installed), write the starter set, write the elevated install scripts (never runs them), MS Agent code | [FANTASIA_X.md](FANTASIA_X.md) |
+| `fantasiax` (`modes`, `preview`, `say`, `add-wavesynth`, `starter`, `install-script`, `snippet`) | Fantasia X, the live-effects engine for MS Agent: list and preview modes (nothing installed), add a Wave Synth voice, write the starter set, write the elevated install scripts (never runs them), MS Agent code | [FANTASIA_X.md](FANTASIA_X.md) |
 | `sing` | make a voice sing a library tune, note notation or a MIDI file, with your lyrics | [SINGING.md](SINGING.md) |
 | `wavesynth` (`presets`, `settings`, `speak`, `save`, `line`) | the Wave Synth, VoiceForge's own voice engine of waveforms and noises: list the presets and settings, speak a text to WAV and LWV, save a voice file | [WAVESYNTH.md](WAVESYNTH.md) |
 | `timeline` (`make`, `transfer`, `edit`, `render`, `words`) | the speech editor: a line word by word, "say it like I said it" from a recording, render to WAV or LWV | [PERFORMANCE.md](PERFORMANCE.md) |
@@ -430,7 +430,7 @@ controls. Started from VoiceForge.exe, "Pin to taskbar" on the window pins Voice
 | **Identity** | Name, gender, age, speaker, style, base pitch and speed, mode GUID. |
 | **Build & Install** | Validate, save, export, write the administrator install script, TTSModeID and example scripts. |
 | **Character Voices** | L&H TTS3000 and TruVoice character voices (3.2). |
-| **Wave Synth** | VoiceForge's own voice engine of waveforms and noises: 16 presets and a toolbox (vibrato, LFOs, filter, echo ...); WAV, LWV and Speak in MS Agent ([manual](manual/22-wave-synth.md)). |
+| **Wave Synth** | VoiceForge's own voice engine of waveforms and noises: 16 presets and a toolbox (vibrato, LFOs, filter, echo ...); WAV, LWV, Speak in MS Agent and Live in MS Agent ([manual](manual/22-wave-synth.md)). |
 | **Effects & Fantasia X** | 23 effects and 21 presets on any voice, with a preview; Fantasia X voices that MS Agent characters speak with live ([manual](manual/15-effects-and-fantasia-x.md)). |
 | **Sing** | A library tune, typed notes or a MIDI file, with your lyrics; WAV, LWV and Sing in MS Agent ([manual](manual/16-singing.md)). |
 | **Speech editor** | A line directed word by word: timing, pitch curve, pauses, emphasis, "Say it like I said it"; WAV, LWV, tagged text and Speak in MS Agent ([manual](manual/17-speech-editor.md)). |

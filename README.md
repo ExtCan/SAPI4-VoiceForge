@@ -91,8 +91,8 @@ VoiceForge's own voice engine, made of waveforms and noises: the speech chip of 
 console, a robot, a vocoder, an old man, a monster. Start from one of 16 presets and change any tool:
 the way the vowels are made, the buzz and the hiss, vibrato, whole notes or glide, arpeggio, shaky
 voice, creak, growl, tremolo, two LFOs, a resonant filter, ring modulator, chorus, flanger, echo and
-glitch. Sam, Mary or Mike reads the text, so the lip-sync is right. Export WAV or LWV, or let an
-Agent character say it.
+glitch. Sam, Mary or Mike reads the text, so the lip-sync is right. Export WAV or LWV, let an
+Agent character say it, or make it a voice MS Agent speaks with live (through Fantasia X).
 
 ### Speech editor
 

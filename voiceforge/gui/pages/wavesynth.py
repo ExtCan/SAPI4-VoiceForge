@@ -15,8 +15,12 @@ The page, top to bottom:
 4. **Listen**: the line, its spectrogram, notes, and the MS Agent character for **Speak in MS Agent** (an LWV
    with lip-sync: nothing to install).
 
-**Speak**, **Play each change**, **Save WAV…**, **Export LWV…** and **Speak in MS Agent** stay in view in the
-action bar. Every change is heard: shortly after a change of the voice (a control, a preset, a voice file,
+**Live in MS Agent…** makes the voice a Fantasia X voice (the Effects page, tab 2): MS Agent and any SAPI 4
+program then speak with it themselves, every line, once Fantasia X is installed. A Fantasia X voice opened from
+there (Edit its chain) is stored back into the same voice, keeping its name and TTSModeID.
+
+**Speak**, **Play each change**, **Save WAV…**, **Export LWV…**, **Speak in MS Agent** and **Live in MS Agent…**
+stay in view in the action bar. Every change is heard: shortly after a change of the voice (a control, a preset, a voice file,
 Reset) the line is made again, and played when **Play each change** is on; Listen's **Play** makes the line again
 first when the voice or the text changed. Requests made while a line is being made wait for it (one line is
 made at a time). The reader's reading of the text is kept, so a change of a tool only makes the sound again.
@@ -104,7 +108,8 @@ class WaveSynthPage(Page):
     key = 'wavesynth'
     title = 'Wave Synth'
     subtitle = ('VoiceForge\'s own voice engine, made of waveforms and noises: pick a preset, change any tool '
-                '(vibrato, LFOs, filter, echo...), listen, export WAV or LWV, or let an MS Agent character say it.')
+                '(vibrato, LFOs, filter, echo...), listen, export WAV or LWV, let an MS Agent character say it, or '
+                'make it a voice MS Agent speaks with live.')
     help_topic = HELP_TOPIC
     nav_tip = ('The Wave Synth, VoiceForge\'s own voice engine: robots, game consoles, vocoders, old timers and '
                'monsters, with a toolbox of voice and synthesizer tools.')
@@ -115,6 +120,7 @@ class WaveSynthPage(Page):
         self.source_name = W.DEFAULT_PRESET              # the preset or the voice file the settings came from
         self.source_voice = dict(self.voice)
         self.voice_path: Optional[str] = None
+        self.live_guid: Optional[str] = None              # the Fantasia X voice these settings came from
         self.line: Any = None                             # the reader's reading of the text (kept)
         self.line_key: Optional[Tuple[str, str]] = None
         self.result: Optional[Dict[str, Any]] = None      # {'pcm', 'rate', 'line', 'voice'}
@@ -256,9 +262,10 @@ class WaveSynthPage(Page):
         self.char_var = tk.StringVar(value=default_character(chars))
         self.char_box = ar.add(combo(ar, self.char_var, chars, 'The MS Agent character that says the line (from '
                                      'C:\\Windows\\msagent\\chars).', width=16))
-        self.agent_state = wrap_label(ttk.Label(ag, text='The line is sent as an LWV lip-sync file: nothing to '
-                                                         'install. The character appears on the desktop and its '
-                                                         'mouth follows the words.',
+        self.agent_state = wrap_label(ttk.Label(ag, text='Speak in MS Agent sends the line as an LWV lip-sync file: '
+                                                         'nothing to install. The character appears on the desktop '
+                                                         'and its mouth follows the words. Live in MS Agent… makes the '
+                                                         'voice one MS Agent speaks with itself (Fantasia X).',
                                                 style='Small.TLabel', justify='left'))
         self.agent_state.grid(row=1, column=0, sticky='ew', pady=(4, 0))
 
@@ -274,6 +281,7 @@ class WaveSynthPage(Page):
                                       'an MS Agent character plays it with its mouth following the words '
                                       '(Character.Speak "", "line.lwv").'))
         self.agent_btn = act.add(button(act, 'Speak in MS Agent', self.speak_in_agent, self._agent_tip))
+        self.live_btn = act.add(button(act, 'Live in MS Agent…', self.live_in_agent, self._live_tip))
         self.autoplay_var = tk.BooleanVar(value=bool(getattr(self.app.settings, 'wavesynth_autoplay', True)))
         self.autoplay_chk = act.add(check(act, 'Play each change', self.autoplay_var,
                                           'On: after you change a setting, pick a preset or open a voice, the line '
@@ -285,6 +293,16 @@ class WaveSynthPage(Page):
         if not ok:
             self.agent_btn.state(['disabled'])
             self.agent_state.configure(text='Speak in MS Agent is not available: %s. Export LWV still works.' % why)
+
+    def _live_tip(self) -> str:
+        t = ('Make this voice a Fantasia X voice, so MS Agent characters (and any SAPI 4 program) speak every line '
+             'with it themselves: the reader reads, the Wave Synth speaks, the mouth follows the words. It goes to the '
+             'Fantasia X voices on the Effects page, where you hear it through FantasiaX.dll (Preview voice), save '
+             'FantasiaX.json and write the install script. Every setting works live; so do MS Agent\'s speed and '
+             'pitch for the character and \\Pit\\ tags in the text.')
+        if self.live_guid:
+            t += '\nThese settings came from a Fantasia X voice: it gets them (its name and TTSModeID stay).'
+        return t
 
     def _agent_tip(self) -> str:
         from .effects import agent_available
@@ -389,6 +407,7 @@ class WaveSynthPage(Page):
             return
         v = W.preset(found)
         self.source_name, self.source_voice, self.voice_path = found, dict(v), None
+        self.live_guid = None
         self.preset_var.set(found)
         self.load_voice_settings(v)
         self.app.set_status('Wave Synth preset: %s' % found)
@@ -410,6 +429,7 @@ class WaveSynthPage(Page):
             self.app.show_exception(e, 'opening the voice file')
             return
         self.source_name, self.source_voice, self.voice_path = name, dict(v), path
+        self.live_guid = None
         self.load_voice_settings(v)
         self.app.set_status('opened %s' % path)
         self._voice_changed()
@@ -653,6 +673,66 @@ class WaveSynthPage(Page):
             self.app.show_exception(e, 'writing the LWV file')
             return
         self.app.set_status('saved %s' % path)
+
+    def live_name(self) -> str:
+        """The name a new Fantasia X voice gets from these settings: the preset or voice file, 'custom' when
+        changed since."""
+        W = _ws()
+        changed = self.read_voice() != W.validate(self.source_voice)
+        return self.source_name + (' custom' if changed else '')
+
+    def open_live_voice(self, mode: Any) -> None:
+        """Edit a Fantasia X voice made from a Wave Synth voice (the Effects page's Edit its chain): its settings
+        in the controls; Live in MS Agent… stores the changes in it."""
+        W = _ws()
+        e = (mode.chain or [{}])[0]
+        if not isinstance(e.get('voice'), dict):
+            self.app.show_error('%s has only the engine\'s settings, not the Wave Synth page\'s, so the page cannot '
+                                'show them.' % mode.name)
+            return
+        v = W.validate(e['voice'])
+        self.source_name, self.source_voice, self.voice_path = mode.name, dict(v), None
+        self.live_guid = mode.mode_guid
+        self.load_voice_settings(v)
+        self.app.set_status('editing %s: Live in MS Agent… stores your changes in it' % mode.name)
+        self._voice_changed()
+
+    def live_in_agent(self) -> None:
+        """The voice live in MS Agent: a Fantasia X voice on the Effects page (added, or the one it came from
+        updated), shown there with what is left to do."""
+        from ... import fantasiax as FX
+        voice = self.read_voice()
+        eff = self.app.page('effects')
+        m = eff.add_wavesynth_voice(voice, self.live_name(), self.live_guid)
+        if m is None:
+            return
+        self.live_guid = m.mode_guid
+        self.source_name, self.source_voice, self.voice_path = m.name, dict(voice), None
+        self._update_states()
+        self.app.show_page('effects')
+        notes = []
+        why = FX.wavesynth_reader_problem(m.base)
+        if why:
+            notes.append(why[0].upper() + why[1:] + '.')
+        try:
+            dll = FX.dll_path(build=False)
+            if dll and not FX.dll_info(dll)['wavesynth']:
+                notes.append('%s is older than the Wave Synth: rebuild it (tools\\fantasiax\\build.cmd) before you '
+                             'write the install scripts.' % dll)
+        except (VoiceForgeError, OSError):
+            pass
+        steps = ('%s is on the Fantasia X voices list. To use it in MS Agent: ▶ Preview voice (through FantasiaX.dll, '
+                 'nothing installed), Save FantasiaX.json, Write install scripts…, then run Install-FantasiaX.ps1 '
+                 'once as administrator. Characters use it by its TTSModeID %s.' % (m.name, m.mode_guid))
+        try:
+            inst = FX.installed()
+            if inst and inst.get('dll') and os.path.isfile(inst['dll']) and not FX.dll_info(inst['dll'])['wavesynth']:
+                steps += ' The installed Fantasia X is older than the Wave Synth: the install script replaces it.'
+        except (VoiceForgeError, OSError):
+            pass
+        if notes:
+            self.app.show_error(steps + '\n\n' + '\n'.join(notes), title='Live in MS Agent')
+        self.app.set_status(steps)
 
     def speak_in_agent(self) -> None:
         from .effects import agent_available

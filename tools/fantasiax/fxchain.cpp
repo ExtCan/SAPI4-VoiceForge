@@ -9,6 +9,7 @@
 
 #ifdef FX_HAVE_FXDSP
 #include "fxdsp/fxdsp.h"          // its own extern "C" guard
+#include "fxdsp/wsdsp.h"
 static_assert(FX_EV_MARK == FXEV_MARK && FX_EV_TEXT == FXEV_TEXT, "event codes must match fxdsp.h");
 #endif
 
@@ -101,6 +102,13 @@ bool Param(const fxjson::Value &e, const char *key, double *out) {
 
 bool IsBuiltin(const std::string &n) { return n == "passthrough" || n == "latency_test" || n == "gain"; }
 
+bool HasWaveSynth(const fxjson::Value &v) {
+    if (!v.isArr()) return false;
+    for (auto &e : v.a)
+        if (e.isObj() && EffectName(e) == "wavesynth") return true;
+    return false;
+}
+
 #ifdef FX_HAVE_FXDSP
 class DspChain : public FxChain {
 public:
@@ -125,6 +133,76 @@ public:
         return false;
     }
 };
+
+// The Wave Synth: each utterance is spoken again from the reader's phones (Fantasia X's segment source),
+// with the reader's timing, at the stream's rate. When the phones are not known, the utterance is the
+// reader's own audio (Note() says why).
+class WsChain : public FxChain {
+public:
+    ws_voice *v;
+    int sr;
+    FxSegmentSource src = nullptr;
+    void *ctx = nullptr;
+    bool dry = false;                  // the last utterance is the reader's own audio
+    std::vector<int16_t> dryPcm;
+    long long outLen = 0;
+    std::string note;
+    double pitch0;                     // the voice's own pitch (its 'pitch' setting)
+    WsChain(ws_voice *voice, int rate) : v(voice), sr(rate), pitch0(ws_voice_pitch(voice)) {}
+    ~WsChain() override { ws_destroy(v); }
+    int Latency() const override { return 0; }
+    void Process(const int16_t *in, int n, int16_t *out) override { if (out != in) memcpy(out, in, (size_t)n * sizeof(int16_t)); }
+    void Event(int, long long, const char *) override {}
+    int Flush(int16_t *, int) override { return 0; }
+    void Reset() override {}
+    const char *Backend() const override { return "wavesynth"; }
+    bool IsUtterance() const override { return true; }
+    bool NeedsSegments() const override { return true; }
+    void SetSegmentSource(FxSegmentSource fn, void *c) override { src = fn; ctx = c; }
+    std::string Note() const override { return note; }
+    // voiceforge.wavesynth.native.live_pitch: the pitch times the ratio, within the page's 40..400 Hz (or at
+    // the voice's own pitch, if that lies outside)
+    double SetPitchScale(double k) override {
+        double lo = pitch0 < 40.0 ? pitch0 : 40.0, hi = pitch0 > 400.0 ? pitch0 : 400.0, p = pitch0 * k;
+        if (!(k > 0)) p = pitch0;
+        p = p < lo ? lo : p > hi ? hi : p;
+        ws_set_pitch(v, p);
+        return p;
+    }
+    long long Utterance(const int16_t *in, long long n) override {
+        note.clear();
+        dry = false;
+        dryPcm.clear();
+        outLen = 0;
+        if (n <= 0) return 0;                       // the reader said nothing: neither does the Wave Synth
+        std::vector<unsigned char> recs;
+        std::vector<int> nout;
+        std::string why;
+        if (!src) why = "the reader's phones cannot be heard";
+        else if (src(ctx, n, recs, nout, why)) {
+            long long m = ws_render_segments(v, recs.data(), nout.data(), (int)nout.size(), sr, sr);
+            if (m >= 0) { outLen = m; return m; }
+            const char *e = fx_last_error();
+            why = std::string("the Wave Synth failed: ") + (e && *e ? e : "unknown error");
+        }
+        note = why + "; this line is spoken with the reader's own voice";
+        try { dryPcm.assign(in, in + n); } catch (...) { return -1; }
+        dry = true;
+        outLen = n;
+        return n;
+    }
+    long long Read(long long from, int16_t *out, long long max) override {
+        if (!dry) return ws_read(v, from, out, max);
+        if (from < 0 || from >= outLen || max <= 0) return 0;
+        long long k = std::min(max, outLen - from);
+        memcpy(out, dryPcm.data() + from, (size_t)k * sizeof(int16_t));
+        return k;
+    }
+    long long MapPos(long long pos) const override {
+        if (dry || outLen == 0) return pos < 0 ? 0 : pos > outLen ? outLen : pos;
+        return ws_map_pos(v, pos);
+    }
+};
 #endif
 
 }  // namespace
@@ -144,6 +222,30 @@ FxChain *FxChainCreate(int sr, const std::string &json, unsigned seed, std::stri
         std::string n = EffectName(e);
         if (n.empty()) { err = "a chain element has no \"effect\" name"; return nullptr; }
         if (!IsBuiltin(n)) allBuiltin = false;
+    }
+    if (HasWaveSynth(v)) {
+#ifdef FX_HAVE_FXDSP
+        if (v.a.size() != 1) { err = "the Wave Synth must be the only element of its chain"; return nullptr; }
+        const fxjson::Value &e = v.a[0];
+        const fxjson::Value *st = e.get("settings");
+        std::string settings = (st && st->t != fxjson::Value::Null) ? json.substr(st->begin, st->end - st->begin) : std::string("{}");
+        double x = 7;                               // voiceforge.wavesynth.SEED: the page's sound
+        const fxjson::Value *sd = e.get("seed");
+        if (sd && sd->t != fxjson::Value::Null) {
+            if (!sd->isNum() || sd->n < 0 || sd->n > 4294967295.0 || sd->n != floor(sd->n)) { err = "wavesynth \"seed\" must be a whole number 0..4294967295"; return nullptr; }
+            x = sd->n;
+        }
+        ws_voice *wv = ws_create(settings.c_str(), (unsigned)x);
+        if (!wv) {
+            const char *m = fx_last_error();
+            err = std::string("the Wave Synth settings: ") + (m && *m ? m : "not valid");
+            return nullptr;
+        }
+        return new WsChain(wv, sr);
+#else
+        err = "this FantasiaX.dll was built without the effect library, so it has no Wave Synth";
+        return nullptr;
+#endif
     }
     if (allBuiltin) {
         auto c = std::make_unique<BuiltinChain>();
@@ -185,10 +287,15 @@ bool FxChainIsEmpty(const std::string &json) {
     return v.isArr() && v.a.empty();
 }
 
+bool FxChainIsWaveSynth(const std::string &json) {
+    fxjson::Value v; std::string err;
+    return fxjson::Parse(json, v, err) && HasWaveSynth(v);
+}
+
 // The literal doubles as a marker that voiceforge.fantasiax.dll_info() finds in the binary.
 const char *FxChainBackends() {
 #ifdef FX_HAVE_FXDSP
-    return "FantasiaX-backends: builtin+fxdsp";
+    return "FantasiaX-backends: builtin+fxdsp+wavesynth";
 #else
     return "FantasiaX-backends: builtin";
 #endif

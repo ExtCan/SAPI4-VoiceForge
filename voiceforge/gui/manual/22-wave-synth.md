@@ -11,6 +11,7 @@ A Microsoft voice reads the text (**Read by**: Sam, Mary or Mike). It decides wh
 3. Type the **Text** and press **▶ Speak**.
 4. Change something on the **Toolbox** tabs. You hear the change at once: the line is made again and played (**Play each change**, next to **▶ Speak**). The reading is kept, so this is quick.
 5. Keep the result: **Save WAV…**, **Export LWV…** (MS Agent lip-sync) or **Speak in MS Agent**. **Save voice…** keeps the voice itself.
+6. To have MS Agent characters speak every line with the voice, press **Live in MS Agent…** (see [Live in MS Agent](#live-in-ms-agent)).
 
 ## The presets
 
@@ -111,7 +112,30 @@ A voice says a line the same way every time. The random tools (drift, shaky voic
 
 These three make the line again first if the text or the voice changed since it was last made.
 
-**Live in MS Agent:** not yet. For a character to speak any text a program gives it, with a Wave Synth voice, MS Agent needs the Wave Synth as an engine of its own, and that is not built yet. Until then, use **Export LWV…** or **Speak in MS Agent**. Every tool keeps the timing of the line, so the lip-sync stays right.
+## Live in MS Agent
+
+With **Live in MS Agent…** the voice becomes a voice of its own for MS Agent and every other SAPI 4 program. A character then speaks every line it is given with it, not only the lines you export. It works through [Fantasia X](effects-and-fantasia-x#fantasia-x-voices), VoiceForge's own speech engine: Sam, Mary or Mike reads each line, and the Wave Synth speaks it, as on this page.
+
+1. Set up the voice and press **Live in MS Agent…** in the bar at the bottom.
+2. The **Effects & Fantasia X** page opens on **2 Fantasia X voices**, with the voice added and selected: **Wave Synth: Robot (Sam)**, for example, with its **TTSModeID**. The status line says what is left to do.
+3. **▶ Preview voice** speaks the line of tab 1 with it through `FantasiaX.dll`, without installing anything.
+4. Press **Save FantasiaX.json**, then **Write install scripts…**, and run `Install-FantasiaX.ps1` once as administrator.
+5. Give a character the voice's TTSModeID, as for any Fantasia X voice: the box under **Use in MS Agent** shows a script, and **Test in MS Agent** lets the character say the line.
+
+To change the voice later, select it on **2 Fantasia X voices** and press **Edit its chain**. This page opens with its settings. Change them and press **Live in MS Agent…** again: the same voice gets the changes, and its name and TTSModeID stay, so characters keep it. If you pick another reader under **Read by**, the reader's name in the voice's name changes with it. Then save and install again. **Live in MS Agent…** after picking a preset or opening a voice file adds a new voice instead.
+
+What you get live:
+
+- **The same sound as on this page**, line for line, with every preset and tool. (The Vocoder can differ by a step or two out of 32,767, which you cannot hear.)
+- **The character's mouth follows the words**, and bookmarks in the text work.
+- **MS Agent's speed** for the character changes the reader's timing, as for any voice.
+- **MS Agent's pitch** for the character moves the voice by the same amount as it moves the reader. For example, pitch 150 for Sam (his own pitch is 100) makes the voice 1.5 times higher. The voice stays within the **Pitch** range, 40 to 400 Hz. This works even where the reader itself cannot go that far (Sam takes 50 to 200, Mary 120 to 300, Mike 60 to 200).
+- **Pitch tags** in the text work the same way, live and on this page:
+  - `\Pit=150\` before a line's first word sets the pitch of that line;
+  - a tag lasts into the next lines until another tag, and `\Rst\` goes back to the reader's own pitch;
+  - a tag in the middle of a line moves the rest of the line, and the voice's pitch for the whole line lies in between.
+
+It needs Microsoft Sam, Mary and Mike installed, in their 1999 version (`msttssyn.dll` 4.0.4.2512): Fantasia X listens to how that version reads. It also needs **Fantasia X 1.3.0** or newer, from this version of VoiceForge. When the installed Fantasia X is older, or the reader is another version, the button tells you. In MS Agent such a voice then speaks with the reader's own voice. If Fantasia X cannot follow a line's reading, that one line is spoken with the reader's own voice, and Fantasia X's log says why.
 
 ## The command line
 
@@ -124,6 +148,8 @@ voiceforge wavesynth settings
 ```
 
 `settings` lists every setting with its range, unit and help; `--set KEY=VALUE` changes one.
+
+For MS Agent, `voiceforge fantasiax add-wavesynth Robot` (or a `.wsv` file) does what **Live in MS Agent…** does; `voiceforge fantasiax install-script` then writes the install scripts.
 
 ## Good to know
 

@@ -37,12 +37,18 @@ SEED = 7
 
 def render(line: PhoneLine, voice: Optional[dict] = None, seed: int = SEED) -> Tuple[np.ndarray, int]:
     """16-bit PCM (numpy int16, mono) and its sample rate: ``line`` spoken by ``voice`` (settings; None: the
-    default voice)."""
+    default voice). Pitch tags in the line's text (``\\Pit=N\\``, ``\\Rst\\``) move the voice's pitch as far as
+    they move the reader's, as in MS Agent (:func:`voiceforge.wavesynth.native.line_pitch_ratio`)."""
     if not isinstance(line, PhoneLine):
         raise ValidationError('render needs a PhoneLine (got %s)' % type(line).__name__)
     if not line.phones or line.seconds <= 0:
         raise ValidationError('the line has nothing to say')
-    return render_settings(line, to_engine(validate(voice)), seed)
+    settings = to_engine(validate(voice))
+    from .native import line_pitch_ratio, live_pitch
+    ratio = line_pitch_ratio(line.text, line.reader)
+    if ratio != 1.0:
+        settings['pitch'] = live_pitch(float(settings['pitch']), ratio)
+    return render_settings(line, settings, seed)
 
 
 def read_line(text: str, voice: Optional[dict] = None, engine: str = 'auto') -> PhoneLine:

@@ -16,8 +16,10 @@ through with the chain's latency compensated. Format, protocol and how MS Agent 
 | `sapi4x.h` | Fantasia X's CLSID `{813483B3-15BB-4B55-8875-EC61C5BBED83}`, base CLSIDs, ANSI IIDs; includes `../sapi4render/sapi4.h` |
 | `FantasiaX.def`, `FantasiaX.rc` | exports, version resource |
 | `build.cmd` | MSVC x86 build |
-| `fxdsp/` | the effect library (builder D1): `fxdsp.h` + `fx_*.c`, compiled in by `build.cmd` |
+| `fxdsp/` | the effect library (builder D1): `fxdsp.h` + `fx_*.c`, compiled in by `build.cmd`; and the Wave Synth in C, `wsdsp.h` + `ws_*.c` (a port of `voiceforge/wavesynth/engine.py`) |
+| `wshook.h`, `wshook.cpp` | Wave Synth modes: the in-memory detour on msttssyn.dll's `BackEnd::Segment` that copies the reader's phones, and how each utterance's phones are found (sum of samples and bookmarks) |
 | `test/fxprobe.cpp`, `test/build_probe.cmd` | test client: enumeration semantics, multi-utterance, AudioReset, MS Agent's path through speech.dll |
+| `test/wshook_test.cpp` | how `wshook.cpp` picks an utterance's phones, on synthetic queues (no engine; built by `build_probe.cmd` as `wshook_test.exe`, run by CI and `tests/test_wavesynth_live.py`) |
 | `FantasiaX.json` | the starter set (20 modes, `voiceforge.fantasiax.STARTER_SET`); the DLL reads it when `FANTASIAX_CONFIG` is not set. Regenerate with `py -m voiceforge.fantasiax starter` |
 | `test/fx_matrix.py` | integration matrix: every effect and preset through the DLL on Sam/Mary/Mike/TruVoice vs `voiceforge.fx.apply`, event positions, lip-sync energy alignment, pass-through |
 
@@ -26,14 +28,17 @@ through with the chain's latency compensated. Format, protocol and how MS Agent 
 ```
 build.cmd                  -> FantasiaX.dll
 build.cmd FantasiaX_dev    -> FantasiaX_dev.dll (leaves a FantasiaX.dll that a program has loaded alone)
-test\build_probe.cmd       -> test\fxprobe.exe
+test\build_probe.cmd       -> test\fxprobe.exe and test\wshook_test.exe
 ```
 
 `build.cmd` prints `using the fxdsp effect library` when `fxdsp\fxdsp.h` and `fxdsp\*.c` exist and
 compiles every `fxdsp\*.c` (x86, `/MT /fp:precise`, the library's own flags: the parity with the
 numpy reference needs unfused IEEE arithmetic) into `obj\<name>\fxdsp\`. If that fails it says so
 and builds without fxdsp (then only `passthrough`, `latency_test` and `gain` run live).
-`voiceforge.fantasiax.dll_info()['fxdsp']` tells which one you have.
+`voiceforge.fantasiax.dll_info()['fxdsp']` tells which one you have, and `['wavesynth']` whether it has
+the Wave Synth modes (FantasiaX 1.3.0; they need the library too). `fxdsp\build.cmd` builds the same
+sources as a 64-bit `fxdsp64.dll` for the Python tests (`voiceforge.fx.native`,
+`voiceforge.wavesynth.native`).
 
 **Parity** with the numpy reference: the x86 build is sample-exact for every effect and preset except
 near-ties of "Robot monotone in A" (fx_matrix, 4 voices: 2 to 9 differing samples per sentence;
@@ -82,11 +87,13 @@ samples of 128).
 
 ```
 fxprobe enum  --engine-dll DLL --engine-clsid {G}
-fxprobe speak --engine-dll DLL --engine-clsid {G} --voice {MODE} --text-file a.txt --text-file b.txt [--reset-after N] --out prefix
+fxprobe speak --engine-dll DLL --engine-clsid {G} --voice {MODE} --text-file a.txt --text-file b.txt [--reset-after N] [--reset-after-ms T] --out prefix
 fxprobe agentsim --engine-dll FantasiaX.dll --engine-clsid {813483B3-...} --voice {MODE} --text-file a.txt [--sink custom|mm] [--speed N] [--pitch N]
 ```
 
-`agentsim` replays MS Agent 2.0's calls through speech.dll's own TTS enumerator. It registers the
+`--reset-after N` calls `AudioReset` after N mouth events of the first text, `--reset-after-ms T` T ms
+after its `TextData` (a whole-utterance chain, such as a Wave Synth mode, raises no mouth event
+while it is still making the line). `agentsim` replays MS Agent 2.0's calls through speech.dll's own TTS enumerator. It registers the
 engine's class object for its own process only (`CoRegisterClassObject`) and hooks speech.dll's
 `RegEnumValueA` import in its own process to list only the probed engine, so nothing is
 registered or written. `--sink mm` plays through the sound card (`MMAudioDest`), as Agent does.

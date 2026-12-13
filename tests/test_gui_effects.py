@@ -813,6 +813,34 @@ class TestFantasiaXInAgent(PageBase):
         self.assertIn('FantasiaX.json', msg)
         p.revert_config()
 
+    def test_wave_synth_voice_with_an_old_install(self):
+        """A Wave Synth voice that MS Agent speaks with its reader's own voice: said after the test."""
+        from voiceforge import fantasiax as fxx, wavesynth as W
+        from voiceforge.agent.msagent import SpeakResult
+        p = self.page
+        p._load_config()
+        m = p.add_wavesynth_voice(W.preset('Robot'), 'Robot')
+        self.assertEqual(p._mode().mode_guid, m.mode_guid)
+        ok = SpeakResult(ok=True, returncode=0, summary={'ok': True}, events=[], captures=[], stderr='')
+        inst = {'dll': os.path.join('fx', 'FantasiaX.dll'), 'config': os.path.join('fx', 'FantasiaX.json'),
+                'engine_value': 'x'}
+        for problem, reader in (('the installed Fantasia X (x) is older than the Wave Synth, so ...', ''),
+                                ('', 'msttssyn.dll is not the build of msttssyn.dll the Wave Synth knows'), ('', '')):
+            self.app.errors.clear()
+            with mock.patch.object(p, 'agent_state_now', return_value=(True, '')), \
+                    mock.patch.object(E, 'FX_installed', return_value=inst), \
+                    mock.patch.object(fxx, 'agent_problem', return_value=problem), \
+                    mock.patch.object(fxx, 'wavesynth_reader_problem', return_value=reader), \
+                    mock.patch('voiceforge.agent.msagent.speak', return_value=ok):
+                p.test_mode_in_agent()
+                self.pump()
+            if problem or reader:
+                self.assertEqual(len(self.app.errors), 1)
+                self.assertIn(' spoke, but ' + (problem or reader), self.app.errors[0]['message'])
+            else:
+                self.assertNoErrors()
+        p.revert_config()
+
 
 class TestSmallWindowLayout(PageBase):
     def test_new_voice_from_edited_chain_settles_at_1024x700(self):

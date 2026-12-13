@@ -76,7 +76,13 @@ jobs:
           call tools\agentspeak\build.cmd || exit /b 1
           call tools\fantasiax\fxdsp\build.cmd || exit /b 1
           call tools\fantasiax\build.cmd || exit /b 1
+          call tools\fantasiax\test\build_probe.cmd || exit /b 1
           call tools\launcher\build.cmd || exit /b 1
+
+      # how Fantasia X picks the Microsoft reader's phones for the Wave Synth (no engine needed)
+      - name: Wave Synth hook test
+        shell: cmd
+        run: tools\fantasiax\test\wshook_test.exe
 
       - uses: actions/upload-artifact@v4
         with:

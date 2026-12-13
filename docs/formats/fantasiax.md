@@ -86,6 +86,13 @@ UTF-8, an optional BOM is skipped.
   voice staged in another folder finds its kit again. The working file does not need `kit`;
   previews name the kit with an absolute path and the install with `kits\<file>` (section 4.3).
   The Effects page's fast and C previews give the same kit to `fx.apply_ex` / `native.apply_ex`.
+* **A Wave Synth mode** (FantasiaX 1.3.0; section 3.7) has the chain
+  `[{"effect": "wavesynth", "settings": {...}, "seed": 7, "voice": {...}}]`, nothing else in it.
+  `settings` are the Wave Synth's engine settings (`voiceforge.wavesynth.to_engine`), which the DLL
+  reads; `seed` (0..4294967295, default 7) its randomness; `voice` the Wave Synth page's settings,
+  which VoiceForge keeps to open the voice again (the DLL ignores it, and VoiceForge makes
+  `settings` from it again on every save). `base.kind` must be `msttssyn` (Sam, Mary, Mike or a
+  private copy): another base skips the mode.
 * Invalid modes are skipped (and logged); a duplicate `mode_guid` keeps the first.
   `voiceforge.fantasiax.FantasiaXConfig.problems()` reports everything the DLL would skip, plus
   effect parameters outside their (extreme) range.
@@ -193,6 +200,45 @@ offline renders. Whole-utterance chains get the text of their own utterance: `Te
 text (FIFO, at most 64; removed again when the base engine refuses the call; cleared by
 `AudioReset` and `Flush`), and `UnClaim` takes the oldest one. [C for the mechanism; the effect
 behaviour is D1's.]
+
+### 3.7 Wave Synth modes [C]
+
+A Wave Synth mode speaks each utterance of its reader with the Wave Synth (`docs/WAVESYNTH.md`):
+`tools/fantasiax/fxdsp/ws_*.c` (wsdsp.h), a C port of `voiceforge/wavesynth/engine.py`, and
+`tools/fantasiax/wshook.cpp`.
+
+* **The reader's phones.** At `Select` of a Wave Synth mode, Fantasia X puts a detour on
+  `BackEnd::Segment` of the reader's `msttssyn.dll` (0x63681cb2 in 4.0.4.2512: TimeDateStamp
+  0x369BD86F, SizeOfImage 0xD2000; any other build, or code another program changed, is left
+  alone). It is patched in memory, never on disk, once per process. The detour copies every synthesis
+  segment record (0x50 bytes: name, unit, duration, pitch and amplitude points; docs/formats/sapi4.md)
+  and the number of samples it became, then runs the engine's own code. The reader's PCM and timing
+  are unchanged, also for other programs in the process. Records are kept per engine object
+  (BackEnd), only while a Wave Synth mode is alive, with a cap per queue.
+* **Which records belong to the utterance.** The mode is a whole-utterance chain (section 3.4). At
+  `UnClaim` the proxy takes the run of records whose sample counts add up to the utterance's length
+  exactly, and whose boundaries carry every bookmark the engine placed in it (one per phone and
+  silence, plus `\Mrk\`). The sum alone is not enough: after `AudioReset` the engine finishes the
+  stopped line in the background, and a run from its end into the next line can add up to the next
+  line's length. Older records are dropped. Which queue belongs to which proxy is learned on its
+  first utterance. `Flush` forgets the proxy's queue.
+* **The sound.** `ws_render_segments(voice, records, counts, 22050, 22050)` speaks the run with the
+  reader's timing; each held bookmark goes to `ws_map_pos(input position)`, so `Visual`,
+  `WordPosition` and `BookMark` stay with the words. The PCM equals numpy's
+  `voiceforge.wavesynth.native.live_render` of the same records (the vocoder within 2 LSB).
+* **Pitch.** The central reads the reader's own pitch (`ITTSAttributesW::PitchGet`) when it is made.
+  `PitchSet` through `ITTSAttributesW` or `ITTSAttributesA` (MS Agent's pitch for the character; slot 4
+  of a delegate vtable) is forwarded and remembered, also when the reader refuses the value.
+  `TextData` with `TTSDATAFLAG_TAGGED` follows `\Pit=N\` and `\Rst\` (TagPitch: a tag lasts into
+  later texts; the line's pitch is the log-scale average over its spoken characters, to 1/1000 Hz)
+  and queues the line's pitch over the reader's own with the text. At `UnClaim` the chain's pitch
+  becomes the voice's pitch times that ratio, within 40..400 Hz (`ws_set_pitch`;
+  `voiceforge.wavesynth.native.live_pitch` and `tag_pitch` are the Python twins).
+* **When the phones are not known** (another build, no run that fits, the DLL built without the
+  effect library), the utterance is the reader's own audio, and the log says why. Closing the
+  proxy logs how many lines the Wave Synth spoke and how many fell back. The DLL's marker
+  `FantasiaX-backends: builtin+fxdsp+wavesynth` tells VoiceForge it has the Wave Synth
+  (`voiceforge.fantasiax.dll_info`).
 
 ### 3.6 Diagnostics
 
@@ -362,6 +408,7 @@ Text with `\Mrk \Pit \Pau \Spd \Vol` tags.
 | **FantasiaX 1.1.0 / fxdsp 1.1.0** (fractional pitch marks, time-weighted nearest octave, exact tracker sums; `tools/fantasiax/test/fx_matrix.py` + a starter-set run with the bundled `FantasiaX.json` read through `FANTASIAX_CONFIG`) | fx_matrix: 200/200 renders ok, 180 of 184 effect renders sample-exact, the other 4 are Robot monotone in A near-ties of the 32-bit CRT (3 to 9 samples of 1 LSB; TruVoice 2 samples of 128), all events at their dry positions. Starter set: 20 voices x 5 sentences (4 start with Ch/Sh/S), 100 live renders within the live tolerance (`voiceforge.fantasiax.live_parity_problem`: at most 0.1 % of samples, by 1 LSB or one bitcrush step; worst 0.031 %), events identical; 'Sam (Fantasia X: Robot monotone in A)' says 'Check the settings first.' on A2 (110 Hz; 1.0.0: 428 Hz) [C] |
 | phase 2, one central, three utterances, vibrato | each utterance equals `fx.apply()` of the dry utterance from a fresh chain (the chain is flushed at every `UnClaim`); all events identical to the dry engine [C] |
 | **FantasiaX 1.2.0: whole-utterance mode** (2026-12-06; the 12 emotion styles, `tests/test_fantasiax.py` `test_emotion_styles_live_on_*` and `test_utterances_on_one_central`, plus scratch runs through `fxprobe`) | Sam (22050 Hz) and TruVoice Male 1 (11025 Hz), each style with the voice's own kit: the PCM equals `fx.apply_ex()` of the dry line with the same kit within the live tolerance, and every Visual, WordPosition and BookMark lands at `map_pos` of its dry position. One central, three utterances with different texts: each utterance gets its own text; an `AudioReset` in the middle of the first leaves the next two exact. MS Agent's path (`fxprobe agentsim`): custom sink identical to `apply_ex` of the base on the same path; through the sound card (MMAudioDest) no stall, all events delivered, first sound about 0.16 s after `TextData` for a short line [C] |
+| **FantasiaX 1.3.0: Wave Synth modes** (2026-12-13; `tests/test_wavesynth_live.py`, `tools/fantasiax/test/wshook_test.exe`) | All 16 presets on Sam, four on Mary and Mike, MS Agent's path (`fxprobe agentsim`) at speeds 110/170/240 and pitches 70/150, and one central with several lines: the PCM equals numpy's `live_render` of the reader's own segments for the same text (vocoder: 3930 of 162656 samples by 1-2 LSB). Events at `ws_map_pos` of the reader's. `AudioReset` 0, 15, 60 and 200 ms into a long first line (44 timed runs during development): every later line is still the Wave Synth's, none falls back. Pitch tags across seven lines and `PitchSet` values the reader refuses: as `tag_pitch`/`live_pitch` say. The segment matching on synthetic queues, without an engine: 25 checks [C] |
 | build without the library | `build.cmd` falls back to a build without fxdsp (with a warning) if the library does not compile; checked with a broken and a stub library in a scratch copy [C] |
 
 Not verified here: the real MS Agent server with Fantasia X installed (that needs the
@@ -373,6 +420,8 @@ through speech.dll instead).
 ## 7. Limitations
 
 * Word/phone/syllable events reach the chain only as unlabeled `mark` events (section 3.5).
+* Wave Synth modes need `msttssyn.dll` 4.0.4.2512; with any other build they speak with the reader's
+  own voice. Only one copy of msttssyn.dll per process is patched.
 * An effect chain on an engine whose format is not 16-bit mono PCM is bypassed (none of the
   original engines produces another format).
 * A mode is hidden when its base engine is not installed; re-enumerating (restarting the client)

@@ -273,6 +273,117 @@ class TestControls(PageBase):
         self.assertEqual(p.read_voice(), v)                 # nothing changed
 
 
+class TestLiveInAgent(PageBase):
+    """Live in MS Agent…: the voice becomes a Fantasia X voice on the Effects page, and back."""
+    def setUp(self):
+        super().setUp()
+        from voiceforge import fantasiax as fxx
+        self.fxx = fxx
+        self.eff = self.app.page('effects')
+        cfg = fxx.FantasiaXConfig()
+        cfg.path = os.path.join(self.tmp, 'FantasiaX.json')
+        self.eff._load_config(cfg)
+        for name, value in (('dll_path', None), ('wavesynth_reader_problem', '')):
+            patch = mock.patch.object(fxx, name, return_value=value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_add_update_and_edit(self):
+        p, eff = self.page, self.eff
+        p.use_preset('Robot')
+        p.live_in_agent()
+        self.assertNoErrors()
+        self.assertEqual(self.app.current_page, 'effects')
+        self.assertEqual(str(eff.notebook.select()), str(eff.tab_modes))
+        self.assertTrue(eff.cfg_dirty)
+        [m] = eff.cfg.modes
+        self.assertEqual(m.name, 'Wave Synth: Robot (Sam)')
+        self.assertEqual(m.chain, self.fxx.wavesynth_chain(W.preset('Robot')))
+        self.assertEqual(eff._mode().mode_guid, m.mode_guid)                 # selected in the list
+        self.assertEqual(p.live_guid, m.mode_guid)
+        self.assertIn('Install-FantasiaX.ps1', self.app.status_var.get())
+        self.assertIn(m.mode_guid, self.app.status_var.get())
+        self.assertIn('Wave Synth voice', eff.mode_tree.item(eff.mode_tree.selection()[0], 'values'))
+        # changed: the same voice (name, TTSModeID) gets the new settings
+        self.app.show_page('wavesynth')
+        p.widgets['pitch'].set(150.0, notify=True)
+        p.live_in_agent()
+        [m2] = eff.cfg.modes
+        self.assertEqual((m2.name, m2.mode_guid), (m.name, m.mode_guid))
+        self.assertEqual(m2.chain[0]['voice']['pitch'], 150.0)
+        self.assertEqual(m2.chain[0]['settings']['pitch'], 150.0)
+        self.assertIn('read by Sam', m2.description)
+        # another reader: its name, gender and reader follow; still the same TTSModeID
+        p.vars['reader'].set(P.choice_labels(W.PARAM['reader'])[1])
+        p._changed('reader')
+        self.assertEqual(p.read_voice()['reader'], 'mary')
+        p.live_in_agent()
+        [m3] = eff.cfg.modes
+        self.assertEqual((m3.name, m3.mode_guid, m3.gender), ('Wave Synth: Robot (Mary)', m.mode_guid, 1))
+        self.assertEqual(m3.base.mode_guid, self.fxx.stock_base('mary')['mode_guid'])
+        self.assertIn('read by Mary', m3.description)
+        self.assertEqual(eff.cfg.problems(), [])
+        # Edit its chain on the Effects page opens it here
+        p.use_preset('Classic')
+        self.assertIsNone(p.live_guid)
+        self.app.show_page('effects')
+        eff.edit_mode_chain()
+        self.assertEqual(self.app.current_page, 'wavesynth')
+        self.assertEqual(p.live_guid, m.mode_guid)
+        self.assertEqual(p.read_voice(), m3.chain[0]['voice'])
+        self.assertEqual(p.source_name, m3.name)
+        self.assertIn(m3.name, p._live_tip() + self.app.status_var.get())
+        # a preset is a new voice; changed, it is "custom"
+        p.use_preset('Classic')
+        p.widgets['speed'].set(130, notify=True)
+        self.assertEqual(p.live_name(), 'Classic custom')
+        p.live_in_agent()
+        self.assertEqual([x.name for x in eff.cfg.modes], ['Wave Synth: Robot (Mary)', 'Wave Synth: Classic custom (Sam)'])
+        # removed from the list, made live again: its name is kept, a new TTSModeID
+        guid = p.live_guid
+        eff.cfg.remove_mode(guid)
+        p.live_in_agent()
+        self.assertEqual(eff.cfg.modes[-1].name, 'Wave Synth: Classic custom (Sam)')
+        self.assertNoErrors()
+
+    def test_what_is_left_to_do(self):
+        """An old FantasiaX.dll or another build of the reader: said at once."""
+        old = os.path.join(self.tmp, 'old', 'FantasiaX.dll')
+        os.makedirs(os.path.dirname(old), exist_ok=True)
+        with open(old, 'wb') as f:
+            f.write(b'MZ fake FantasiaX-backends: builtin+fxdsp\0')
+        self.page.use_preset('Toy')
+        with mock.patch.object(self.fxx, 'dll_path', return_value=old), \
+                mock.patch.object(self.fxx, 'wavesynth_reader_problem',
+                                  return_value='msttssyn.dll is not the build of msttssyn.dll the Wave Synth reads'):
+            self.page.live_in_agent()
+        [e] = self.app.errors
+        self.assertIn('older than the Wave Synth', e['message'])
+        self.assertIn('Msttssyn.dll is not the build', e['message'])
+        self.assertIn('Install-FantasiaX.ps1', e['message'])
+        self.assertEqual(len(self.eff.cfg.modes), 1)                          # added all the same
+        # an installed Fantasia X without the Wave Synth: the status says the install replaces it
+        self.app.errors.clear()
+        self.page.use_preset('Chip')
+        inst = {'dll': old, 'config': os.path.join(self.tmp, 'old', 'FantasiaX.json'), 'engine_value': 'x'}
+        with mock.patch.object(self.fxx, 'installed', return_value=inst):
+            self.page.live_in_agent()
+        self.assertNoErrors()
+        self.assertIn('the install script replaces it', self.app.status_var.get())
+
+    def test_engine_settings_only(self):
+        """A chain written by hand with only the engine's settings: said, nothing changes."""
+        m = self.fxx.FantasiaXMode.from_dict({'mode_guid': '{11111111-2222-3333-4444-555555555555}', 'name': 'Hand',
+                                              'base': {'kind': 'msttssyn', 'mode_guid': self.fxx.stock_base('sam')['mode_guid']},
+                                              'chain': [{'effect': 'wavesynth', 'settings': {'pitch': 120.0}}]})
+        v = self.page.read_voice()
+        self.page.open_live_voice(m)
+        self.assertEqual(len(self.app.errors), 1)
+        self.assertIn('engine', self.app.errors[0]['message'])
+        self.assertEqual(self.page.read_voice(), v)
+        self.assertIsNone(self.page.live_guid)
+
+
 class TestSpeaking(PageBase):
     def test_speak_export_and_ms_agent(self):
         p = self.page

@@ -10,9 +10,11 @@
 //       every mode (Next with pceltFetched = NULL, as speech.dll calls it), Next(3) batching, Skip,
 //       Clone, ITTSFindW::Find for each mode's language + gender, QI of a selected central
 //   fxprobe speak --engine-dll DLL --engine-clsid {G} --voice {MODE} --out PREFIX
-//                 --text-file T1 [--text-file T2 ...] [--reset-after N]
+//                 --text-file T1 [--text-file T2 ...] [--reset-after N] [--reset-after-ms T]
 //       one central, the texts spoken one after the other (PREFIX<i>.pcm = raw 16-bit PCM of
-//       utterance i); --reset-after N calls AudioReset after N Visual events of the first text.
+//       utterance i); --reset-after N calls AudioReset after N Visual events of the first text,
+//       --reset-after-ms T calls it T ms after the first text's TextData (with a small T, while the
+//       engine is still making that line: a whole-utterance chain raises no Visual event before).
 //       Events: [utt, src, type, qTimeStamp, bm_pos (-1 unless raised inside a bookmark
 //       delivery), data].
 //   fxprobe agentsim --engine-dll FantasiaX.dll --voice {MODE} --text-file T [--sink custom|mm]
@@ -312,7 +314,8 @@ static int CmdEnum(ITTSEnumW *e) {
     return 0;
 }
 
-static int CmdSpeak(ITTSEnumW *e, const GUID &mode, const std::vector<std::wstring> &texts, const std::wstring &out, int resetAfter) {
+static int CmdSpeak(ITTSEnumW *e, const GUID &mode, const std::vector<std::wstring> &texts, const std::wstring &out, int resetAfter,
+                    int resetAfterMs) {
     g_sink = new Sink();
     g_sink->pcm.resize(texts.size());
     ITTSCentralW *c = NULL;
@@ -334,7 +337,8 @@ static int CmdSpeak(ITTSEnumW *e, const GUID &mode, const std::vector<std::wstri
         MSG msg;
         while (GetTickCount() - t0 < 60000) {
             while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessage(&msg); }
-            if (u == 0 && resetAfter > 0 && !didReset && tn->visual - vis0 >= resetAfter) {
+            if (u == 0 && !didReset && ((resetAfter > 0 && tn->visual - vis0 >= resetAfter) ||
+                                        (resetAfterMs >= 0 && GetTickCount() - t0 >= (DWORD)resetAfterMs))) {
                 didReset = true;
                 HRESULT hrr = c->AudioReset();
                 Add("app", "AudioReset", -1, std::to_string((unsigned long)hrr));
@@ -531,10 +535,10 @@ static int CmdAgentSim(const std::wstring &dll, const GUID &clsid, const GUID &m
 }
 
 int wmain(int argc, wchar_t **argv) {
-    if (argc < 2) { fprintf(stderr, "usage: fxprobe enum|speak|agentsim --engine-dll DLL --engine-clsid {G} [--voice {G}] [--text-file T]... [--out PREFIX] [--reset-after N]\n"); return 1; }
+    if (argc < 2) { fprintf(stderr, "usage: fxprobe enum|speak|agentsim --engine-dll DLL --engine-clsid {G} [--voice {G}] [--text-file T]... [--out PREFIX] [--reset-after N] [--reset-after-ms T]\n"); return 1; }
     std::wstring cmd = argv[1], dll, out = L"fxprobe_";
     GUID clsid = CLSID_FantasiaX, mode = GUID_NULL;
-    std::vector<std::wstring> texts; int resetAfter = 0; long speed = 0, pitch = 0; std::wstring sinkKind = L"custom";
+    std::vector<std::wstring> texts; int resetAfter = 0, resetAfterMs = -1; long speed = 0, pitch = 0; std::wstring sinkKind = L"custom";
     for (int i = 2; i < argc; i++) {
         std::wstring a = argv[i];
         auto need = [&]() -> std::wstring { if (i + 1 >= argc) Die("missing value"); return argv[++i]; };
@@ -544,6 +548,7 @@ int wmain(int argc, wchar_t **argv) {
         else if (a == L"--text-file") texts.push_back(ReadText(need()));
         else if (a == L"--out") out = need();
         else if (a == L"--reset-after") resetAfter = _wtoi(need().c_str());
+        else if (a == L"--reset-after-ms") resetAfterMs = _wtoi(need().c_str());
         else if (a == L"--sink") sinkKind = need();
         else if (a == L"--speed") speed = _wtol(need().c_str());
         else if (a == L"--pitch") pitch = _wtol(need().c_str());
@@ -559,7 +564,7 @@ int wmain(int argc, wchar_t **argv) {
         rc = CmdAgentSim(dll, clsid, mode, texts[0], sinkKind, speed, pitch, out);
     } else {
         ITTSEnumW *e = OpenEnum(dll, clsid);
-        rc = cmd == L"enum" ? CmdEnum(e) : CmdSpeak(e, mode, texts, out, resetAfter);
+        rc = cmd == L"enum" ? CmdEnum(e) : CmdSpeak(e, mode, texts, out, resetAfter, resetAfterMs);
     }
     fflush(stdout);
     TerminateProcess(GetCurrentProcess(), rc);   // 1990s engines may crash in DLL_PROCESS_DETACH

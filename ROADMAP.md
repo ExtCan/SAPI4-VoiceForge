@@ -255,9 +255,14 @@ the user, who judges them by ear before the rest is built. Measurements alone ar
      * LWV export and Speak in MS Agent with lip-sync.
 
      The package gives exactly the approved prototype's samples (all presets, 25 tool settings).
-   * **Still to do:** the live SAPI 4 engine for MS Agent. It will be a 32-bit DLL that lets the
-     Microsoft engine read the text, replaces the sound with the Wave Synth's and keeps the timing.
-     The DSP has to be ported to C, and the install script is the user's to run.
+   * **Live in MS Agent: built 13 December, not released yet.** The Wave Synth is ported to C
+     (`tools/fantasiax/fxdsp/ws_*.c`) and runs inside Fantasia X 1.3.0 as Wave Synth voices. The
+     reader (Sam, Mary or Mike) reads; Fantasia X copies its phones (`tools/fantasiax/wshook.cpp`,
+     in memory) and the Wave Synth speaks them with the reader's timing, so lip-sync works. Every
+     preset sounds as on the page, sample for sample; the vocoder is within 2 of 32768. MS Agent's
+     speed and pitch and `\Pit\` tags work. **Live in MS Agent…** on the page, or `voiceforge
+     fantasiax add-wavesynth`, adds a voice. The install script is the user's to run, as for every
+     Fantasia X voice.
 8. **Smoother phoneme loops**, as an option such as a smoothness slider, not a fixed change.
    **Done, not released yet** (CHANGELOG.md, [Unreleased], Added). The user listened to the
    prototype's samples on 13 December: "you can hardly hear the loop"; 25 and 50 both sounded
