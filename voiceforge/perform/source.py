@@ -561,7 +561,8 @@ class SourceTimeline(Timeline):
         """Samples per sound: a sound keeps its recorded length until an edit changes its duration."""
         return [self._out_len(i) for i in range(len(self.phones))]
 
-    def phone_samples(self, i: int, inv: Any = None, long_phones: str = 'loop', whisper: Optional[bool] = None) -> int:
+    def phone_samples(self, i: int, inv: Any = None, long_phones: str = 'loop', whisper: Optional[bool] = None,
+                      smoothness: Any = None) -> int:
         return self._out_len(i)
 
     def _loopable(self, i: int) -> bool:
@@ -620,8 +621,9 @@ class SourceTimeline(Timeline):
             r = np.where(den > 0, num / np.where(den > 0, den, 1.0), 1.0)
         return np.nan_to_num(r, nan=1.0, posinf=1.0, neginf=1.0)
 
-    def render(self, long_phones: str = 'loop') -> Tuple[np.ndarray, int]:
-        """The edited line: ``(int16 PCM, sample rate)`` (module docstring). ``long_phones`` is ignored."""
+    def render(self, long_phones: str = 'loop', smoothness: Any = None) -> Tuple[np.ndarray, int]:
+        """The edited line: ``(int16 PCM, sample rate)`` (module docstring). ``long_phones`` and ``smoothness``
+        are ignored (no units loop here)."""
         src = self.source_pcm()
         sr = self.sample_rate
         lengths = self.phone_lengths()

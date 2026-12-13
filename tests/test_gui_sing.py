@@ -398,12 +398,24 @@ class TestLyricsAndRender(PageBase):
         p.fit_var.set(S.FIT_CHOICES[0][1])
         p._fit_changed()
         self.assertIn('disabled', p.semi_box.state())
+        # round 4, item 8: Smoothness is a slider of the exact path (Microsoft voices); other paths grey it out
+        sm = p.sliders['smoothness']
+        self.assertEqual(p.params()['smoothness'], 50.0)
+        self.assertTrue(sm.enabled)
+        p.engine_var.set(S.ENGINE_LABELS['engine'][0])
+        p._update_exact_only()
+        self.assertFalse(sm.enabled)
+        p.engine_var.set(S.ENGINE_LABELS['auto'][0])
+        p._update_exact_only()
+        self.assertTrue(sm.enabled)
         tv = [k for k in keys if k.startswith('truvoice:')]
         if tv:
             p._ranges[tv[0]] = dict(rng, low_name='C#2', high_name='C#4')
             p.set_voice(tv[0])
             self.assertEqual(p.engine_box.cget('values'), tuple(S.ENGINE_LABELS[k][0] for k in ('auto', 'psola')))
+            self.assertFalse(sm.enabled)
         p.set_voice('ms:stock:mary')
+        self.assertTrue(sm.enabled)
         self.assertNoErrors()
 
     def test_render_exports_and_agent(self):

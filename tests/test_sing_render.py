@@ -214,11 +214,11 @@ class MicrosoftExact(unittest.TestCase):
         rows = [(r['name'], r['onset_ms'], r['onset_method']) for r in rep['notes'] if r['onset_ms'] is not None]
         for _, ms, how in rows:
             self.assertLessEqual(abs(ms), 20.0 if how == 'pitch' else 70.0, '%s %s: %s' % (name, mel_name, rows))
-        # bit-exact: the segments are the whole story
-        from voiceforge.ms.synth import Synthesizer
-        self.assertTrue(np.array_equal(Synthesizer(v).render_pcm(tl.segments), pcm))
+        # bit-exact: the segments (and the smooth walks held notes are cut from) are the whole story
+        self.assertTrue(np.array_equal(tl.synthesizer(v).render_pcm(tl.segments), pcm))
         # every segment within the back end's stretch limit (voiced x3, unvoiced x2)
         ctx = R._MSContext(v)
+        ctx.virtual = {uid: tl.unit_periods(v, uid) for uid in tl.walks}
         for s in tl.segments:
             if s.unit:
                 self.assertLessEqual(ctx.predict_len(s), ctx.max_len(s.unit, min(s.f0)) + 1)
@@ -251,14 +251,30 @@ class MicrosoftExact(unittest.TestCase):
         self.assertEqual(tl.melody.notes[0].pitch, 48)
 
     def test_long_notes_chain_units(self):
+        from voiceforge.ms.smoothloop import VIRTUAL_BASE
+        from voiceforge.ms.synth import Synthesizer
         v = ms_voice('sam')
         mel = parse_notation('T=60 C3/1 G2/2. A2/4 C3/1', title='long')          # 4 s and 3 s notes
-        pcm, sr, tl = R.render(v, mel, transpose=0)                                # "ah"
-        rep = R.verify(pcm, sr, tl)
-        self.assertLessEqual(rep['max_abs_cents'], 10.0, rep['notes'])
-        self.assertLessEqual(rep['max_abs_onset_ms'] or 0.0, 20.0)
-        self.assertGreater(len([s for s in tl.segments if s.unit]), 12)          # chained sustain units
-        self.assertAlmostEqual(tl.notes[-1]['vowel_end'] - tl.notes[-1]['vowel_start'], 4.0, delta=0.05)
+        for smooth in (0, 50):
+            pcm, sr, tl = R.render(v, mel, transpose=0, smoothness=smooth)       # "ah"
+            rep = R.verify(pcm, sr, tl)
+            self.assertLessEqual(rep['max_abs_cents'], 10.0, rep['notes'])
+            self.assertLessEqual(rep['max_abs_onset_ms'] or 0.0, 20.0)
+            self.assertGreater(len([s for s in tl.segments if s.unit]), 12)      # chained sustain segments
+            self.assertAlmostEqual(tl.notes[-1]['vowel_end'] - tl.notes[-1]['vowel_start'], 4.0, delta=0.05)
+            pieces = [s.unit for s in tl.segments if s.unit >= VIRTUAL_BASE]
+            if smooth:
+                # round 4, item 8: a held note is one smooth walk over its sustain unit, cut into the segments
+                self.assertGreater(len(pieces), 12)
+                self.assertEqual(sorted(pieces), sorted(tl.walks))
+                self.assertLessEqual(len({id(tl.walks[u]["walk"]) for u in pieces}), len(tl.notes))  # a walk per note
+                self.assertTrue(np.array_equal(tl.synthesizer(v).render_pcm(tl.segments), pcm))
+                d = json.loads(tl.to_json())
+                self.assertEqual(len(d['walks']), len(pieces))
+            else:
+                # smoothness 0 is the singer of 1.2.0: copies of the sustain unit, re-rendered by the plain back end
+                self.assertEqual(pieces, [])
+                self.assertTrue(np.array_equal(Synthesizer(v).render_pcm(tl.segments), pcm))
 
     def test_options(self):
         v = ms_voice('mary')

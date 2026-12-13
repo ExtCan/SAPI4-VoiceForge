@@ -6,7 +6,25 @@ All notable changes to VoiceForge are listed here. The format follows
 
 ## [Unreleased]
 
-The known issues of 1.0.0 are fixed, and three problems found on the way.
+Long sounds loop smoothly. The known issues of 1.0.0 are fixed, and three problems found on the way.
+
+### Added
+
+* **Smoothness: long sounds without the "o-o-o-o"** (Microsoft voices). A sound stretched past what
+  one recorded unit can hold used to be played as copies of the unit, and every copy started again
+  with the unit's own way in, so a long "o" came out as "o-o-o-o" and a long "ng" got little gaps.
+  Singing held long notes the same way and pulsed about five times a second with the default
+  vibrato. Now the sound is played once: its beginning and end stay as recorded, and in between
+  VoiceForge walks back and forth over the steadiest part of the recording, blending the tone and
+  the loudness, so there is no join to hear.
+  * **Smoothness** sliders, 0 to 100, in the Speech editor (next to **Long sounds**; saved with the
+    line) and on the Sing page. Low numbers keep more of the sound's own movement, high numbers
+    hold a shorter, steadier part. The default is 50.
+  * **0 is the old loop**, sample for sample, for those who like it as an effect. A line saved by
+    1.2.0 or earlier opens at 50.
+  * Command line: `voiceforge timeline make|edit|render ... --smoothness N` and
+    `voiceforge sing ... --smoothness N`.
+  * TruVoice and TTS3000 are not affected: they never looped.
 
 ### Fixed
 

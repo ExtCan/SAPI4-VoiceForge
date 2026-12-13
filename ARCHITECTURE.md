@@ -212,6 +212,11 @@ class Synthesizer:
 def render_unit(voice, unit_id, natural=True) -> np.ndarray  # int16 at natural prosody
 def to_pcm16(y) -> np.ndarray
 ```
+`voiceforge.ms.smoothloop` (ROADMAP E.8): a long sound held as one smooth walk over the steadiest
+frames of its unit instead of copies of the unit. `plan_walk(inv, unit, want, smoothness, seed)`
+gives a `Walk` (cheap: periods, LSFs and gains only); `walk_cache(inv, unit_cache, walk)` builds it
+as a virtual unit that `Synthesizer.add_unit(cache)` registers under an id from `VIRTUAL_BASE`. The
+Speech editor's timeline (`Timeline.smoothness`) and the singer (`smoothness` parameter) use it.
 `voiceforge.ms.frontend`: offline English text → phone sequence in the PhoneFile phone set, with
 stress (`AA1`, `AH0`) and word-boundary records ('#'). Contents:
 * normalisation: numbers, ordinals, currency, abbreviations, punctuation → phrase breaks;

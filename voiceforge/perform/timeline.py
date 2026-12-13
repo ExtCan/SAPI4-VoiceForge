@@ -21,10 +21,12 @@ unedited timeline sounds exactly like the engine, and every edit changes only wh
 
 Limits the back end imposes (ms-dsp.md 6.2): a voiced frame is used at most 3 times and an unvoiced
 one twice, so a phone stretched beyond about 3x its stored unit (the exact limit depends on the
-F0) comes out shorter. :meth:`render` then plays the unit several times in a row
-(``long_phones='loop'``, default) so the requested length is kept. Only that limit triggers a
-replay (:func:`frame_limit_loss` above 3 % of the phone); a phone that merely ends one pitch
-period early, as voiced phones do, is played once. Each segment has at most 5 F0 points;
+F0) comes out shorter. With ``long_phones='loop'`` (default) :meth:`render` keeps the requested
+length: at :attr:`Timeline.smoothness` above 0 (default :data:`SMOOTHNESS_DEFAULT`) the phone is
+played once as a smooth walk over the steadiest frames of its unit (:mod:`voiceforge.ms.smoothloop`,
+ROADMAP E.8); at 0 it is played as several copies of the unit in a row, the way of 1.2.0 and
+earlier. Only that limit triggers either (:func:`frame_limit_loss` above 3 % of the phone); a phone
+that merely ends one pitch period early, as voiced phones do, is played once. Each segment has at most 5 F0 points;
 :meth:`set_pitch_curve` resamples segments to up to 5 points. F0 values are whole Hz (signed
 16-bit in the engine record).
 
@@ -54,13 +56,15 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 import numpy as np
 
 from ..errors import EngineError, FormatError, ValidationError, VoiceForgeError
+from ..ms import smoothloop
+from ..ms.smoothloop import SMOOTHNESS_DEFAULT
 from ..ms.synth import Segment, Synthesizer, f32 as _sf32, ftol as _ftol, pitch_marks, to_pcm16
 
 log = logging.getLogger('voiceforge.perform.timeline')
 
 __all__ = ['Timeline', 'Phone', 'WordInfo', 'render', 'PARAMS', 'FORMAT', 'MAX_POINTS',
            'VOICED_STRETCH', 'UNVOICED_STRETCH', 'LOOP_TOLERANCE', 'frame_limit_loss', 'FrontEndDataMissing',
-           'offline_phones']
+           'offline_phones', 'SMOOTHNESS_DEFAULT']
 
 FORMAT = 'voiceforge.timeline/1'
 MAX_POINTS = 5               # F0 / amplitude points per segment (int n @0x18, arrays of 5)
@@ -90,6 +94,11 @@ PARAMS: Dict[str, Dict[str, Any]] = {
                        help='How drawn pitch-curve values are read: absolute Hz, a factor, or semitones up/down.'),
     'long_phones': dict(label='Very long phones', default='loop', choices=['loop', 'clip'],
                         help='Phones stretched beyond what one unit can hold (about 3x): replay the unit (loop) or let them come out shorter (clip).'),
+    'smoothness': dict(label='Smoothness', min=0, max=100, default=SMOOTHNESS_DEFAULT, unit='',
+                       help='How a very long phone is held when it loops: 0 = whole copies of its unit (the old '
+                            'loop), higher = once, walking over the steadiest part of the unit with the joins '
+                            'blended (low keeps more of the sound\'s own movement, high holds a shorter, steadier '
+                            'part).'),
 }
 
 
@@ -271,7 +280,8 @@ class Timeline:
     def __init__(self, voice: Any, phones: List[Phone], words: List[WordInfo], text: str = '',
                  sample_rate: int = 22050, cfg_events: Optional[List[Tuple[int, int]]] = None,
                  base: Optional[List[Phone]] = None, voice_ref: Optional[dict] = None, variant: Any = None,
-                 source: str = 'engine', meta: Optional[dict] = None, lengths: Optional[List[int]] = None):
+                 source: str = 'engine', meta: Optional[dict] = None, lengths: Optional[List[int]] = None,
+                 smoothness: Any = None):
         self.voice = voice
         self.phones: List[Phone] = list(phones)
         self.words: List[WordInfo] = list(words)
@@ -288,6 +298,8 @@ class Timeline:
         self._undo: List[Tuple[List[Phone], Dict[int, Dict[str, float]], List[dict]]] = []
         self._redo: List[Tuple[List[Phone], Dict[int, Dict[str, float]], List[dict]]] = []
         self._lengths: Optional[List[int]] = list(lengths) if lengths is not None else None
+        #: how very long phones loop (0..100, ROADMAP E.8): 0 = copies of the unit, else a smooth walk
+        self.smoothness: float = _smoothness(smoothness)
 
     # ------------------------------------------------------------------ construction
     @classmethod
@@ -485,15 +497,32 @@ class Timeline:
         return [self.phone_samples(i, inv, whisper=wh[i]) for i in range(len(self.phones))]
 
     def phone_samples(self, i: int, inv: Any = None, long_phones: str = 'loop',
-                      whisper: Optional[bool] = None) -> int:
+                      whisper: Optional[bool] = None, smoothness: Any = None) -> int:
         """Output samples of phone ``i`` as the back end lays it out (with long-phone looping;
-        ``whisper``: the whisper flag of a CFG variant, default from the timeline's CFG events)."""
+        ``whisper``: the whisper flag of a CFG variant, default from the timeline's CFG events;
+        ``smoothness``: default :attr:`smoothness`)."""
         inv = inv if inv is not None else self._require_voice().inventory
         if whisper is None:
             whisper = self._whisper_flags()[i] if self.cfg_events else False
         seg = self.phones[i].segment()
-        parts = _split_long(seg, inv, whisper=whisper) if (long_phones == 'loop' and self._loopable(i)) else [seg]
+        if long_phones == 'loop' and self._loopable(i):
+            walk = self._walk(i, seg, inv, whisper, smoothness)
+            if walk is not None:
+                return segment_samples(inv, seg, whisper, periods=smoothloop.walk_periods(inv, walk))
+            parts = _split_long(seg, inv, whisper=whisper)
+        else:
+            parts = [seg]
         return sum(segment_samples(inv, s, whisper) for s in parts)
+
+    def _walk(self, i: int, seg: Segment, inv: Any, whisper: bool, smoothness: Any = None
+              ) -> Optional['smoothloop.Walk']:
+        """The smooth walk phone ``i`` is played as (:mod:`voiceforge.ms.smoothloop`), or None: smoothness 0,
+        a phone no edit lengthened, or one that one copy of its unit can hold."""
+        sm = self.smoothness if smoothness is None else _smoothness(smoothness)
+        if sm <= 0 or not self._loopable(i) or not _needs_loop(seg, inv, whisper=whisper):
+            return None
+        return smoothloop.plan_walk(inv, seg.unit, float(seg.dur) * inv.sample_rate, sm,
+                                    smoothloop.walk_seed(seg.unit, self.phones[i].origin), seg.name)
 
     def _cfg_positions(self) -> Dict[int, List[int]]:
         """{phone index: CFG indexes selected before it} (engine CFG events mapped through edits)."""
@@ -1001,13 +1030,20 @@ class Timeline:
             owner += [i] * len(parts)
         return out, owner
 
-    def render(self, long_phones: str = 'loop') -> Tuple[np.ndarray, int]:
+    def render(self, long_phones: str = 'loop', smoothness: Any = None) -> Tuple[np.ndarray, int]:
         """Exact render with the bit-exact back end: ``(int16 PCM, sample rate)``. An unedited
         engine timeline gives the engine's PCM sample for sample. CFG selections of the engine
-        render are applied before the phone they preceded."""
+        render are applied before the phone they preceded. ``smoothness`` (default
+        :attr:`smoothness`): how very long phones loop (module docstring)."""
+        if long_phones not in ('loop', 'clip'):
+            raise ValidationError("long_phones must be 'loop' or 'clip'")
         v = self._require_voice()
-        segs, owner = self.segments(long_phones)
         syn = Synthesizer(v)
+        sm = self.smoothness if smoothness is None else _smoothness(smoothness)
+        if long_phones == 'loop' and sm > 0:
+            segs, owner = self._walk_segments(syn, sm)
+        else:
+            segs, owner = self.segments(long_phones)
         ev: Dict[int, List[int]] = {}
         for before, idx in self.cfg_events:
             pos = next((k for k, o in enumerate(owner) if self.phones[o].origin >= before), len(segs))
@@ -1023,6 +1059,20 @@ class Timeline:
         self._lengths = lengths
         y = np.concatenate(outs) if outs else np.zeros(0, np.float32)
         return to_pcm16(y), int(syn.out_rate)
+
+    def _walk_segments(self, syn: Synthesizer, smoothness: float) -> Tuple[List[Segment], List[int]]:
+        """One segment per phone; a phone that loops is a smooth walk, registered in ``syn`` as a virtual unit."""
+        inv = syn.inventory
+        wh = self._whisper_flags()
+        out: List[Segment] = []
+        for i, p in enumerate(self.phones):
+            seg = p.segment()
+            walk = self._walk(i, seg, inv, wh[i], smoothness)
+            if walk is not None:
+                uid = syn.add_unit(smoothloop.walk_cache(inv, syn.unit_cache(seg.unit), walk))
+                seg = Segment(uid, seg.dur, list(seg.t), list(seg.f0), list(seg.amp), seg.name)
+            out.append(seg)
+        return out, list(range(len(self.phones)))
 
     # ------------------------------------------------------------------ exports
     def to_events(self) -> dict:
@@ -1060,7 +1110,7 @@ class Timeline:
             'base': [p.to_dict() for p in self.base],
             'cfg_events': [list(e) for e in self.cfg_events],
             'word_marks': {str(k): v for k, v in self.word_marks.items()},
-            'history': self.history, 'meta': _jsonable(self.meta),
+            'history': self.history, 'meta': _jsonable(self.meta), 'smoothness': self.smoothness,
         }
         return json.dumps(d, indent=indent, ensure_ascii=False)
 
@@ -1085,7 +1135,7 @@ class Timeline:
             v = _resolve_voice(v)[0]
         tl = cls(v, phones, words, d.get('text', ''), int(d.get('sample_rate', 22050)),
                  [tuple(e) for e in d.get('cfg_events', [])], base, d.get('voice') or {}, d.get('variant'),
-                 d.get('source', 'engine'), d.get('meta') or {})
+                 d.get('source', 'engine'), d.get('meta') or {}, smoothness=d.get('smoothness'))
         tl.word_marks = {int(k): dict(v_) for k, v_ in (d.get('word_marks') or {}).items()}
         tl.history = list(d.get('history') or [])
         return tl
@@ -1241,20 +1291,26 @@ def apply_ratios(values: Sequence[float], ratios: Any, inverse: bool = False) ->
     return [v / k if inverse else v * k for v, k in zip(values, r)]
 
 
-def segment_samples(inv: Any, seg: Segment, whisper: bool = False) -> int:
+def segment_samples(inv: Any, seg: Segment, whisper: bool = False, periods: Optional[Sequence[int]] = None) -> int:
     """Samples the back end produces for one segment at the native rate, without synthesising:
     ``ftol(f32(dur) * sr)`` for a silence, else the length of the new period train laid out by
     0x636710da (:func:`voiceforge.ms.synth.pitch_marks`) with the driver's float32 roundings
     (0x63681cb2): ``ratio = f32(sr * f32(dur) / total)``, point times ``f32(f32(t) * dur * sr)``.
-    ``whisper``: the CFG whisper flag, under which the decoder hands every frame over as unvoiced."""
+    ``whisper``: the CFG whisper flag, under which the decoder hands every frame over as unvoiced.
+    ``periods``: the unit's signed period lengths, when they are not the Inventory's (a smooth walk,
+    :func:`voiceforge.ms.smoothloop.walk_periods`)."""
     sr = _sf32(inv.sample_rate)
     dur = _sf32(seg.dur)
     if seg.unit == 0:
         return max(0, _ftol(dur * sr))
-    u = inv.units[seg.unit] if 0 < seg.unit < len(inv.units) else None
-    if u is None or len(seg.t) < 2:
+    if periods is None:
+        u = inv.units[seg.unit] if 0 < seg.unit < len(inv.units) else None
+        if u is None:
+            return 0
+        periods = u.period
+    if len(seg.t) < 2:
         return 0
-    periods = [-abs(int(v)) for v in u.period] if whisper else [int(v) for v in u.period]
+    periods = [-abs(int(v)) for v in periods] if whisper else [int(v) for v in periods]
     total = float(sum(abs(v) for v in periods))
     if total <= 0:
         return 0
@@ -1356,22 +1412,29 @@ def _longest_period(inv: Any, seg: Segment, whisper: bool = False) -> int:
     return out
 
 
-def _split_long(seg: Segment, inv: Any, tol: float = LOOP_TOLERANCE, whisper: bool = False) -> List[Segment]:
-    """``seg`` as k consecutive copies of its unit when the requested duration is beyond what
-    ONE copy can hold at the segment's F0, i.e. when the frame-use limit (:func:`frame_limit_loss`)
-    would take off more than ``tol`` of it and more than one period. Ordinary pitch-period
-    rounding (a phone ending one period early) never triggers a replay. k is the smallest number
-    of copies each of which holds its share; F0 / amplitude points are resampled onto each copy's
-    part. The copies are used only when they come closer to the requested length."""
+def _needs_loop(seg: Segment, inv: Any, tol: float = LOOP_TOLERANCE, whisper: bool = False) -> bool:
+    """True when the requested duration of ``seg`` is beyond what ONE copy of its unit can hold at
+    the segment's F0, i.e. when the frame-use limit (:func:`frame_limit_loss`) would take off more
+    than ``tol`` of it and more than one period. Ordinary pitch-period rounding (a phone ending one
+    period early) never makes a phone loop."""
     if seg.unit == 0 or len(seg.t) < 2:
+        return False
+    want = float(seg.dur) * inv.sample_rate
+    if want <= 0 or segment_samples(inv, seg, whisper) <= 0:
+        return False
+    return frame_limit_loss(inv, seg, whisper) > max(tol * want, _longest_period(inv, seg, whisper))
+
+
+def _split_long(seg: Segment, inv: Any, tol: float = LOOP_TOLERANCE, whisper: bool = False) -> List[Segment]:
+    """``seg`` as k consecutive copies of its unit when it needs a loop (:func:`_needs_loop`), the
+    way very long phones play at smoothness 0. k is the smallest number of copies each of which
+    holds its share; F0 / amplitude points are resampled onto each copy's part. The copies are
+    used only when they come closer to the requested length."""
+    if not _needs_loop(seg, inv, tol, whisper):
         return [seg]
     want = float(seg.dur) * inv.sample_rate
-    if want <= 0:
-        return [seg]
     got = segment_samples(inv, seg, whisper)
     slack = _longest_period(inv, seg, whisper)
-    if got <= 0 or frame_limit_loss(inv, seg, whisper) <= max(tol * want, slack):
-        return [seg]
     k0 = max(2, int(want // max(got, 1)))
     out = [seg]
     for k in range(k0, k0 + 64):
@@ -1396,6 +1459,13 @@ def _split_parts(seg: Segment, k: int) -> List[Segment]:
     return out
 
 
-def render(timeline: Timeline, long_phones: str = 'loop') -> Tuple[np.ndarray, int]:
+def _smoothness(value: Any) -> float:
+    """A smoothness setting as a number 0..100 (None = :data:`SMOOTHNESS_DEFAULT`)."""
+    if value is None:
+        return float(SMOOTHNESS_DEFAULT)
+    return smoothloop.smoothness_fraction(value) * smoothloop.SMOOTHNESS_MAX
+
+
+def render(timeline: Timeline, long_phones: str = 'loop', smoothness: Any = None) -> Tuple[np.ndarray, int]:
     """``(int16 PCM, sample rate)`` of a timeline (:meth:`Timeline.render`)."""
-    return timeline.render(long_phones)
+    return timeline.render(long_phones, smoothness)

@@ -1169,6 +1169,15 @@ class TestUserFacingErrors(CLITestCase):
         self.assertEqual(lwv.validate_lwv(f), [])
         self.assertTrue(f.phones and f.words)
         self.fails('timeline', 'edit', tl, '--stretch', 'zebra=2', contains='no word')
+        # round 4, item 8: how long sounds loop is saved with the line
+        self.ok('timeline', 'edit', tl, '--stretch', 'today=8', '--smoothness', '30', '--wav', self.p('c.wav'))
+        with open(tl, encoding='utf-8') as fh:
+            self.assertEqual(json.load(fh)['smoothness'], 30)
+        self.ok('timeline', 'render', tl, '--smoothness', '0', '--wav', self.p('d.wav'))
+        c, _ = read_wav(self.p('c.wav'), dtype=np.int16)
+        d, _ = read_wav(self.p('d.wav'), dtype=np.int16)
+        self.assertFalse(len(c) == len(d) and np.array_equal(c, d))
+        self.fails('timeline', 'render', tl, '--smoothness', '101', contains='0 to 100')
 
     @unittest.skipUnless(_engine() and HAVE_STOCK, 'needs the original engine')
     def test_fx_say_and_morph(self):

@@ -644,6 +644,16 @@ class ParamSlider(ttk.Frame):
     def reset(self) -> None:
         self.set(self.default, notify=True)
 
+    def set_enabled(self, on: bool) -> None:
+        """Enable or grey out the slider, its value box and its reset button (the label stays readable)."""
+        st = ['!disabled'] if on else ['disabled']
+        for w in (self.scale, self.box, self.reset_btn):
+            w.state(st)
+
+    @property
+    def enabled(self) -> bool:
+        return not self.scale.instate(['disabled'])
+
     def is_default(self) -> bool:
         return abs(self.value - self.default) < self.step / 2.0
 

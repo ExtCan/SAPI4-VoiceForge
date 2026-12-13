@@ -240,9 +240,21 @@ counts without drift. The cumulative error stays within one pitch period: under 
 
 **Back-end limits:**
 * A voiced source frame is used at most 3 times and an unvoiced one twice. A phone whose
-  duration an edit set beyond that is therefore played as several copies of its unit
-  (`long_phones='loop'`, the default) so that the requested length holds. The engine's own
-  segments are never looped.
+  duration an edit set beyond that therefore loops (`long_phones='loop'`, the default) so that the
+  requested length holds. The engine's own segments are never looped. How it loops is
+  `Timeline.smoothness` (0..100, saved in the timeline JSON, default 50; ROADMAP E.8):
+  * **0** plays the phone as several copies of its unit, sample for sample as 1.2.0 did;
+  * **above 0** plays it once as a smooth walk (`voiceforge/ms/smoothloop.py`): the unit's way in,
+    then back and forth over the steadiest stretch of its longest voiced run (70 % of the run at
+    0, 35 % at 100), turning early a quarter of the time, then its way out. In the walked part the
+    LSFs are averaged along the walk (1 to 8 frames each way) and every frame is scaled so that
+    its output energy follows a straight line in dB between the walk's ends. The walk is a
+    *virtual unit* (`Synthesizer.add_unit`, ids from `VIRTUAL_BASE` = 2^20), so the back end's
+    period layout and filter run on it unchanged, and `phone_lengths()` still knows every
+    length without rendering;
+  * the singer cuts one walk into the segments of a held note (one per vibrato cycle) instead of
+    restarting a sustain unit in each; `SingTimeline.walks` describes the pieces and
+    `SingTimeline.synthesizer(voice)` renders the segments again, bit for bit.
 * **What counts as "beyond":** `frame_limit_loss(inv, segment)` compares the real period layout
   with the same layout without the frame-use limit, at the segment's F0. A phone is replayed only
   when the limit takes off more than 3 % of it (`LOOP_TOLERANCE`) and more than one period. It is

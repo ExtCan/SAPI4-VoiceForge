@@ -94,6 +94,7 @@ Notes that stay outside the range are sung as close as the voice allows and list
 
 - **Vibrato depth**, **rate** and **delay**: a singer's wobble on long notes (0 = none, 20 to 40 cents sounds natural), its speed, and how long a note is held straight first.
 - **Glide**: the slide from one note to the next. The slide starts on the beat, so with the default 0.03 s the new pitch is heard a little after the beat; 0 jumps straight to the note.
+- **Smoothness** (Microsoft voices, exact path): how a long note holds its vowel. A recorded piece of a vowel is short, so a long note is made of several pieces. At **0** they are whole copies played in a row, which pulse about five times a second with the default vibrato (the way of VoiceForge 1.2.0 and earlier). Above 0 the vowel is played once, walking back and forth over its steadiest part with the joins blended; low numbers keep more of the sound's own movement, high numbers are steadier. The default is 50. The other paths do not use it, so it is greyed out for them.
 - **Consonant length**: below 1 crisper, above 1 more articulated.
 - **Volume**: above 1 may clip.
 - **Lead-in** and **Tail**: silence before the first and after the last note.

@@ -139,7 +139,12 @@ it: `Synthesizer(voice).render_pcm(timeline.segments)` gives the same samples.
   unit, several steady *sustain* units of the same vowel, and a release unit. Sustain units are
   chosen from the inventory for low spectral change, no unvoiced frames and periods that reach
   the note. Diphthongs sustain on their first vowel (AY on AA, EY on EH, OY on AO). With
-  vibrato, a sustain segment holds at most one vibrato cycle.
+  vibrato, a sustain segment holds at most one vibrato cycle. With `smoothness` above 0 (default
+  50) the sustain segments of a note play ONE smooth walk over the sustain unit
+  (`voiceforge/ms/smoothloop.py`), cut where the segments meet, instead of restarting the unit in
+  every segment: the old chain pulsed about 5 times a second with the default vibrato. 0 keeps
+  the old chain; the segments then re-render with the plain back end, otherwise with
+  `timeline.synthesizer(voice)`, which knows the walk's virtual units.
 * **Timing.** Every segment's output length is predicted with the engine's own period layout
   (0x636710da). Each segment's duration is fitted to end within a period of its target, and the
   next segment absorbs the rounding. Consonants keep their natural length (times

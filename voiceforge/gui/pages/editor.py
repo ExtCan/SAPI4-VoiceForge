@@ -212,7 +212,8 @@ def snapshot(tl: Any) -> Any:
         return tl.snapshot()                           # shares the engine's recording
     T = _T()
     s = T.Timeline(tl.voice, copy.deepcopy(tl.phones), copy.deepcopy(tl.words), tl.text, tl.sample_rate,
-                   list(tl.cfg_events), tl.base, dict(tl.voice_ref), tl.variant, tl.source, {})
+                   list(tl.cfg_events), tl.base, dict(tl.voice_ref), tl.variant, tl.source, {},
+                   smoothness=getattr(tl, 'smoothness', None))
     s.word_marks = copy.deepcopy(tl.word_marks)
     s.history = list(tl.history)
     return s
@@ -990,8 +991,20 @@ class SpeechEditorPage(Page):
                    'and ordinary stretches are the same either way. Microsoft voices only: TruVoice and TTS3000 sounds '
                    'always get the length you ask for.', width=6)
         lb.pack(side='left')
-        lb.bind('<<ComboboxSelected>>', lambda e: self._edited_render_only())
+        lb.bind('<<ComboboxSelected>>', lambda e: (self._update_controls(), self._edited_render_only()))
         self.long_box = lb
+        # how smoothly a long sound loops (round 4, item 8): stored with the line; on a 1024 px window it goes to a
+        # second line under Voice and Variant
+        d = _param('smoothness')
+        self.smooth = top.add(ParamSlider(
+            top, d['label'], float(d['min']), float(d['max']), float(d['default']), 1.0, label_width=10,
+            help='How a sound stretched beyond what one recorded unit can hold is held when Long sounds is loop. 0: '
+                 'the unit is replayed whole, so a long "o" comes out as "o-o-o" (the old loop, kept as an effect). '
+                 'Higher: the sound is played once, walking back and forth over the steadiest part of the recording '
+                 'with the tone and loudness blended, so there is no join to hear. Low numbers keep more of the '
+                 'sound\'s own movement; high numbers hold a shorter, steadier part. 25 to 50 sound the most natural. '
+                 'Saved with the line. Microsoft voices only.',
+            on_change=self._smoothness_changed))
         # ---- text
         tf = ttk.Frame(body)
         tf.grid(row=1, column=0, sticky='ew', pady=(0, 6))
@@ -1334,6 +1347,8 @@ class SpeechEditorPage(Page):
             return None
         if r.get('choice') not in (None, long_phones_for(None, self.long_var.get())):
             return None
+        if r.get('smooth') is not None and r.get('smooth') != self._smoothness_now():
+            return None
         return r
 
     def current_spans(self) -> List[Tuple[int, int]]:
@@ -1443,6 +1458,7 @@ class SpeechEditorPage(Page):
 
         def done(res) -> None:
             tl, pcm, sr, spans = res
+            tl.smoothness = float(self.smooth.value)
             self.set_timeline(tl, original=(pcm, sr), spans=spans)
             self.app.set_status('Timeline ready: %d words, %.2f s. Drag words, sounds and pitch points to edit.'
                                 % (len(tl.words), len(pcm) / float(sr)))
@@ -1501,6 +1517,19 @@ class SpeechEditorPage(Page):
             return
         self.rendered = None
         self.request_render(0)
+
+    def _smoothness_changed(self, value: float) -> None:
+        """The Smoothness slider moved: the line keeps the value (it is saved with it) and plays again."""
+        if self.tl is not None and not is_source(self.tl):
+            self.tl.smoothness = float(value)
+            self._edited_render_only()
+
+    def _smoothness_now(self) -> Optional[float]:
+        """The smoothness a render of the current timeline must have been made with (None: it does not matter,
+        because nothing loops: Long sounds is clip, or a TruVoice / TTS3000 line)."""
+        if self.tl is None or is_source(self.tl) or long_phones_for(None, self.long_var.get()) != 'loop':
+            return None
+        return float(getattr(self.tl, 'smoothness', 0.0))
 
     def apply_edit(self, label: str, fn: Callable[[Any], Any]) -> bool:
         """Run ``fn(timeline)`` as one undoable edit and refresh everything. An edit that fails half-way
@@ -1850,16 +1879,18 @@ class SpeechEditorPage(Page):
         gen = self.gen
         snap = snapshot(self.tl)
         choice = self.long_var.get()
+        smooth = self._smoothness_now()
 
         def work(job):
             job.progress(None, 'rendering the line')
             mode = long_phones_for(snap, choice)
             pcm, sr = snap.render(long_phones=mode)
             return {'gen': gen, 'pcm': pcm, 'sr': int(sr), 'spans': snap.phone_spans(), 'mode': mode, 'tl': snap,
-                    'choice': mode}
+                    'choice': mode, 'smooth': smooth}
 
         def done(r: dict) -> None:
-            current = r['gen'] == self.gen and r['choice'] == long_phones_for(None, self.long_var.get())
+            current = (r['gen'] == self.gen and r['choice'] == long_phones_for(None, self.long_var.get())
+                       and r.get('smooth') == self._smoothness_now())
             if current:
                 self.rendered = r
                 self.canvas.redraw()
@@ -2079,6 +2110,7 @@ class SpeechEditorPage(Page):
                 steps = max(0, len(tl.history) - len(base.history))
                 self._transfer_steps = steps_before
                 self._steps_undo = list(steps_before)
+            tl.smoothness = float(self.smooth.value)
             self.set_timeline(tl, saved=False, keep_view=False, steps=steps)
             self.tr_notes.set('Transferred from %s (%s intonation, range ×%.2f%s).\n'
                               % (name, opts['pitch'], opts['pitch_range'], ', timing copied' if opts['timing'] else ''),
@@ -2205,6 +2237,8 @@ class SpeechEditorPage(Page):
         self.text.text.insert('1.0', tl.text)
         self.original = None
         self.timeline_path = path
+        if not is_source(tl):
+            self.smooth.set(getattr(tl, 'smoothness', self.smooth.default))     # the line's own (no render yet)
         self.set_timeline(tl)
         if ref.get('kind') == 'stock':
             try:
@@ -2393,10 +2427,20 @@ class SpeechEditorPage(Page):
             why = ('Approximate timing: the original engine was not found, so the timeline comes from VoiceForge\'s '
                    'python front end (the render itself is exact for that timeline).')
         looping = r is not None and r.get('mode') == 'loop' and not is_source(tl)   # (no units in TruVoice / TTS3000)
+        smooth = float(getattr(tl, 'smoothness', 0.0)) if looping else 0.0
+        if not looping:
+            loop_text = loop_tip = ''
+        elif smooth > 0:
+            loop_text = ' · Long sounds loop smoothly'
+            loop_tip = (' Very long sounds are held by walking over the steadiest part of their recording (the Long '
+                        'sounds box: loop, Smoothness %d).' % int(round(smooth)))
+        else:
+            loop_text = ' · Long sounds replay their unit'
+            loop_tip = ' Long sounds replay their unit (the Long sounds box: loop, Smoothness 0).'
         self.info_label.configure(text='%s · %s%.2f s · %d edit%s · %s%s' % (
             self._voice_label(), 'variant %s · ' % tl.variant if tl.variant else '', secs, len(tl.history),
-            '' if len(tl.history) == 1 else 's', exact, ' · Long sounds replay their unit' if looping else ''))
-        self._info_tip = why + (' Long sounds replay their unit (the Long sounds box: loop).' if looping else '')
+            '' if len(tl.history) == 1 else 's', exact, loop_text))
+        self._info_tip = why + loop_tip
 
     def _update_controls(self) -> None:
         has = self.tl is not None
@@ -2419,6 +2463,7 @@ class SpeechEditorPage(Page):
         lh = is_source(self.tl) if has else source_ref(self.voice.ref) is not None
         for w in (self.long_box, self.copy_tags_btn, self.live_radio):   # Microsoft voices only
             w.state(['disabled'] if lh else ['!disabled'])
+        self.smooth.set_enabled(not lh and long_phones_for(None, self.long_var.get()) == 'loop')
         if lh:
             self.measure_btn.state(['disabled'])
             if self.agent_mode.get() == 'live':

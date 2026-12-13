@@ -554,6 +554,43 @@ class TestEditorWithVoice(_App):
         self.pump()
         self.assertEqual(p.rendered_now()['mode'], 'loop')
 
+    def test_smoothness_slider(self):
+        """Round 4, item 8: the Smoothness slider sets how long sounds loop. A new line takes the slider's value,
+        the line keeps it (it is saved with it), and a render made at another value is never taken for the
+        current one."""
+        from voiceforge.ms.smoothloop import SMOOTHNESS_DEFAULT
+        p = self.page
+        self.assertEqual(p.smooth.value, SMOOTHNESS_DEFAULT)
+        self.addCleanup(p.smooth.set, SMOOTHNESS_DEFAULT)
+        p.smooth.set(30, notify=True)
+        tl = self.make()
+        self.assertEqual(tl.smoothness, 30)
+        self.assertTrue(p.smooth.enabled)
+        self.assertTrue(p.apply_edit('stretch', lambda t: t.stretch(6.0, word=1)))     # "quick", past one unit
+        self.pump()
+        r = p.rendered_now()
+        self.assertEqual((r['mode'], r['smooth']), ('loop', 30.0))
+        self.assertIn('loop smoothly', p.info_label.cget('text'))
+        smooth_pcm = r['pcm']
+        p.smooth.set(0, notify=True)
+        self.assertEqual(p.tl.smoothness, 0.0)
+        self.assertIsNone(p.rendered_now())                                 # that render was made at 30
+        self.pump()
+        r = p.rendered_now()
+        self.assertEqual(r['smooth'], 0.0)
+        self.assertFalse(np.array_equal(r['pcm'], smooth_pcm))
+        self.assertTrue(np.array_equal(r['pcm'], p.tl.render(smoothness=0)[0]))
+        self.assertIn('replay their unit', p.info_label.cget('text'))
+        self.assertEqual(json.loads(p.tl.to_json())['smoothness'], 0.0)
+        # clip: nothing loops, so the slider has nothing to do
+        p.long_var.set('clip')
+        p._update_controls()
+        self.assertFalse(p.smooth.enabled)
+        p.long_var.set('loop')
+        p._update_controls()
+        self.assertTrue(p.smooth.enabled)
+        self.assertNoErrors()
+
     def test_exports_and_timeline_file(self):
         from voiceforge.agent import lwv
         from voiceforge.wavio import read_wav
@@ -817,6 +854,7 @@ class TestEditorSourceVoices(_App):
         self.assertNotIn('Long sounds', p.info_label.cget('text'))         # no units to replay
         for w in (p.variant_box, p.long_box, p.copy_tags_btn, p.live_radio, p.measure_btn):
             self.assertIn('disabled', w.state(), str(w))
+        self.assertFalse(p.smooth.enabled)                                  # nothing loops in a recording
         self.assertIn('Microsoft voices', p.tags.get())
         self.assertTrue(np.array_equal(p.rendered_now()['pcm'], self.spoken.pcm))    # unedited = the recording
         self.assertEqual([g['text'] for g in p.canvas._groups], ['Hello', 'world.', 'Soon!'])

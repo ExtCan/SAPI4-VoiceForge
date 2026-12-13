@@ -2518,8 +2518,18 @@ def _pairs(items: Optional[Sequence[str]], what: str) -> List[Tuple[str, float]]
     return out
 
 
+def smoothloop_default() -> int:
+    from .ms.smoothloop import SMOOTHNESS_DEFAULT
+    return int(SMOOTHNESS_DEFAULT)
+
+
 def _timeline_outputs(args, tl, out: Out) -> dict:
     res: Dict[str, Any] = {}
+    sm = getattr(args, 'smoothness', None)
+    if sm is not None:
+        if not (math.isfinite(sm) and 0 <= sm <= 100):
+            raise CLIError('--smoothness must be 0 to 100')
+        tl.smoothness = float(sm)
     if getattr(args, 'output', None):
         tl.save(args.output)
         res['timeline'] = os.path.abspath(args.output)
@@ -3103,6 +3113,10 @@ def build_parser() -> argparse.ArgumentParser:
     ts.required = True
 
     def tl_out(t, need_out=False):
+        t.add_argument('--smoothness', type=float, metavar='0-100',
+                       help='how very long sounds loop (saved with the line; default %d for a new line): 0 = copies '
+                            'of the recorded unit (the old loop), higher = one smooth walk over its steadiest part'
+                            % smoothloop_default())
         t.add_argument('-o', '--output', required=need_out, metavar='LINE.json', help='save the timeline (JSON)')
         t.add_argument('--wav', metavar='OUT.wav', help='render it to a WAV')
         t.add_argument('--lwv', metavar='OUT.lwv', help='also write MS Agent lip-sync audio (LWV)')

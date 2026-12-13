@@ -69,10 +69,12 @@ FIT_CHOICES: Tuple[Tuple[str, str], ...] = (
 )
 
 #: sing.PARAMS keys shown as sliders (transpose and vowel have their own controls)
-SLIDER_KEYS = ('vibrato_cents', 'vibrato_rate', 'vibrato_delay', 'glide', 'consonant_scale', 'volume', 'lead_in',
-               'tail', 'a4')
-_STEPS = {'vibrato_cents': 1.0, 'vibrato_rate': 0.1, 'vibrato_delay': 0.05, 'glide': 0.005, 'consonant_scale': 0.05,
-          'volume': 0.05, 'lead_in': 0.05, 'tail': 0.05, 'a4': 1.0}
+SLIDER_KEYS = ('vibrato_cents', 'vibrato_rate', 'vibrato_delay', 'glide', 'smoothness', 'consonant_scale', 'volume',
+               'lead_in', 'tail', 'a4')
+_STEPS = {'vibrato_cents': 1.0, 'vibrato_rate': 0.1, 'vibrato_delay': 0.05, 'glide': 0.005, 'smoothness': 1.0,
+          'consonant_scale': 0.05, 'volume': 0.05, 'lead_in': 0.05, 'tail': 0.05, 'a4': 1.0}
+#: sliders that only the 'exact' path (Microsoft voices) uses: greyed out for the other paths
+EXACT_ONLY = ('smoothness',)
 
 
 def extreme_range(spec: Dict[str, Any]) -> Optional[Tuple[float, float]]:
@@ -739,6 +741,7 @@ class SingPage(Page):
         pr.add(ttk.Label(pr, text='Path'))
         self.engine_var = tk.StringVar(value=ENGINE_LABELS['auto'][0])
         self.engine_box = pr.add(combo(pr, self.engine_var, [], self._engine_tip, width=30))
+        self.engine_box.bind('<<ComboboxSelected>>', lambda e: self._update_exact_only())
         self.range_label = wrap_label(ttk.Label(f, text='', style='Small.TLabel', justify='left'))
         self.range_label.grid(row=2, column=0, sticky='ew', pady=(4, 0))
         tip(self.range_label, 'The pitch range where this voice sings well, and how the melody is moved into it. '
@@ -916,8 +919,23 @@ class SingPage(Page):
         if self.engine_var.get() not in labels:
             self.engine_var.set(labels[0])
         self._range_text()
+        self._update_exact_only()
         if key and key not in self._ranges:
             self._compute_range(key)
+
+    def sings_exact(self) -> bool:
+        """Will the song be made by the 'exact' path (the chosen path, or 'auto' with a Microsoft voice)?"""
+        key = self.voice_key()
+        kind = split_key(key)[0] if key else 'ms'
+        path = self._engine_key()
+        return path == 'exact' or (path == 'auto' and kind == 'ms')
+
+    def _update_exact_only(self) -> None:
+        on = self.sings_exact()
+        for k in EXACT_ONLY:
+            sl = getattr(self, 'sliders', {}).get(k)
+            if sl is not None:
+                sl.set_enabled(on)
 
     def _singer(self, key: str) -> Any:
         """The voice argument of voiceforge.sing for a voice key (resolved on the Tk thread)."""

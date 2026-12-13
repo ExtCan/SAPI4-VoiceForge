@@ -245,8 +245,11 @@ the user, who judges them by ear before the rest is built. Measurements alone ar
    install script the user runs. **Status:** a prototype with nine presets was made outside the
    repository. Its listening samples are waiting for the user's verdict before it is built in.
 8. **Smoother phoneme loops**, as an option such as a smoothness slider, not a fixed change.
-   **Status (13 December):** a prototype was made outside the repository. Its listening samples
-   (Smoothness 0, the old loop, to 100) are waiting for the user's verdict before it is built in.
+   **Done, not released yet** (CHANGELOG.md, [Unreleased], Added). The user listened to the
+   prototype's samples on 13 December: "you can hardly hear the loop"; 25 and 50 both sounded
+   excellent; make it adjustable; Sing gets a slider too; nothing sounded wrong. Built in as
+   `voiceforge/ms/smoothloop.py`: a **Smoothness** slider (0 to 100, default 50) in the Speech
+   Editor, saved with the line, and in Sing; 0 is the old loop, sample for sample.
    * **Where looping happens:**
      * the Speech Editor's "Long sounds: loop" (`voiceforge/perform/timeline.py`,
        `long_phones='loop'`);

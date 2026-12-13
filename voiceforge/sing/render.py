@@ -10,7 +10,7 @@ Three paths (``engine=``):
     Builds the back end's own :class:`voiceforge.ms.synth.Segment` list and renders it with the
     bit-exact port of msttssyn.dll's synthesiser (:class:`voiceforge.ms.synth.Synthesizer`), so the
     result is what the original engine's back end produces for those segments, sample for sample
-    (``Synthesizer(voice).render_pcm(timeline.segments)`` reproduces the PCM). Per syllable:
+    (``timeline.synthesizer(voice).render_pcm(timeline.segments)`` reproduces the PCM). Per syllable:
 
     * units come from the voice's own CART lookup (:meth:`MSVoice.phones_to_units`) on the lyric's
       phone stream, so consonants and vowel transitions have their natural context; a unit with a
@@ -24,7 +24,11 @@ Three paths (``engine=``):
       an unvoiced one twice, so a long note is a chain of segments: an attack unit (the vowel with
       its real left context), steady "sustain" units of the same vowel (chosen for low spectral
       change, no unvoiced frames and periods that reach the note), and a release unit (real right
-      context); diphthongs sustain on their first vowel (AY -> AA ...);
+      context); diphthongs sustain on their first vowel (AY -> AA ...). With ``smoothness`` above 0
+      (default 50) a chain of sustain segments plays ONE smooth walk over the sustain unit's
+      steadiest frames (:mod:`voiceforge.ms.smoothloop`, ROADMAP E.8), cut where the segments meet,
+      so a held note no longer restarts the unit at every segment (about 5 times a second with
+      the default vibrato); 0 plays whole copies of the unit, as before;
     * every segment's length is fitted with the engine's own period layout
       (:func:`voiceforge.ms.synth.pitch_marks`) and the next segment absorbs the rounding;
     * F0 points (whole Hz, as the engine stores them) are read from the plan at each period's
@@ -106,6 +110,11 @@ PARAMS: List[dict] = [
     {'key': 'glide', 'label': 'Glide', 'min': 0.0, 'max': 0.2, 'default': 0.03, 'unit': 's',
      'help': 'Time to slide between joined notes, centred on the beat: half before it, half after, so the '
              'pitch is halfway on the beat (0 = change on the beat; 0.05-0.08 = a smoother legato).'},
+    {'key': 'smoothness', 'label': 'Smoothness', 'min': 0.0, 'max': 100.0, 'default': 50.0, 'unit': '',
+     'help': 'How a long note holds its vowel (Microsoft voices): 0 = copies of a recorded piece in a row, which '
+             'pulse about 5 times a second with vibrato (the old way); higher = the vowel is played once, walking '
+             'over its steadiest part with the joins blended (low keeps more of the sound\'s own movement, high is '
+             'steadier). TruVoice and TTS3000 voices are stretched another way and do not use it.'},
     {'key': 'consonant_scale', 'label': 'Consonant length', 'min': 0.3, 'max': 2.0, 'default': 1.0, 'unit': 'x',
      'help': 'Length of consonants relative to speech (below 1 = crisper, above 1 = more articulated).'},
     {'key': 'volume', 'label': 'Volume', 'min': 0.0, 'max': 2.0, 'default': 1.0, 'unit': 'x',
@@ -142,7 +151,9 @@ class SingTimeline:
     * ``words``: ``text``, ``start``, ``end``;
     * ``phones``: ``phone`` (PhoneFile name), ``start``, ``end``, ``note`` (index into notes);
     * ``segments``: the synthesis segments ('exact' path; re-render with
-      ``Synthesizer(voice, variant).render_pcm(segments)``);
+      ``timeline.synthesizer(voice, variant).render_pcm(segments)``); a held note's segments may use
+      virtual units (ids from :data:`voiceforge.ms.smoothloop.VIRTUAL_BASE`), pieces of a smooth walk
+      described in ``walks`` (``{id: {'walk': Walk, 'piece': (first, end)}}``);
     * ``transpose`` (semitones applied), ``engine`` (path used), ``voice`` (label), ``messages``
       (warnings and notes for the user), ``melody`` (the melody as sung), ``tagged_text``
       ('engine' path), ``peak`` (largest sample before the final clip, as a fraction of full
@@ -156,6 +167,7 @@ class SingTimeline:
     words: List[dict] = field(default_factory=list)
     phones: List[dict] = field(default_factory=list)
     segments: List[Any] = field(default_factory=list)
+    walks: Dict[int, dict] = field(default_factory=dict)
     messages: List[str] = field(default_factory=list)
     melody: Optional[Melody] = None
     duration: float = 0.0
@@ -169,11 +181,40 @@ class SingTimeline:
                 'voice': self.voice, 'transpose': self.transpose, 'duration': self.duration,
                 'notes': self.notes, 'words': self.words, 'phones': self.phones,
                 'segments': [s.to_dict() if hasattr(s, 'to_dict') else s for s in self.segments],
+                'walks': {str(k): {'walk': v['walk'].to_dict(), 'piece': list(v['piece'])} for k, v in self.walks.items()},
                 'messages': self.messages, 'melody': self.melody.to_dict() if self.melody else None,
                 'tagged_text': self.tagged_text, 'peak': self.peak, 'safe_volume': self.safe_volume}
 
     def to_json(self, indent: Optional[int] = 1) -> str:
         return json.dumps(self.to_dict(), indent=indent, ensure_ascii=False)
+
+    def synthesizer(self, voice: Any, variant: Any = None) -> Any:
+        """A :class:`voiceforge.ms.synth.Synthesizer` for ``voice`` (an MSVoice) that knows this timeline's
+        virtual units (``walks``), so ``render_pcm(segments)`` gives the sung PCM again ('exact' path)."""
+        from ..ms import smoothloop
+        from ..ms.synth import Synthesizer
+        syn = Synthesizer(voice, variant)
+        built: Dict[str, Any] = {}
+        for uid in sorted(self.walks):
+            w = self.walks[uid]
+            walk = w['walk'] if isinstance(w['walk'], smoothloop.Walk) else smoothloop.Walk.from_dict(w['walk'])
+            key = json.dumps(walk.to_dict(), sort_keys=True)
+            big = built.get(key)
+            if big is None:
+                big = built[key] = smoothloop.walk_cache(syn.inventory, syn.unit_cache(walk.unit), walk)
+            lo, hi = w['piece']
+            syn.add_unit(smoothloop.piece(big, int(lo), int(hi)), uid=int(uid))
+        return syn
+
+    def unit_periods(self, voice: Any, unit: int) -> List[int]:
+        """The signed stored period lengths of ``unit``: an Inventory unit's, or a virtual unit's (``walks``)."""
+        w = self.walks.get(int(unit))
+        if w is None:
+            return [int(p) for p in voice.inventory.units[unit].period]
+        from ..ms import smoothloop
+        walk = w['walk'] if isinstance(w['walk'], smoothloop.Walk) else smoothloop.Walk.from_dict(w['walk'])
+        lo, hi = w['piece']
+        return smoothloop.walk_periods(voice.inventory, walk)[int(lo):int(hi)]
 
     def lip_sync(self) -> dict:
         """``{'words': [{text, start, end}], 'phones': [{phone, start, end}]}`` in seconds: the
@@ -372,11 +413,16 @@ class _MSContext:
         self._score: Dict[Any, Dict[int, float]] = {}
         self._lk: Dict[Tuple[str, str, str, Any], Optional[int]] = {}
         self._names: Optional[List[str]] = None
+        #: periods of the virtual units registered in ``syn`` (pieces of smooth walks)
+        self.virtual: Dict[int, List[int]] = {}
 
     # ------------------------------------------------------------------ unit facts
     def periods(self, unit: int) -> List[int]:
-        u = self.inv.units[unit]
-        per = [int(p) for p in u.period]
+        per = self.virtual.get(unit)
+        if per is None:
+            per = [int(p) for p in self.inv.units[unit].period]
+        else:
+            per = list(per)
         if self.whisper:
             per = [-abs(p) for p in per]
         return per
@@ -866,6 +912,7 @@ def _ms_render(voice: Any, m: Melody, p: Dict[str, Any], tl: SingTimeline) -> np
     pos = 0                                                 # output samples so far
     prev_amp: Optional[float] = None
     volume = float(p['volume'])
+    smooth = float(p['smoothness'])
     phones_tl: List[dict] = []
 
     def contour(unit: int, a: float, b: float, dur: float, amps: Tuple[float, float]
@@ -922,6 +969,34 @@ def _ms_render(voice: Any, m: Melody, p: Dict[str, Any], tl: SingTimeline) -> np
         segs.append(seg)
         outs.append(y)
         return a, pos, seg
+
+    def walk_pieces(unit: int, ends: List[float], name: str, seed: int) -> Optional[List[int]]:
+        """Virtual units for a chain of sustain segments of ``unit`` that end at ``ends`` (s), the first starting
+        here: ONE smooth walk over the unit (voiceforge.ms.smoothloop), cut where the segments are planned to
+        meet. None when the walk has fewer frames than the chain has segments (it never has)."""
+        from ..ms import smoothloop
+        want = [max(1.0, ends[0] * sr - pos)] + [max(1.0, (b - a) * sr) for a, b in zip(ends, ends[1:])]
+        walk = smoothloop.plan_walk(ctx.inv, unit, sum(want), smooth, seed, name)
+        big = smoothloop.walk_cache(ctx.inv, ctx.syn.unit_cache(unit), walk)
+        n = len(big.periods)
+        if n < len(want):
+            return None
+        cum = np.cumsum([abs(q) for q in big.periods])
+        edges, acc = [0], 0.0
+        for w in want[:-1]:
+            acc += w
+            edges.append(int(np.searchsorted(cum, acc * cum[-1] / sum(want))) + 1)
+        edges.append(n)
+        for q in range(1, len(edges) - 1):              # every piece at least one frame
+            edges[q] = min(max(edges[q], edges[q - 1] + 1), n - (len(edges) - 1 - q))
+        ids = []
+        for q in range(len(want)):
+            piece = smoothloop.piece(big, edges[q], edges[q + 1])
+            uid = ctx.syn.add_unit(piece)
+            ctx.virtual[uid] = [int(v) for v in piece.periods]
+            tl.walks[uid] = {'walk': walk, 'piece': (edges[q], edges[q + 1])}
+            ids.append(uid)
+        return ids
 
     def silence_to(t_end: float) -> None:
         nonlocal prev_amp, pos
@@ -1084,12 +1159,24 @@ def _ms_render(voice: Any, m: Melody, p: Dict[str, Any], tl: SingTimeline) -> np
         for j in range(len(parts)):
             note = s.notes[j]
             plan, f_lo = plan_part(j, pos / float(sr))
-            for unit, t_end, role in plan:
+            pieces: Dict[int, int] = {}                 # plan index -> virtual unit (a piece of a smooth walk)
+            for q, (unit, t_end, role) in enumerate(plan):
                 if unit is None:
                     continue
+                src = int(unit)
+                if smooth > 0 and role == 'sustain' and q not in pieces:
+                    run = [q]
+                    while run[-1] + 1 < len(plan) and plan[run[-1] + 1][2] == 'sustain' and plan[run[-1] + 1][0] == unit:
+                        run.append(run[-1] + 1)
+                    if len(run) >= 2:
+                        from ..ms.smoothloop import walk_seed
+                        ids = walk_pieces(src, [plan[r][1] for r in run], s.nucleus, walk_seed(src, 16 * i + j))
+                        if ids:
+                            pieces.update(zip(run, ids))
+                use = pieces.get(q, src)
                 d = max(0.005, t_end - pos / float(sr))
-                a_seg, _, seg = emit(int(unit), t_end, s.nucleus, lo_hi_for(int(unit), d, f_lo), amp_pair(int(unit), note))
-                s.info['units'].append((int(unit), role))
+                a_seg, _, seg = emit(use, t_end, s.nucleus, lo_hi_for(use, d, f_lo), amp_pair(src, note))
+                s.info['units'].append((src, role))
                 if s.info['voiced_start'][j] is None:
                     off = ctx.voiced_offset(seg)
                     if off is not None:

@@ -36,9 +36,10 @@ def voice(name):
     return ms_voice(name)
 
 
-def layout(v, segments):
+def layout(v, segments, tl=None):
     """Every period the back end lays out, recomputed here from synth.pitch_marks (not from the
-    renderer's helper): (start s, length, voiced, clamped)."""
+    renderer's helper): (start s, length, voiced, clamped). ``tl``: the timeline, for the periods of
+    the virtual units a held note is cut from (smooth walks)."""
     from voiceforge.ms import synth as S
     inv = v.inventory
     sr = float(inv.sample_rate)
@@ -49,7 +50,7 @@ def layout(v, segments):
         if seg.unit == 0:
             pos += max(0, S.ftol(dur * srf))
             continue
-        per = [int(p) for p in inv.units[seg.unit].period]
+        per = tl.unit_periods(v, seg.unit) if tl is not None else [int(p) for p in inv.units[seg.unit].period]
         times = [S.f32(S.f32(t) * dur * srf) for t in seg.t]
         f0 = [float(S._i16(x)) for x in seg.f0]
         ratio = S.f32(S._fdiv(srf * dur, float(sum(abs(p) for p in per))))
@@ -95,7 +96,7 @@ class ExactPath(unittest.TestCase):
             r = R.render_result(v, mel, text=filler(n), phones_source='python', glide=0.0, vibrato_cents=0.0)
             tl = r.timeline
             rng = R.voice_range(v)
-            per = layout(v, tl.segments)
+            per = layout(v, tl.segments, tl)
             self.assertEqual(sum(1 for q in per if q[2] and q[3]), 0, 'clamped periods anywhere, %s' % name)
             checked = 0
             for note in tl.notes:
@@ -119,7 +120,7 @@ class ExactPath(unittest.TestCase):
         for glide in (0.0, 0.06):
             r = R.render_result(v, mel, glide=glide, vibrato_cents=0.0)
             tl = r.timeline
-            per = [q for q in layout(v, tl.segments) if q[2]]
+            per = [q for q in layout(v, tl.segments, tl) if q[2]]
             errs = []
             for a, b in zip(tl.notes, tl.notes[1:]):
                 if abs(1200 * math.log2(b['target_hz'] / a['target_hz'])) < 150 or not b['joined']:

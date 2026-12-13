@@ -29,7 +29,7 @@ Good to know:
 - The sound names are the engine's own: IPA symbols for TruVoice ("Hello" is `h ɛ l o`), the L&H symbols for TTS3000 (`h E l O`).
 - TruVoice reports its sounds in small groups, so the boundaries between sounds are less precise than with TTS3000 or a Microsoft voice. Word boundaries are good.
 - **Emphasis** uses the model (the word goes up 3 semitones, the rest of the sentence down 1.5): only the Microsoft engine can be asked how it would stress a word.
-- These are not available for TruVoice and TTS3000 lines: **Variant**, **Long sounds**, the tagged text (**Copy tagged text**, **Measure how close**) and **live voice + tags** on the MS Agent tab. Use the line as a WAV or LWV file, or with **exact sound** on the MS Agent tab.
+- These are not available for TruVoice and TTS3000 lines: **Variant**, **Long sounds**, **Smoothness**, the tagged text (**Copy tagged text**, **Measure how close**) and **live voice + tags** on the MS Agent tab. Use the line as a WAV or LWV file, or with **exact sound** on the MS Agent tab.
 - A saved timeline keeps the voice, the text and your edits, not the recording. When you open it, the engine says the line again (it says it the same way every time). If the engine now says it differently, for example after a TTS3000 voice was replaced by a patched one, VoiceForge says so: make the timeline again.
 
 ## Reading the timeline
@@ -158,12 +158,19 @@ The **MS Agent** tab makes a real Agent character say the line:
 
 MS Agent must be installed (the program looks in `C:\Windows\msagent`). Double Agent is not supported by this button; use an LWV file in your own script instead.
 
-## Long sounds: loop or clip
+## Long sounds: loop or clip, and Smoothness
 
-This box is for the Microsoft voices. A recorded sound unit can only be stretched so far (each voiced frame plays at most three times, so about three times its length). The **Long sounds** box (on the top row, next to **Variant**) says what happens to a sound stretched further:
+These controls are for the Microsoft voices. A recorded sound unit can only be stretched so far (each voiced frame plays at most three times, so about three times its length). The **Long sounds** box (on the top row, next to **Variant**) says what happens to a sound stretched further:
 
-- **loop** (recommended): the unit is played again, so the sound gets the length you asked for. Only sounds past that limit are replayed; shortened words and ordinary stretches keep their length (within a pitch period).
-- **clip**: never replay; very long sounds come out shorter than asked (measured: a whole line stretched four times comes out about 28 % short).
+- **loop** (recommended): the sound gets the length you asked for, held as **Smoothness** says. Only sounds past that limit loop; shortened words and ordinary stretches keep their length (within a pitch period).
+- **clip**: never loop; very long sounds come out shorter than asked (measured: a whole line stretched four times comes out about 28 % short).
+
+**Smoothness** (0 to 100, next to **Long sounds**; on a narrow window it sits on a second line) says how a looping sound is held:
+
+- **0**: the whole unit is played again and again. Every copy starts with the unit's own way in from the sound before it, so a long "o" comes out as "o-o-o-o". This is the loop of VoiceForge 1.2.0 and earlier, kept in case you like it as an effect.
+- **Above 0**: the sound is played once. Its beginning and end stay as recorded; in between, VoiceForge walks back and forth over the steadiest part of the recording for as long as needed and blends the tone and the loudness along the way, so there is no join to hear. Low numbers keep more of the sound's own movement (livelier); high numbers hold a shorter, steadier part (like a held note). 25 to 50 sound the most natural; new lines start at 50.
+
+The value is saved with the line (a line saved by VoiceForge 1.2.0 or earlier opens at 50). The line under the timeline says *Long sounds loop smoothly* or *Long sounds replay their unit*. On the command line: `voiceforge timeline edit LINE.json --smoothness 30`.
 
 ## Extreme values
 

@@ -992,11 +992,28 @@ class Synthesizer:
         self.variant = v
 
     # ------------------------------------------------------------------ decoding
-    def decode_unit(self, unit: int) -> DecodedUnit:
-        """0x636719fa for the current state: whisper flag, noise table position (advanced)."""
+    def unit_cache(self, unit: int) -> _UnitCache:
+        """The decoded, noise-independent part of ``unit`` (decoded once, then cached)."""
         c = self._cache.get(unit)
         if c is None:
             c = self._cache[unit] = _decode_static(self.inventory, unit)
+        return c
+
+    def add_unit(self, cache: _UnitCache, uid: Optional[int] = None) -> int:
+        """Register a unit that is not in the Inventory (a smooth-loop walk, :mod:`voiceforge.ms.smoothloop`) and
+        return its id: ``uid``, or the next free one from :data:`voiceforge.ms.smoothloop.VIRTUAL_BASE`, above
+        every Inventory unit. Segments with that id render it like any other unit."""
+        from .smoothloop import VIRTUAL_BASE
+        if uid is None:
+            uid = VIRTUAL_BASE + sum(1 for k in self._cache if k >= VIRTUAL_BASE)
+        elif uid < VIRTUAL_BASE:
+            raise ValueError('virtual unit ids start at %d' % VIRTUAL_BASE)
+        self._cache[uid] = cache
+        return uid
+
+    def decode_unit(self, unit: int) -> DecodedUnit:
+        """0x636719fa for the current state: whisper flag, noise table position (advanced)."""
+        c = self.unit_cache(unit)
         whisper = bool(self.flags & 1)
         sr = self.sample_rate
         exc = np.zeros(sum(abs(p) for p in c.periods), F32)

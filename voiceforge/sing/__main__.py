@@ -45,6 +45,9 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument('--glide', type=float, default=None,
                     help='slide between joined notes, seconds, centred on the beat (0-0.2; default %s)'
                     % _default('glide'))
+    ap.add_argument('--smoothness', type=float, default=None,
+                    help='how a long note holds its vowel, Microsoft voices (0-100; default %s; 0 = copies of the '
+                         'recorded piece in a row, the old way)' % int(_default('smoothness')))
     ap.add_argument('--consonants', type=float, default=1.0, help='consonant length factor (0.3-2)')
     ap.add_argument('--volume', type=float, default=1.0,
                     help='loudness factor (0-2); when samples clip, the output names the volume that avoids it')
@@ -82,7 +85,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             mel = mel.with_tempo(a.tempo)
         tr = a.transpose if a.transpose in ('auto', 'fit') else int(a.transpose)
         r = render_result(a.voice, mel, engine=a.engine, text=a.text, transpose=tr, vibrato_cents=a.vibrato,
-                          vibrato_rate=a.vibrato_rate, glide=a.glide, consonant_scale=a.consonants, volume=a.volume,
+                          vibrato_rate=a.vibrato_rate, glide=a.glide, smoothness=a.smoothness, consonant_scale=a.consonants, volume=a.volume,
                           vowel=a.vowel, variant=a.variant)
         from ..wavio import write_wav
         write_wav(a.out, r.pcm, r.rate)
