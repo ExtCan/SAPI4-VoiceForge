@@ -60,6 +60,7 @@ SECTIONS = [
     ('start', ''),
     ('ms', 'Microsoft voices'),
     ('lh', 'L&H voices'),
+    ('synth', 'Synth voices'),
     ('perform', 'Perform'),
     ('words', 'Words'),
     ('help', ''),
@@ -92,6 +93,11 @@ PAGES: List[PageSpec] = [
     PageSpec('characters', 'CharactersPage', 'characters', 'Character Voices',
              'L&H TTS3000 and TruVoice character voices: presets, sliders, preview, build, MS Agent settings.', 'lh',
              'character-voices-tts3000'),
+    PageSpec('wavesynth', 'WaveSynthPage', 'wavesynth', 'Wave Synth',
+             'The Wave Synth, VoiceForge\'s own voice engine: robots, game consoles, vocoders, old timers and '
+             'monsters, with a toolbox of voice and synthesizer tools.', 'synth', 'wave-synth',
+             keys=('wavesynth', 'wave-synth', 'wave_synth', 'synth'),
+             cli='voiceforge wavesynth speak "Hello there." --preset Robot -o hello.wav'),
     PageSpec('effects', 'EffectsPage', 'effects', 'Effects & Fantasia X',
              'Effects for any voice (autotune, chorus, robot, singing presets...) and Fantasia X, the engine that '
              'plays them live in MS Agent.', 'perform', 'effects-and-fantasia-x',

@@ -2260,6 +2260,8 @@ DELEGATED = {
     'agent': ('voiceforge.agent.__main__', 'MS Agent: chars, info, speak (a character says a line or plays an LWV), '
                                            'lwv-info / lwv, make-lwv (lip-sync files)'),
     'sing': ('voiceforge.sing.__main__', 'make a voice sing a melody (library tune, notation or MIDI) with lyrics'),
+    'wavesynth': ('voiceforge.wavesynth.__main__', 'the Wave Synth, a voice engine of waveforms and noises: presets, '
+                                                   'settings, speak (WAV and LWV), save a voice'),
 }
 #: short names accepted for delegated sub-commands
 DELEGATED_ALIASES = {'agent': {'lwv': 'lwv-info', 'characters': 'chars'}, 'lexicon': {'ls': 'list', 'rm': 'remove'}}
@@ -3187,8 +3189,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = cmd('gui', cmd_gui, 'open the VoiceForge desktop program (also: VoiceForge.exe)',
             description='Open the VoiceForge desktop program: Library, Designer, Units, Adapt, Morph, Variants &\n'
-                        'Effects, Identity, Build & Install, Character Voices, Effects & Fantasia X, Sing, Speech\n'
-                        'editor, Dictionary and the Manual, with a tooltip on every control.')
+                        'Effects, Identity, Build & Install, Character Voices, Effects & Fantasia X, Wave Synth,\n'
+                        'Sing, Speech editor, Dictionary and the Manual, with a tooltip on every control.')
     from .gui import add_arguments as _gui_arguments
     _gui_arguments(s)
     _register_optional_commands(sub)

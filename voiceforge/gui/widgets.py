@@ -501,7 +501,7 @@ class ParamSlider(ttk.Frame):
         self.unit.grid(row=0, column=3, sticky='w', padx=(4, 0))
         self.reset_btn = ttk.Button(self, text='↺', width=3, command=self.reset, style='Small.TButton')
         self.reset_btn.grid(row=0, column=4, padx=(2, 0))
-        tip(self.reset_btn, 'Reset %s to %s.' % (label.lower(), fmt_num(default, step)))
+        tip(self.reset_btn, lambda: 'Reset %s to %s.' % (self._label_text.lower(), fmt_num(self.default, self.step)))
         # the red badge covers the unit column while it shows (the unit stays in the tooltips): every slider keeps
         # the same width and the value boxes of a column of sliders stay aligned
         self.badge = ExtremeBadge(self)
@@ -643,6 +643,29 @@ class ParamSlider(ttk.Frame):
 
     def reset(self) -> None:
         self.set(self.default, notify=True)
+
+    def set_range(self, lo: float, hi: float, default: Optional[float] = None, step: Optional[float] = None,
+                  unit: Optional[str] = None, help: Optional[str] = None) -> None:
+        """Give the slider another range (and default, step, unit or help): for a setting whose unit follows another
+        one, such as an LFO's depth (cents of pitch, % of volume, octaves of a filter). The value is clamped into
+        the new range; nobody is told (the page that calls this knows)."""
+        self.normal = (float(lo), float(hi))
+        if self.ext is not None:
+            self.ext = (min(self.ext[0], self.normal[0]), max(self.ext[1], self.normal[1]))
+        self.lo, self.hi = self.ext if self.extreme_on else self.normal
+        if default is not None:
+            self.default = float(default)
+        if step is not None:
+            self.step = float(step)
+        if unit is not None:
+            self._unit_text = unit
+            self.unit.configure(text=unit)
+        if help is not None:
+            self._help = help
+        self.scale.configure(from_=self.lo, to=self.hi)
+        self.box.configure(from_=self.lo, to=self.hi, increment=self.step)
+        self.tooltip = self._make_tip()
+        self.set(self.value)
 
     def set_enabled(self, on: bool) -> None:
         """Enable or grey out the slider, its value box and its reset button (the label stays readable)."""

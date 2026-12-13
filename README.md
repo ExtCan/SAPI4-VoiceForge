@@ -85,6 +85,15 @@ lip-synced LWV and let an Agent character sing it.
 
 ![Sing](docs/images/sing.png)
 
+### Wave Synth
+
+VoiceForge's own voice engine, made of waveforms and noises: the speech chip of the 1980s, a game
+console, a robot, a vocoder, an old man, a monster. Start from one of 16 presets and change any tool:
+the way the vowels are made, the buzz and the hiss, vibrato, whole notes or glide, arpeggio, shaky
+voice, creak, growl, tremolo, two LFOs, a resonant filter, ring modulator, chorus, flanger, echo and
+glitch. Sam, Mary or Mike reads the text, so the lip-sync is right. Export WAV or LWV, or let an
+Agent character say it.
+
 ### Speech editor
 
 Direct a line word by word: drag word and sound edges, draw the pitch curve, insert pauses, add
@@ -271,7 +280,7 @@ Every command has `--help`. The local web app from the first version is still th
 * [Tutorial](docs/TUTORIAL.md): your first voice in five minutes, then MS Agent.
 * [User guide](docs/USER_GUIDE.md): every command.
 * [Voice design](docs/VOICE_DESIGN.md), [Effects](docs/EFFECTS.md), [Fantasia X](docs/FANTASIA_X.md),
-  [Singing](docs/SINGING.md), [Performance tools](docs/PERFORMANCE.md),
+  [Singing](docs/SINGING.md), [Performance tools](docs/PERFORMANCE.md), [Wave Synth](docs/WAVESYNTH.md),
   [Installing voices](docs/INSTALLING_VOICES.md).
 * [File formats](docs/FORMATS.md) and the specifications in [docs/formats/](docs/formats/).
 * [ARCHITECTURE.md](ARCHITECTURE.md): how the code fits together.

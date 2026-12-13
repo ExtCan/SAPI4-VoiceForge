@@ -776,12 +776,13 @@ class TestRound3Commands(CLITestCase):
             self.assertEqual(rc, 0, c)
             self.assertIn('usage: voiceforge', out, c)
             self.assertIn('--extreme', out, c)
-        for name in ('lexicon', 'agent', 'sing'):                  # their own command lines, handed over
+        for name in ('lexicon', 'agent', 'sing', 'wavesynth'):     # their own command lines, handed over
             rc, out, err = run(name, '--help')
             self.assertEqual(rc, 0, name)
             self.assertIn('usage:', out, name)
         rc, out, err = run('--help')
-        for name in ('fx', 'fantasiax', 'timeline', 'morph', 'lexicon', 'agent', 'sing', 'limits', 'adapt-script'):
+        for name in ('fx', 'fantasiax', 'timeline', 'morph', 'lexicon', 'agent', 'sing', 'wavesynth', 'limits',
+                     'adapt-script'):
             self.assertIn(name, out)
 
     def test_extreme_flag(self):
@@ -963,6 +964,77 @@ class TestRound3Commands(CLITestCase):
             self.ok('character', 'install', 'x.vfchar')
             self.ok('character', 'install', 'x.vfchar', '--confirm-crash', '--confirm-crash')
         self.assertEqual(seen, [2, 0, 2])
+
+
+class TestWaveSynthCommands(CLITestCase):
+    """``voiceforge wavesynth``: presets, settings, voice files, and speaking a saved phone line (no engine)."""
+
+    def line_file(self):
+        from voiceforge import wavesynth as W
+        ln = W.PhoneLine.from_phones([('', 0.05), ('HH', 0.07), ('AH0', 0.06), ('L', 0.06), ('OW1', 0.25),
+                                      ('', 0.05)], words=[('hello', [1, 2, 3, 4])], text='Hello.')
+        path = self.p('hello.line.json')
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(ln.to_dict(), f)
+        return path
+
+    def test_presets_and_settings(self):
+        from voiceforge import wavesynth as W
+        out = self.ok('wavesynth', 'presets')
+        for name in W.PRESETS:
+            self.assertIn(name, out)
+        out = self.ok('wavesynth', 'presets', 'old-timer')
+        self.assertIn('shaky_on=True', out)
+        d = self.json_of('wavesynth', 'presets', 'Robot', '--json')
+        self.assertEqual((d['name'], d['settings']['ring_on']), ('Robot', True))
+        self.assertEqual(len(self.json_of('wavesynth', 'presets', '--json')), len(W.PRESETS))
+        rows = self.json_of('wavesynth', 'settings', '--json')
+        self.assertEqual([r['key'] for r in rows], [p.key for p in W.PARAMS])
+        self.assertIn('vibrato_depth', self.ok('wavesynth', 'settings'))
+        self.fails('wavesynth', 'presets', 'Laser', contains='no preset called')
+
+    def test_save_a_voice(self):
+        from voiceforge import wavesynth as W
+        path = self.p('tin.wsv')
+        self.ok('wavesynth', 'save', path, '--preset', 'Robot', '--set', 'pitch=80', '--set', 'echo_on=on',
+                '--name', 'Tin man')
+        v, name = W.load_voice(path)
+        self.assertEqual((name, v['pitch'], v['echo_on'], v['ring_on']), ('Tin man', 80.0, True, True))
+        self.ok('wavesynth', 'save', self.p('tin2.wsv'), '--voice', path, '--reader', 'mary')
+        v2, name2 = W.load_voice(self.p('tin2.wsv'))
+        self.assertEqual((name2, v2['reader'], v2['pitch']), ('tin2', 'mary', 80.0))
+        self.fails('wavesynth', 'save', self.p('x.wsv'), '--set', 'laser_eyes=on', contains='unknown wave synth')
+        self.fails('wavesynth', 'save', self.p('x.wsv'), '--set', 'pitch', contains='KEY=VALUE')
+        self.fails('wavesynth', 'save', self.p('x.wsv'), '--set', 'method=laser', contains='method must be')
+        self.fails('wavesynth', 'save', self.p('x.wsv'), '--voice', self.p('missing.wsv'))
+
+    def test_speak_a_saved_line(self):
+        from voiceforge.agent import lwv
+        line = self.line_file()
+        d = self.json_of('wavesynth', 'speak', '--line', line, '--preset', 'Chip', '-o', self.p('hi.wav'),
+                         '--lwv', self.p('hi.lwv'), '--json')
+        pcm, rate = read_wav(d['output'], dtype=np.int16)
+        self.assertEqual(rate, 11025)
+        self.assertGreater(int(np.max(np.abs(pcm))), 3000)
+        self.assertEqual(lwv.validate_lwv(d['lwv']), [])
+        out = self.ok('wavesynth', 'speak', '--line', line, '--set', 'tremolo_on=on', '-o', self.p('t.wav'))
+        self.assertIn('tremolo', out)
+        a = read_wav(self.p('t.wav'), dtype=np.int16)[0]
+        self.ok('wavesynth', 'speak', '--line', line, '--set', 'tremolo_on=on', '--seed', '7', '-o', self.p('u.wav'))
+        self.assertTrue(np.array_equal(a, read_wav(self.p('u.wav'), dtype=np.int16)[0]))
+        self.fails('wavesynth', 'speak', '-o', self.p('n.wav'), contains='give the text')
+        self.fails('wavesynth', 'speak', '--line', self.p('missing.json'), '-o', self.p('n.wav'))
+
+    @unittest.skipIf(NEEDS_SETUP, SETUP_SKIP)
+    def test_speak_text_offline(self):
+        d = self.json_of('wavesynth', 'speak', 'Hello there.', '--engine', 'python', '--preset', 'Toy',
+                         '-o', self.p('h.wav'), '--json')
+        self.assertEqual(d['rate'], 8000)
+        self.assertEqual(d['reader'], 'sam')
+        d = self.json_of('wavesynth', 'line', 'Hello there.', '--engine', 'python', '--reader', 'mike',
+                         '-o', self.p('h.line.json'), '--json')
+        self.assertGreater(d['phones'], 4)
+        self.ok('wavesynth', 'speak', '--line', self.p('h.line.json'), '-o', self.p('h2.wav'))
 
 
 class TestCrashConfirmation(CLITestCase):

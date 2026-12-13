@@ -7,6 +7,8 @@ There are two families of voices:
 - **Microsoft voices** (Sam, Mary and Mike, engine `msttssyn.dll`). VoiceForge can take them completely apart, change anything and build new voices with their own name and GUID. Most pages of this program are about them.
 - **L&H voices** (TTS3000 in nine languages, and TruVoice, the American English engine behind Genie, Merlin, Peedy and Robby). These are edited on the **Character Voices** page.
 
+VoiceForge also has a voice engine of its own, the **Wave Synth** (under **Synth voices**): robots, game consoles, vocoders and other voices made of waveforms and noises. See [Wave Synth](22-wave-synth.md).
+
 > **Tip:** Hover over any button, slider or box for a moment: every control has a tooltip that says what it does, its range and a typical value. The **?** button in the top right corner of each page opens the part of this manual that belongs to it (F1 does the same).
 
 ## One-time setup

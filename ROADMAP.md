@@ -242,8 +242,22 @@ the user, who judges them by ear before the rest is built. Measurements alone ar
 7. **A new VoiceForge engine** that makes voices by synthesizing waveforms and noises.
    **Scope (13 December):** a toolbox with presets (among them a classic 1980s formant voice and
    chip-style voices) that also speaks live in MS Agent, as a SAPI 4 engine of its own with an
-   install script the user runs. **Status:** a prototype with nine presets was made outside the
-   repository. Its listening samples are waiting for the user's verdict before it is built in.
+   install script the user runs.
+   * **Approved by ear (13 December), in three rounds of samples:**
+     * the nine first presets; Classic is the default;
+     * the tools. The user asked for "things that a voice would have and also a computerized sound
+       system would have";
+     * the shaky voice and creak, redone after the second round, at 50 % by default.
+   * **Built in, not released yet** (CHANGELOG.md, [Unreleased], Added):
+     * the package `voiceforge/wavesynth/` (docs/WAVESYNTH.md), with 16 presets and 15 tools;
+     * the Wave Synth page in the program, with a manual page;
+     * `voiceforge wavesynth` on the command line;
+     * LWV export and Speak in MS Agent with lip-sync.
+
+     The package gives exactly the approved prototype's samples (all presets, 25 tool settings).
+   * **Still to do:** the live SAPI 4 engine for MS Agent. It will be a 32-bit DLL that lets the
+     Microsoft engine read the text, replaces the sound with the Wave Synth's and keeps the timing.
+     The DSP has to be ported to C, and the install script is the user's to run.
 8. **Smoother phoneme loops**, as an option such as a smoothness slider, not a fixed change.
    **Done, not released yet** (CHANGELOG.md, [Unreleased], Added). The user listened to the
    prototype's samples on 13 December: "you can hardly hear the loop"; 25 and 50 both sounded

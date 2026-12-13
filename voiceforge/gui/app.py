@@ -454,13 +454,13 @@ class VoiceForgeApp:
         side = ttk.Frame(main, style='Sidebar.TFrame', padding=(0, 8, 0, 6))
         side.grid(row=0, column=0, sticky='ns')
         self.sidebar = side
-        logo = ttk.Frame(side, style='Sidebar.TFrame', padding=(14, 0, 14, 8))
+        logo = ttk.Frame(side, style='Sidebar.TFrame', padding=(14, 0, 14, 4))
         logo.pack(fill='x')
         if 'logo' in self._images:
             ttk.Label(logo, image=self._images['logo'], style='Sidebar.TLabel').pack(side='left', padx=(0, 8))
         logo_label = ttk.Label(logo, text='VoiceForge', style='Logo.TLabel')
         logo_label.pack(side='left')
-        # the version sits in the logo's tooltip (and Help > About), so 15 pages fit the smallest window
+        # the version sits in the logo's tooltip (and Help > About), so 16 pages fit the smallest window
         tip(logo_label, 'VoiceForge %s: make your own voices for the 1999 speech engines of MS Agent.' % __version__)
         self.nav_buttons: Dict[str, ttk.Radiobutton] = {}
         self.nav_headings: Dict[str, ttk.Label] = {}
@@ -474,7 +474,7 @@ class VoiceForgeApp:
                 head = headings.get(section, '')
                 if head:
                     lab = ttk.Label(side, text=head.upper(), style='NavHead.Sidebar.TLabel')
-                    lab.pack(fill='x', padx=(16, 6), pady=(3, 0))
+                    lab.pack(fill='x', padx=(16, 6), pady=(2, 0))
                     self.nav_headings[section] = lab
             b = ttk.Radiobutton(side, text=spec.title, value=key, variable=self.nav_var,
                                 style='Compact.Nav.Toolbutton', command=lambda k=key: self.show_page(k), width=15)
@@ -568,7 +568,7 @@ class VoiceForgeApp:
         """The compact navigation buttons and the group headings of the sidebar (derived from the theme's
         ``Nav.Toolbutton`` and ``Sidebar.TLabel``, so they follow light/dark)."""
         s = ttk.Style(self.root)
-        s.configure('Compact.Nav.Toolbutton', padding=(12, 2))
+        s.configure('Compact.Nav.Toolbutton', padding=(12, 1))      # 16 pages and 5 headings fit 620 px
         s.configure('NavHead.Sidebar.TLabel', font='VFSmall', padding=0)
 
     def page_class(self, key: str) -> type:

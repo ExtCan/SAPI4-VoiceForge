@@ -143,8 +143,8 @@ class TestLayout(_TmpWork):
         self.check_pages(2.0)
 
     def test_navigation_fits_the_smallest_window(self):
-        """Fifteen pages, grouped: every navigation entry and the light/dark button stay visible at the minimum
-        window size, at 100 % and at 150 % text size."""
+        """Sixteen pages in five groups: every navigation entry and the light/dark button stay visible, at their
+        full height, at the minimum window size, at 100 % and at 150 % text size."""
         from voiceforge.gui.app import MIN_SIZE, ui_scale
         for scaling in (None, 2.0):
             app = self.make_app(scaling=scaling, visible=True)
@@ -158,6 +158,8 @@ class TestLayout(_TmpWork):
             tb = app.theme_btn
             self.assertLessEqual(tb.winfo_rooty() + tb.winfo_height(), bottom + 1, scaling)
             self.assertGreaterEqual(tb.winfo_rooty(), app.nav_buttons['manual'].winfo_rooty(), scaling)
+            for b in list(app.nav_buttons.values()) + [tb]:     # nothing squeezed (a full sidebar shrinks the last)
+                self.assertGreaterEqual(b.winfo_height(), b.winfo_reqheight() - 1, (scaling, str(b)))
 
     def test_extreme_mode_keeps_the_layout(self):
         """With extreme values mode on and red badges showing, the Designer still needs no sideways scrolling at

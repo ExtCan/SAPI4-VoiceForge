@@ -6,9 +6,29 @@ All notable changes to VoiceForge are listed here. The format follows
 
 ## [Unreleased]
 
-Long sounds loop smoothly. The known issues of 1.0.0 are fixed, and three problems found on the way.
+A new voice engine, the Wave Synth. Long sounds loop smoothly. The known issues of 1.0.0 are fixed,
+and three problems found on the way.
 
 ### Added
+
+* **The Wave Synth: VoiceForge's own voice engine**, made of waveforms and noises, like the speech
+  chips of the 1980s, old game consoles and synthesizers. A Microsoft voice (Sam, Mary or Mike)
+  reads the text and the Wave Synth makes the sound, so lines keep the engine's timing and MS
+  Agent's lip-sync works. Nothing of the Microsoft or L&H engines is in its sound.
+  * **16 presets**, approved by ear: Classic (the 1980s speech chip, the default), Classic higher,
+    Smooth, Chip, Chip soft, Robot, Toy, Whisper, Vocoder, Vocoder octaves, Old timer, Alien,
+    Radio, Arcade, Monster and Broken robot.
+  * **A toolbox.** The vowels are made by formant filters, chip-style formant oscillators or a
+    vocoder, with a choice of buzz wave, hiss, sample rate and bits. The tools are vibrato (with a
+    delay), whole notes or glide, arpeggio, shaky voice, creak, growl, tremolo, two LFOs, a
+    resonant filter, ring modulator, tin can, chorus, flanger, echo and glitch.
+  * **The Wave Synth page** (a new sidebar section, *Synth voices*): presets, a tab per group of
+    tools, tooltips on every control, settings that do nothing for the current voice greyed out,
+    voice files (`.wsv`), WAV and LWV export, and **Speak in MS Agent** with lip-sync. There is a new
+    manual page.
+  * Command line: `voiceforge wavesynth presets|settings|speak|save|line`.
+  * Live in MS Agent (a SAPI 4 engine of its own) comes later; until then, use LWV files or Speak
+    in MS Agent.
 
 * **Smoothness: long sounds without the "o-o-o-o"** (Microsoft voices). A sound stretched past what
   one recorded unit can hold used to be played as copies of the unit, and every copy started again

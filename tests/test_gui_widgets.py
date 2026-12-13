@@ -338,13 +338,13 @@ class TestCliEntry(unittest.TestCase):
         text = G.build_arg_parser().format_help()
         for k in G.PAGE_KEYS:
             self.assertIn(k, text)
-        for title in ('Effects & Fantasia X', 'Sing', 'Speech editor', 'Morph', 'Dictionary'):
+        for title in ('Effects & Fantasia X', 'Wave Synth', 'Sing', 'Speech editor', 'Morph', 'Dictionary'):
             self.assertIn(title, G.__doc__)
 
     def test_pages_import(self):
         from voiceforge.gui.pages import PAGE_MODULES, page_classes
         classes = page_classes()
-        self.assertEqual(len(classes), len(PAGE_MODULES))          # 15 pages since round 3
+        self.assertEqual(len(classes), len(PAGE_MODULES))          # 16 pages since round 4 (Wave Synth)
         for c in classes:
             self.assertTrue(c.nav_tip, c.__name__)
             self.assertFalse(c.__name__.startswith('Broken'), c.__name__)

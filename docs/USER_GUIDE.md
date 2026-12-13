@@ -374,16 +374,17 @@ lists the keys, ranges and help texts).
 engine's registry entries, so that route cannot use `--apply`). `agent` prints the TTSModeID, the .acs
 Pitch / Speed, the `\Pit=..\ \Spd=..\` tag prefix and a VBScript or JScript example.
 
-### Effects, singing, the speech editor, MS Agent and dictionaries
+### Effects, singing, the speech editor, the Wave Synth, MS Agent and dictionaries
 
-These commands came with the effects and performance tools. Each has `--help` with examples; the
-documents named here explain them in depth.
+These commands came with the effects and performance tools and the Wave Synth. Each has `--help`
+with examples; the documents named here explain them in depth.
 
 | Command | What it does | Details |
 |---|---|---|
 | `fx` (`list`, `presets`, `apply`, `say`) | effects for any voice: list them, apply a chain or a preset to a WAV, or speak with the original engine and apply effects (word events steer them) | [EFFECTS.md](EFFECTS.md) |
 | `fantasiax` (`modes`, `preview`, `say`, `starter`, `install-script`, `snippet`) | Fantasia X, the live-effects engine for MS Agent: list and preview modes (nothing installed), write the starter set, write the elevated install scripts (never runs them), MS Agent code | [FANTASIA_X.md](FANTASIA_X.md) |
 | `sing` | make a voice sing a library tune, note notation or a MIDI file, with your lyrics | [SINGING.md](SINGING.md) |
+| `wavesynth` (`presets`, `settings`, `speak`, `save`, `line`) | the Wave Synth, VoiceForge's own voice engine of waveforms and noises: list the presets and settings, speak a text to WAV and LWV, save a voice file | [WAVESYNTH.md](WAVESYNTH.md) |
 | `timeline` (`make`, `transfer`, `edit`, `render`, `words`) | the speech editor: a line word by word, "say it like I said it" from a recording, render to WAV or LWV | [PERFORMANCE.md](PERFORMANCE.md) |
 | `morph A B --t T -o OUT.vce` | blend two Microsoft voices that share their unit tree (Mary, Mike and voices made from them) | [PERFORMANCE.md](PERFORMANCE.md) |
 | `agent` (`chars`, `info`, `speak`, `lwv-info`, `make-lwv`) | MS Agent: list the characters, make one say a line or play an LWV, read and make lip-sync files | [the manual's MS Agent testing page](manual/21-ms-agent-testing.md), [formats/lwv.md](formats/lwv.md) |
@@ -424,10 +425,16 @@ controls. Started from VoiceForge.exe, "Pin to taskbar" on the window pins Voice
 | **Designer** | A new Microsoft voice from a base voice, a preset and a slider for every design parameter, with an A/B preview; keep it or save it as `.vce`. |
 | **Units** | Search, see (waveform, spectrogram, LSF tracks), hear and replace the recorded units of a voice, from a file or the microphone. |
 | **Adapt** | Record or load a few sentences with transcripts and move a stock voice towards your own. |
+| **Morph** | Blend Mary and Mike, or voices made from them, into a new voice anywhere in between ([manual](manual/18-morph.md)). |
 | **Variants & Effects** | The effect modes of a voice (whisper, hall, telephone, robot ...). |
 | **Identity** | Name, gender, age, speaker, style, base pitch and speed, mode GUID. |
 | **Build & Install** | Validate, save, export, write the administrator install script, TTSModeID and example scripts. |
 | **Character Voices** | L&H TTS3000 and TruVoice character voices (3.2). |
+| **Wave Synth** | VoiceForge's own voice engine of waveforms and noises: 16 presets and a toolbox (vibrato, LFOs, filter, echo ...); WAV, LWV and Speak in MS Agent ([manual](manual/22-wave-synth.md)). |
+| **Effects & Fantasia X** | 23 effects and 21 presets on any voice, with a preview; Fantasia X voices that MS Agent characters speak with live ([manual](manual/15-effects-and-fantasia-x.md)). |
+| **Sing** | A library tune, typed notes or a MIDI file, with your lyrics; WAV, LWV and Sing in MS Agent ([manual](manual/16-singing.md)). |
+| **Speech editor** | A line directed word by word: timing, pitch curve, pauses, emphasis, "Say it like I said it"; WAV, LWV, tagged text and Speak in MS Agent ([manual](manual/17-speech-editor.md)). |
+| **Dictionary** | The engines' pronunciation dictionaries: see, add and test words ([manual](manual/19-dictionary.md)). |
 | **Manual** | The manual: how to do each task, with search. |
 
 Settings (theme, window size, recent files, the preview sentence) are kept in

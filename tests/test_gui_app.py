@@ -120,8 +120,8 @@ class TestAppStructure(GuiBase):
         app = self.app
         app.build_all_pages()
         self.assertEqual(app.page_order, ['home', 'library', 'designer', 'units', 'adapt', 'morph', 'variants',
-                                          'identity', 'build', 'characters', 'effects', 'sing', 'editor',
-                                          'dictionary', 'manual'])
+                                          'identity', 'build', 'characters', 'wavesynth', 'effects', 'sing',
+                                          'editor', 'dictionary', 'manual'])
         for key in app.page_order:
             app.show_page(key)
             self.root.update()
@@ -307,7 +307,7 @@ class TestRound3Integration(GuiBase):
         status = self.app.status_label.master.winfo_reqheight()
         self.assertLessEqual(self.app.sidebar.winfo_reqheight() + status, int(round(MIN_SIZE[1] * s)),
                              'the navigation column must fit the minimum window height')
-        self.assertEqual(set(self.app.nav_headings), {'ms', 'lh', 'perform', 'words'})
+        self.assertEqual(set(self.app.nav_headings), {'ms', 'lh', 'synth', 'perform', 'words'})
 
     def test_home_tiles_lead_somewhere(self):
         from voiceforge.gui import manual

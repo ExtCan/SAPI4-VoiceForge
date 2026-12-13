@@ -709,3 +709,30 @@ Nothing is pushed without the user's go-ahead.
 * Legal: no Microsoft or L&H files, extracted data, renders of the original voices,
   engine-disassembly dumps, or engine-derived word-pronunciation tables in git. The lexicon is built
   locally on first run from the user's own engine.
+
+## 19. The Wave Synth: `voiceforge/wavesynth/` (round 4, item 7)
+VoiceForge's own voice engine, made of waveforms and noises: a toolbox with 16 presets. A Microsoft
+voice reads the text, and the Wave Synth makes the sound. docs/WAVESYNTH.md has the details.
+* **Modules:**
+  * `line.py`: `PhoneLine`, the reader's phones, times, loudness, words and pitch curve. It is made
+    from `perform.timeline.Timeline.from_text`, by hand (`from_phones`) or from JSON.
+  * `phones.py`: formants and hiss per phone, from published measurements (Klatt 1980; Peterson and
+    Barney 1952), not from engine data.
+  * `score.py`: per-sample tracks (formants, bandwidths, voicing, aspiration, frication, pitch). The
+    phones keep the line's times.
+  * `dsp.py`: band-limited waves, noises, resonators, a state-variable filter, LFOs and the limiter.
+  * `engine.py`: `render_settings(line, settings, seed)`. The vowels are made by formant filters,
+    formant oscillators or a vocoder; then come the pitch tools, the filter, the effects and the
+    finish (-18 dB RMS).
+  * `voice.py`: the settings (`PARAMS`, in the units people think in), `validate`, `applies`,
+    `to_engine`, the presets and the `.wsv` voice files.
+* **Rules:**
+  * numpy only;
+  * every tool keeps the length and timing of the line (so LWV lip-sync and MS Agent stay right);
+  * randomness comes from generators seeded by `seed`, so the output is repeatable;
+  * the approved sound is kept sample for sample. Change it only with new listening samples.
+* **Program:** `gui/pages/wavesynth.py`, a page in its own sidebar section, *Synth voices*. Its
+  manual topic is `wave-synth`.
+* **Command line:** `voiceforge wavesynth` (`wavesynth/__main__.py`).
+* **Next:** a live SAPI 4 engine for MS Agent: a 32-bit DLL in C that lets `msttssyn` read the text,
+  replaces the sound and keeps the timing, with an install script the user runs.
