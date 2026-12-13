@@ -7,7 +7,10 @@ are available, and are skipped with VOICEFORGE_FAST=1 or VOICEFORGE_NO_AGENT=1.
 import os
 import shutil
 import struct
+import subprocess
+import sys
 import tempfile
+import threading
 import time
 import unittest
 import zlib
@@ -284,9 +287,9 @@ class TestSpeakPlumbing(unittest.TestCase):
             self.skipTest('the temp folder has no ANSI form here, so nothing can be staged in it')
 
     def _fake_run(self, rc=0, summary=None):
-        def run(args, timeout):
+        def run(args, timeout, cancel=None):
             audio = args[args.index('--audio') + 1] if '--audio' in args else None
-            self.calls.append({'args': list(args), 'outer': timeout,
+            self.calls.append({'args': list(args), 'outer': timeout, 'cancel': cancel,
                                'audio_exists': bool(audio and os.path.isfile(audio))})
             return rc, [dict(summary or {'ok': True, 'speak_ms': 2000.0, 'hr': '0x00000000'})], ''
         return mock.patch.object(msagent, '_run', side_effect=run)
@@ -346,6 +349,88 @@ class TestSpeakPlumbing(unittest.TestCase):
         self.assertEqual(r.error, 'character not found')
 
 
+class TestCancel(unittest.TestCase):
+    """Cancel stops the character, and one performance never overlaps another (round 4, item 9)."""
+    OK = {'ok': True, 'speak_ms': 10.0, 'hr': '0x00000000'}
+
+    def test_cancel_is_handed_to_agentspeak(self):
+        stop = lambda: False                                               # noqa: E731
+        with mock.patch.object(msagent, '_run', return_value=(0, [dict(self.OK)], '')) as run:
+            r = msagent.speak('Merlin', 'Hi', cancel=stop)
+        self.assertTrue(r.ok)
+        self.assertIs(run.call_args[0][2], stop)
+
+    def test_one_performance_at_a_time(self):
+        spans, lock = [], threading.Lock()
+
+        def run(args, timeout, cancel=None):
+            a = time.monotonic()
+            time.sleep(0.3)
+            with lock:
+                spans.append((a, time.monotonic()))
+            return 0, [dict(self.OK)], ''
+        with mock.patch.object(msagent, '_run', side_effect=run):
+            ts = [threading.Thread(target=msagent.speak, args=('Merlin', 'Hi %d' % i)) for i in range(3)]
+            for th in ts:
+                th.start()
+            for th in ts:
+                th.join(10)
+        spans.sort()
+        self.assertEqual(len(spans), 3)
+        for (a0, a1), (b0, b1) in zip(spans, spans[1:]):
+            self.assertGreaterEqual(b0, a1)                                # the next starts after the last ends
+
+    def test_cancel_while_waiting_for_the_one_before(self):
+        self.assertTrue(msagent._PERFORMANCE.acquire(timeout=5))             # a performance is running
+        try:
+            with mock.patch.object(msagent, '_run', side_effect=AssertionError('must not start')):
+                t0 = time.monotonic()
+                r = msagent.speak('Merlin', 'Hi', cancel=lambda: time.monotonic() - t0 > 0.2)
+        finally:
+            msagent._PERFORMANCE.release()
+        self.assertFalse(r.ok)
+        self.assertEqual((r.returncode, r.error), (7, 'stopped'))
+        self.assertLess(time.monotonic() - t0, 3)
+
+    def test_old_agentspeak_is_left_to_finish(self):
+        done = subprocess.CompletedProcess([], 0, '{"ok": true}\n', '')
+        with mock.patch.object(msagent, '_require_exe', return_value='agentspeak.exe'), \
+                mock.patch.object(msagent, '_supports_stop', return_value=False), \
+                mock.patch.object(msagent.subprocess, 'run', return_value=done) as run, \
+                mock.patch.object(msagent, '_run_cancellable', side_effect=AssertionError('no stop event')):
+            rc, lines, _err = msagent._run(['speak'], 30, lambda: True)
+        self.assertEqual((rc, lines), (0, [{'ok': True}]))
+        self.assertNotIn('--stop-event', run.call_args[0][0])
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows events')
+    def test_stop_event_reaches_the_process(self):
+        with mock.patch.object(msagent, '_require_exe', return_value='agentspeak.exe'), \
+                mock.patch.object(msagent, '_supports_stop', return_value=True), \
+                mock.patch.object(msagent, '_run_cancellable', return_value=(0, '', '')) as rc_:
+            msagent._run(['speak', '--char', 'Merlin'], 30, lambda: False)
+        cmd = rc_.call_args[0][0]
+        self.assertEqual(cmd[-2], '--stop-event')
+        # a stand-in for agentspeak that waits on the named event as agentspeak does
+        child = ('import ctypes, sys\n'
+                 'from ctypes import wintypes\n'
+                 'k = ctypes.WinDLL("kernel32")\n'
+                 'k.OpenEventW.restype = wintypes.HANDLE\n'
+                 'k.OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]\n'
+                 'k.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]\n'
+                 'h = k.OpenEventW(0x00100000, False, sys.argv[1])\n'
+                 'sys.exit(3 if not h else 7 if k.WaitForSingleObject(h, 20000) == 0 else 6)\n')
+        stop = msagent._StopEvent()
+        try:
+            self.assertTrue(stop.handle)
+            t0 = time.monotonic()
+            rc, _out, _err = msagent._run_cancellable([sys.executable, '-I', '-c', child, stop.name], 30,
+                                                      lambda: time.monotonic() - t0 > 0.5, stop)
+        finally:
+            stop.close()
+        self.assertEqual(rc, 7)                                            # it saw the event and stopped
+        self.assertLess(time.monotonic() - t0, 10)
+
+
 def _live_ok():
     return os.name == 'nt' and not FAST and not NO_AGENT and msagent.available(build=False)
 
@@ -381,6 +466,20 @@ class TestLive(unittest.TestCase):
             a1, a2 = msagent.mouth_activity(r1), msagent.mouth_activity(r2)
             self.assertGreaterEqual(a1['distinct'], 4, a1)         # closed, wide4, narrow, wide2, medium
             self.assertEqual(a2['changed_frames'], 0, a2)          # all 'm': the mouth stays put
+
+    def test_cancel_stops_the_character(self):
+        if 'merlin' not in [c['name'].lower() for c in msagent.characters()]:
+            self.skipTest('Merlin.acs not installed')
+        if not msagent._supports_stop(msagent.exe_path(build=False)):
+            self.skipTest('this agentspeak.exe predates --stop-event (rebuild tools/agentspeak)')
+        t0 = time.monotonic()
+        r = msagent.speak('Merlin', 'This sentence is long, and Merlin says it again and again. ' * 10,
+                          position=(200, 200), hold_ms=0, timeout=120, cancel=lambda: time.monotonic() - t0 > 4)
+        took = time.monotonic() - t0
+        self.assertEqual((r.returncode, r.error), (7, 'stopped'), r.stderr)
+        self.assertLess(took, 4 + msagent.STOP_GRACE_S)                     # not the minute the text takes
+        hidden = [e for e in r.events if e.get('event') == 'VisibleState' and e.get('visible') == 0]
+        self.assertTrue(hidden, r.events)                                  # and the character went away
 
     def test_tts_mode(self):
         if 'genie' not in [c['name'].lower() for c in msagent.characters()]:

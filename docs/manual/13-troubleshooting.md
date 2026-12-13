@@ -69,7 +69,7 @@ path=C:\path\to\python.exe
 
 ## Cancelling and stuck jobs
 
-**Cancel** in the status bar stops waiting for the running job. A step that runs inside the original engine finishes in the background and its result is thrown away. If the program seems stuck, wait for the job in the status bar; a formant change takes up to half a minute, adaptation about a minute or more.
+**Cancel** in the status bar stops waiting for the running job. A step that runs inside the original engine finishes in the background and its result is thrown away. An MS Agent character that is speaking or singing stops and goes away within about two seconds. If the program seems stuck, wait for the job in the status bar; a formant change takes up to half a minute, adaptation about a minute or more.
 
 ## Where to look
 

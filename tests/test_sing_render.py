@@ -21,7 +21,7 @@ import numpy as np
 
 from voiceforge.errors import FormatError, ValidationError
 from voiceforge.sing import dsp, melodies
-from voiceforge.sing.melody import Melody, Note, cents, parse_notation
+from voiceforge.sing.melody import Melody, Note, cents, midi_to_hz, parse_notation
 
 R = importlib.import_module('voiceforge.sing.render')   # the package re-exports a render() function
 FAST = os.environ.get('VOICEFORGE_FAST') == '1'
@@ -153,6 +153,34 @@ class Plumbing(unittest.TestCase):
         self.assertEqual(R.choose_transpose(m, 60.0, 160.0, None, 5), 5)
         with self.assertRaises(ValueError):
             R.choose_transpose(m, 60.0, 160.0, None, 'up')
+
+    def test_truvoice_range_has_a_floor(self):
+        """Round 4, item 9: TruVoice Adult Male #2 (Peedy, base pitch 50 Hz) sang the C-major scale at C1-C2
+        (33-65 Hz, 'transposed by -36'). The range now starts at TRUVOICE_SING_FLOOR_HZ: the scale goes to
+        C2-C3. A voice whose range is above the floor keeps it as it was; TTS3000 has no floor."""
+        from unittest import mock
+        scale = parse_notation('C4 D4 E4 F4 G4 A4 B4 C5')
+
+        def rng(kind, hz):
+            with mock.patch.object(R, '_lh_natural_hz', return_value=hz):
+                return R.voice_range(R.resolve_singer('%s:%s' % (kind, 'Adult Male #2' if kind == 'truvoice'
+                                                                  else 'eng/male')))
+        peedy = rng('truvoice', 50.0)
+        self.assertGreaterEqual(peedy['low_hz'], R.TRUVOICE_SING_FLOOR_HZ)
+        self.assertGreaterEqual(peedy['high'] - peedy['low'], 12)
+        self.assertTrue(peedy['low'] <= peedy['sweet'] <= peedy['high'])
+        shift = R.choose_transpose(scale, peedy['low_hz'], peedy['high_hz'], midi_to_hz(peedy['sweet']), 'auto')
+        self.assertEqual(shift, -24)                                     # C2-C3, not C1-C2 (-36)
+        # Adult Male #1 (base 85 Hz) only loses the notes under the floor; a female voice is unchanged
+        m1 = rng('truvoice', 85.0)
+        c = int(round(R.hz_to_midi(85.0)))
+        self.assertEqual((m1['high'], m1['sweet']), (c + 14, c + 4))
+        self.assertGreaterEqual(m1['low_hz'], R.TRUVOICE_SING_FLOOR_HZ)
+        c = int(round(R.hz_to_midi(208.0)))
+        self.assertEqual({k: rng('truvoice', 208.0)[k] for k in ('low', 'high', 'sweet')},
+                         {'low': c - 10, 'high': c + 14, 'sweet': c + 4})
+        c = int(round(R.hz_to_midi(50.0)))
+        self.assertEqual(rng('tts3000', 50.0)['low'], c - 10)
 
 
 class MicrosoftExact(unittest.TestCase):

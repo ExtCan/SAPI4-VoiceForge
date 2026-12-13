@@ -41,6 +41,10 @@ class _TmpWork(unittest.TestCase):
         cls.tmp = tempfile.mkdtemp(prefix='vf_gui_layout_')
         cls._old_work = os.environ.get('VOICEFORGE_WORK')
         os.environ['VOICEFORGE_WORK'] = os.path.join(cls.tmp, 'work')
+        # the Dictionary page reads dictionaries kept in the temp folder: it never probes the real VirtualStore
+        # for UAC virtualization (round 4, item 9) nor touches the user's dictionaries
+        cls._old_lex = os.environ.get('VOICEFORGE_LEXICON_DIR')
+        os.environ['VOICEFORGE_LEXICON_DIR'] = os.path.join(cls.tmp, 'lexicons')
 
     @classmethod
     def tearDownClass(cls):
@@ -48,6 +52,10 @@ class _TmpWork(unittest.TestCase):
             os.environ.pop('VOICEFORGE_WORK', None)
         else:
             os.environ['VOICEFORGE_WORK'] = cls._old_work
+        if cls._old_lex is None:
+            os.environ.pop('VOICEFORGE_LEXICON_DIR', None)
+        else:
+            os.environ['VOICEFORGE_LEXICON_DIR'] = cls._old_lex
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def make_app(self, scaling=None, visible=False):
@@ -174,6 +182,38 @@ class TestLayout(_TmpWork):
         finally:
             app.set_extreme(False)                 # also saves the setting: the next window starts normal
             limits.set_extreme(False)
+
+    def test_word_controls_and_adapt_results_fit_1024x700(self):
+        """Round 4, item 9: on a 1024 x 700 window the Speech editor's word controls (down to Reset everything)
+        and every result tab of Adapt are in view without scrolling; a taller tab still brings the scroll bar."""
+        from voiceforge.gui.app import ui_scale
+        app = self.make_app(visible=True)
+        s = ui_scale(app.root)
+        size_window(self, app.root, int(round(1024 * s)), int(round(700 * s)))
+
+        def in_view(page, last):
+            vp = page.viewport
+            bottom = vp.canvas.winfo_rooty() + vp.canvas.winfo_height()
+            return not vp.vsb.winfo_ismapped(), last.winfo_rooty() + last.winfo_height() <= bottom + 1
+        ed = app.show_page('editor')
+        # about the longest texts these lines get with a timeline
+        ed.info_label.configure(text='Microsoft Sam · variant Whisper · 6.41 s · 12 edits · Exact: original engine '
+                                     'timeline, bit-exact back end · Long sounds replay their unit')
+        ed.sel_label.configure(text='Selected: "Hello!" · 0.01–0.68 s · 85 Hz average')
+        self.pump(app)
+        self.assertEqual(in_view(ed, ed.reset_all_btn), (True, True))
+        self.assertEqual(in_view(ed, ed.word_buttons[-1]), (True, True))         # Pause: After
+        ed.notebook.select(ed.tab_export)                                         # the tallest tab
+        self.pump(app)
+        self.assertTrue(ed.viewport.vsb.winfo_ismapped())                         # noticed: it scrolls
+        ed.notebook.select(ed.tab_word)
+        self.pump(app)
+        self.assertFalse(ed.viewport.vsb.winfo_ismapped())
+        ad = app.show_page('adapt')
+        for tab in ad.results.tabs():
+            ad.results.select(tab)
+            self.pump(app)
+            self.assertEqual(in_view(ad, ad.results), (True, True), ad.results.tab(tab, 'text'))
 
     def test_window_opens_where_planned(self):
         """Size and position are applied before the theme creates the window frame; set later, Windows

@@ -12,7 +12,7 @@ What you hear is exact. The timeline comes from the original engine, and every r
 2. Type the line in the text box. SAPI tags such as `\Pau=300\` or `\Emp\` work too.
 3. Press **Make timeline** (or Ctrl+Enter in the text box). The engine says the line once (about a second) and the timeline appears.
 
-When the original Microsoft engine is not available, the timeline comes from VoiceForge's own front end instead. The line under the timeline then says *Approximate timing*: the words, pitch and durations are close to the engine's, not identical. The render of that timeline is still exact.
+When the original Microsoft engine is not available, the timeline comes from VoiceForge's own front end instead. The line under the timeline then says *Approximate timing* (hover over it for the details): the words, pitch and durations are close to the engine's, not identical. The render of that timeline is still exact.
 
 ## TruVoice and TTS3000 lines
 
@@ -73,7 +73,7 @@ Press **Apply** (or **Before** / **After** for a pause) to make the change. Pitc
 
 **Emphasis** asks the original engine how it would stress that word (one render, about a second) and copies the change exactly; without the engine a model is used (the word goes up 3 semitones, the rest of the sentence down 1.5). The engine's emphasis changes the whole sentence's melody, not just the word.
 
-**Reset word** gives the selected word back the engine's timing, pitch and volume; **Reset everything** goes back to the line exactly as the engine said it. Both can be undone.
+**Reset word** gives the selected word back the engine's timing, pitch and volume; **Reset everything** goes back to the line exactly as the engine said it. Both can be undone; they sit on the **Apply to** row.
 
 ## Undo and redo
 
@@ -160,7 +160,7 @@ MS Agent must be installed (the program looks in `C:\Windows\msagent`). Double A
 
 ## Long sounds: loop or clip
 
-This box is for the Microsoft voices. A recorded sound unit can only be stretched so far (each voiced frame plays at most three times, so about three times its length). The **Long sounds** box on the toolbar says what happens to a sound stretched further:
+This box is for the Microsoft voices. A recorded sound unit can only be stretched so far (each voiced frame plays at most three times, so about three times its length). The **Long sounds** box (on the top row, next to **Variant**) says what happens to a sound stretched further:
 
 - **loop** (recommended): the unit is played again, so the sound gets the length you asked for. Only sounds past that limit are replayed; shortened words and ordinary stretches keep their length (within a pitch period).
 - **clip**: never replay; very long sounds come out shorter than asked (measured: a whole line stretched four times comes out about 28 % short).

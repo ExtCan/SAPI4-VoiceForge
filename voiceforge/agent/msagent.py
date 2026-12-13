@@ -27,7 +27,9 @@ Typical use::
 """
 from __future__ import annotations
 
+import functools
 import glob
+import itertools
 import json
 import logging
 import os
@@ -35,6 +37,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import threading
 import time
 import zlib
 from dataclasses import dataclass, field
@@ -58,7 +61,15 @@ AGENT_SERVER_CLSID = '{D45FD2FC-5C6E-11D1-9EC1-00C04FD7081F}'
 
 #: Exit codes of agentspeak.exe.
 EXIT_MEANING = {0: 'ok', 2: 'usage error', 3: 'Agent server unavailable', 4: 'character load failed',
-                5: 'request failed', 6: 'timeout'}
+                5: 'request failed', 6: 'timeout', 7: 'stopped'}
+
+#: One performance at a time: a second :func:`speak` waits until the first has finished or stopped
+#: (round 4, item 9: a Cancel gave the button back while the character went on, and a second press
+#: queued a second performance behind it).
+_PERFORMANCE = threading.Lock()
+_stop_ids = itertools.count(1)
+#: After Cancel, how long agentspeak may take to stop the character and hide it before it is killed.
+STOP_GRACE_S = 20.0
 
 #: HRESULTs with which Agent reports that it could not open a sound file.
 _FILE_HRESULTS = {0x80070002: 'file not found', 0x80070003: 'path not found', 0x80070005: 'access denied',
@@ -458,19 +469,40 @@ def _file_error(summary: dict, audio_path: str) -> None:
         summary['error'] = 'MS Agent could not open the sound file %s (%s, hr 0x%08X)' % (audio_path, why, hr)
 
 
-def _run(args: list[str], timeout: float) -> tuple[int, list[dict], str]:
+def _run(args: list[str], timeout: float, cancel: Optional[Any] = None) -> tuple[int, list[dict], str]:
+    """Run agentspeak with ``args`` and read its JSON lines. ``cancel``: a callable polled while it runs;
+    once it returns True, agentspeak is told to stop the character (its ``--stop-event``) and, if it
+    has not finished :data:`STOP_GRACE_S` later, killed. An agentspeak built before 1.1 has no stop
+    event: it is left to finish (killing it would leave the character on screen)."""
     exe = _require_exe()
+    stop = None
+    if cancel is not None:
+        if _supports_stop(exe):
+            stop = _StopEvent()
+            if stop.handle:
+                args = args + ['--stop-event', stop.name]
+            else:
+                stop = None
+        else:
+            log.info('%s predates --stop-event (rebuild tools/agentspeak); Cancel cannot stop the character', exe)
     log.debug('agentspeak %s', ' '.join(args))
     try:
-        p = subprocess.run([exe] + args, capture_output=True, text=True, encoding='utf-8',
-                           errors='replace', timeout=timeout,
-                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if stop is None:
+            p = subprocess.run([exe] + args, capture_output=True, text=True, encoding='utf-8',
+                               errors='replace', timeout=timeout,
+                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            rc, out, err = p.returncode, p.stdout, p.stderr
+        else:
+            rc, out, err = _run_cancellable([exe] + args, timeout, cancel, stop)
     except subprocess.TimeoutExpired as e:
         raise EngineError('agentspeak did not finish within %.0f s' % timeout) from e
     except OSError as e:
         raise EngineError('cannot run agentspeak: %s' % e) from e
+    finally:
+        if stop is not None:
+            stop.close()
     lines = []
-    for ln in p.stdout.splitlines():
+    for ln in out.splitlines():
         ln = ln.strip()
         if not ln:
             continue
@@ -478,7 +510,73 @@ def _run(args: list[str], timeout: float) -> tuple[int, list[dict], str]:
             lines.append(json.loads(ln))
         except ValueError:
             log.debug('agentspeak: %s', ln)
-    return p.returncode, lines, p.stderr.strip()
+    return rc, lines, err.strip()
+
+
+def _run_cancellable(cmd: list[str], timeout: float, cancel: Any, stop: '_StopEvent') -> tuple[int, str, str]:
+    """``subprocess.run`` for a process that watches ``stop``: set it once ``cancel()`` is True."""
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8',
+                         errors='replace', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    deadline = time.monotonic() + timeout
+    asked: Optional[float] = None
+    while True:
+        try:
+            out, err = p.communicate(timeout=0.1)
+            return p.returncode, out or '', err or ''
+        except subprocess.TimeoutExpired:
+            pass
+        now = time.monotonic()
+        if asked is None and cancel():
+            asked = now
+            stop.set()
+        if (asked is not None and now - asked > STOP_GRACE_S) or now > deadline:
+            p.kill()
+            out, err = p.communicate()
+            if asked is None:
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            return p.returncode, out or '', err or ''
+
+
+def _supports_stop(exe: str) -> bool:
+    """True when ``exe`` is an agentspeak that knows ``--stop-event`` (1.1 and later)."""
+    try:
+        st = os.stat(exe)
+    except OSError:
+        return False
+    return _has_marker(exe, st.st_mtime_ns, st.st_size)
+
+
+@functools.lru_cache(maxsize=8)
+def _has_marker(exe: str, mtime_ns: int, size: int) -> bool:
+    try:
+        with open(exe, 'rb') as f:
+            return b'--stop-event' in f.read()
+    except OSError:
+        return False
+
+
+class _StopEvent:
+    """A named, manual-reset Windows event that tells agentspeak to stop (``SetEvent``)."""
+
+    def __init__(self) -> None:
+        import ctypes
+        from ctypes import wintypes
+        self.name = 'Local\\VoiceForge-agentspeak-%d-%d' % (os.getpid(), next(_stop_ids))
+        k = self._k = _kernel32()
+        k.CreateEventW.restype = wintypes.HANDLE
+        k.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+        k.SetEvent.argtypes = [wintypes.HANDLE]
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        self.handle = k.CreateEventW(None, True, False, self.name)
+
+    def set(self) -> None:
+        if self.handle:
+            self._k.SetEvent(self.handle)
+
+    def close(self) -> None:
+        if self.handle:
+            self._k.CloseHandle(self.handle)
+            self.handle = None
 
 
 def version(timeout: float = 60.0) -> dict:
@@ -507,7 +605,7 @@ def speak(character: str, text: Optional[str] = None, audio: Any = None,
           capture_ms: int = 50, capture_max: int = 400, capture_pad: Optional[Sequence[int]] = None,
           pre_ms: int = 300, hold_ms: int = 300, fast_show: bool = False, animation: Optional[str] = None,
           keep: bool = False, sound_effects: bool = True, balloon: bool = True,
-          timeout: float = 60.0, check: bool = False) -> SpeakResult:
+          timeout: float = 60.0, check: bool = False, cancel: Optional[Any] = None) -> SpeakResult:
     """Make an MS Agent character speak and wait until it is done.
 
     * ``character``: name in the chars folder (``'Merlin'``) or an ``.acs`` path.
@@ -526,6 +624,9 @@ def speak(character: str, text: Optional[str] = None, audio: Any = None,
     * ``timeout``: seconds Agent may take to speak; raised automatically to the sound's length plus
       a margin (:func:`speak_timeout`), so long audio is never cut off.
     * ``check``: raise :class:`voiceforge.errors.EngineError` when Agent reports a failure.
+    * ``cancel``: a callable polled while Agent performs; once it returns True the character stops and
+      hides (the result's ``error`` is 'stopped'). Only one performance runs at a time: a second call
+      waits for the first (and gives up when its own ``cancel`` returns True meanwhile).
 
     Sound files are handed to Agent by their real, ANSI-safe path (:func:`agent_path`); a copy
     staged for that is deleted again before this returns.
@@ -592,7 +693,14 @@ def speak(character: str, text: Optional[str] = None, audio: Any = None,
         # agentspeak's timeout covers the Speak request only; Show, an animation and Hide can each
         # take up to 15 s and connecting to a cold server a few more
         outer = eff_timeout + (max(0, int(pre_ms)) + max(0, int(hold_ms))) / 1000.0 + 60.0
-        rc, lines, err = _run(args, outer)
+        while not _PERFORMANCE.acquire(timeout=0.1):
+            if cancel is not None and cancel():
+                return SpeakResult(ok=False, returncode=7, summary={'ok': False, 'error': 'stopped'},
+                                   events=[], captures=[], stderr='', timeout_s=eff_timeout, audio_path=agent_audio)
+        try:
+            rc, lines, err = _run(args, outer, cancel)
+        finally:
+            _PERFORMANCE.release()
         summary = lines[-1] if lines and 'ok' in lines[-1] else {}
         events = [ln for ln in lines if 'event' in ln and ln.get('event') != 'capture']
         caps = [ln for ln in lines if ln.get('event') == 'capture']

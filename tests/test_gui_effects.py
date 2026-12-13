@@ -160,6 +160,65 @@ class TestHelpers(unittest.TestCase):
         self.assertIsNone(E.events_timeline([], 100, 11025))
         self.assertIsNone(E.events_timeline([{'type': 'mark', 'pos': 3, 'text': ''}], 100, 11025))
 
+    def test_map_timeline_keeps_words_without_an_end(self):
+        """The Microsoft engine's words have a start only (lwv.timeline_from_render). Moving them through an
+        emotion style's map failed with KeyError 'end' (round 4, item 9), so Export LWV and Speak in MS Agent
+        failed for Sam, Mary and Mike with a style."""
+        from voiceforge.fx import PosMap
+        tl = {'phones': [{'start': 0, 'end': 100, 'ipa': 'h'}], 'words': [{'word': 'Hello', 'start': 0}]}
+        out = E.map_timeline(tl, PosMap.identity(200), 200)
+        self.assertEqual(out['words'], [{'word': 'Hello', 'start': 0}])
+        self.assertEqual(out['phones'], [{'start': 0, 'end': 100, 'ipa': 'h'}])
+
+    def test_spoken_timeline_closes_the_mouth_in_pauses(self):
+        """Round 4, item 9: a TruVoice line with a pause kept the mouth open through it. The sounds placed on
+        the audio keep their pauses as '_', the words end at a pause, and the LWV mouth is closed there."""
+        from voiceforge.agent import lwv
+        sr = 11025
+        pcm = np.concatenate([np.zeros(1400), vowel(0.6, sr), np.zeros(11025), vowel(0.4, sr)]).astype(np.int16)
+        a, b, c = 1400, 1400 + int(0.6 * sr), 1400 + int(0.6 * sr) + 11025
+        sp = SimpleNamespace(pcm=pcm, rate=sr, words=[('Hello', 0, a), ('again.', 8, c)],
+                             phones=[('', 0, a, True), ('h', a, a + 900, False), ('ɛ', a + 900, a + 3000, False),
+                                     ('l', a + 3000, a + 4000, False), ('o', a + 4000, b, False), ('', b, c, True),
+                                     ('ə', c, c + 2000, False), ('n', c + 2000, len(pcm), False)])
+        tl = E.spoken_timeline(sp)
+        self.assertEqual([p['ipa'] for p in tl['phones']], ['_', 'h', 'ɛ', 'l', 'o', '_', 'ə', 'n'])
+        self.assertEqual([(w['text'], w['start'], w['end']) for w in tl['words']],
+                         [('Hello', a, b), ('again.', c, len(pcm))])
+        data, f = lwv.build_lwv(pcm, sr, 'Hello again.', tl)
+        self.assertEqual(lwv.validate_lwv(data), [])
+        fps = lwv.SLOTS_PER_SECOND
+        mouth = f.mouth_track(fps)
+        in_pause = mouth[int((b / sr + 0.1) * fps):int((c / sr - 0.1) * fps)]
+        self.assertTrue(in_pause)
+        self.assertEqual(set(in_pause), {0})                         # closed all through the pause
+        self.assertTrue(any(mouth[int((a / sr + 0.05) * fps):int(b / sr * fps)]))   # open while speaking
+        self.assertIsNone(E.spoken_timeline(SimpleNamespace(pcm=pcm, rate=sr, phones=[], words=[])))
+
+    def test_truvoice_dry_render_puts_the_mouth_on_the_audio(self):
+        """The Effects page's TruVoice line: the effect events keep the engine's own times (Fantasia X gets
+        those live), and the lip-sync timeline moves the sounds onto the audio (the events lead it by its
+        leading silence) and keeps the pause."""
+        sr = 11025
+        lead = 1433
+        pcm = np.concatenate([np.zeros(lead), vowel(0.5, sr), np.zeros(8000), vowel(0.3, sr)]).astype(np.int16)
+        fake = SimpleNamespace(pcm=pcm, rate=sr, events={'events': []})
+        vis = [{'start': 0, 'end': 2000, 'ipa': 'h'}, {'start': 2000, 'end': 5500, 'ipa': 'ɛ'},
+               {'start': 5500, 'end': 13500, 'ipa': ''}, {'start': 13500, 'end': 16000, 'ipa': 'o'}]
+        words = [{'word': 'Hey', 'char_offset': 0, 'sample': 0}, {'word': 'oh', 'char_offset': 4, 'sample': 13500}]
+        with mock.patch('voiceforge.tv.render.render_result', return_value=fake), \
+                mock.patch('voiceforge.engines.sapi4.phone_timings', return_value=vis), \
+                mock.patch('voiceforge.engines.sapi4.word_timings', return_value=words):
+            d = E.render_dry('truvoice', 'Adult Male #1', None, 'Hey \\Pau=700\\ oh')
+        self.assertEqual([(e['type'], e['pos']) for e in d.events],
+                         [('word', 0), ('phone', 0), ('phone', 2000), ('word', 13500), ('phone', 13500)])
+        ph = d.timeline['phones']
+        self.assertEqual([p['ipa'] for p in ph], ['_', 'h', 'ɛ', '_', 'o'])
+        shift = ph[1]['start']
+        self.assertLessEqual(abs(shift - lead), int(0.005 * sr))            # the measured leading silence
+        self.assertEqual((ph[3]['start'] - shift, ph[3]['end'] - shift), (5500, 13500))
+        self.assertEqual([(w['text'], w['start'] - shift) for w in d.timeline['words']], [('Hey', 0), ('oh', 13500)])
+
     def test_voice_keys_and_bases(self):
         from voiceforge import fantasiax as FX
         self.assertEqual(E.tv_base_key('Adult Male #3'), 'truvoice_m3')
@@ -563,6 +622,7 @@ class TestPreview(PageBase):
         self.assertIs(kw['timeline'], dry.timeline)
         self.assertGreaterEqual(kw['timeout'], 60)
         self.assertNotIn('\\', kw['text'])
+        self.assertFalse(kw['cancel']())                 # round 4, item 9: Cancel stops the character
         self.assertIn('Genie spoke', p.agent_state.cget('text'))
         self.assertNoErrors()
 
@@ -642,15 +702,37 @@ class TestPreview(PageBase):
         self.assertIs(p.lwv_timeline(), dry.timeline)
         p.load_preset('Laughing')                                 # Fantasia X: longer by design, no warning
         p.set_route('fantasiax')
-        r = mock.Mock(pcm=np.concatenate([dry.pcm, dry.pcm]), rate=dry.rate)
+        from voiceforge.fx import native
+        y, pm = E.apply_route_ex('numpy', dry, E.active_chain(p.chain), p._seed())
+        moved = [dict(e, pos=pm.map_pos(e['pos'])) for e in dry.events]    # where Fantasia X puts the events
+        r = mock.Mock(pcm=y, rate=dry.rate)
         with mock.patch.object(E, 'render_dry', return_value=dry), \
                 mock.patch.object(E, 'render_fantasiax', return_value=r) as rf, \
+                mock.patch.object(E, 'preview_kit', return_value=(None, 'no kit in this test')), \
+                mock.patch.object(native, 'available', return_value=False), \
+                mock.patch.object(fx, 'events_from_render', return_value=moved), \
                 mock.patch.object(p.app, 'play'):
             p.preview()
             self.pump()
         self.assertTrue(callable(rf.call_args[1]['progress']))
         self.assertNotIn('Fantasia X gave', p.preview_info.get())
-        self.assertIsNone(p.lwv_timeline())                       # no map from the live render: the mouth follows loudness
+        # round 4, item 9: the live render keeps the lip-sync (it used the loudness mouth): the dry line's phones
+        # moved through the style's map, which puts the engine's events where Fantasia X put them
+        self.assertIsNotNone(p.wet_map)
+        self.assertEqual(p.lwv_timeline(), E.map_timeline(dry.timeline, p.wet_map, len(p.wet)))
+        own = {'phones': [{'start': 0, 'end': 10, 'ipa': 'a'}], 'words': []}
+        r2 = mock.Mock(pcm=np.concatenate([dry.pcm, dry.pcm]), rate=dry.rate)    # not what the map gives
+        with mock.patch.object(E, 'render_dry', return_value=dry), \
+                mock.patch.object(E, 'render_fantasiax', return_value=r2), \
+                mock.patch.object(E, 'preview_kit', return_value=(None, 'no kit in this test')), \
+                mock.patch.object(native, 'available', return_value=False), \
+                mock.patch.object(E, 'render_timeline', return_value=own) as rt, \
+                mock.patch.object(p.app, 'play'):
+            p.preview()
+            self.pump()
+        self.assertIsNone(p.wet_map)
+        self.assertIs(p.lwv_timeline(), own)                      # B's own events, as Fantasia X moved them
+        self.assertEqual(rt.call_args[0][:2], ('ms', r2))
         self.assertNoErrors()
 
 
@@ -722,9 +804,10 @@ class TestFantasiaXInAgent(PageBase):
                 'engine_value': 'x'}
         with mock.patch.object(p, 'agent_state_now', return_value=(True, '')), \
                 mock.patch.object(E, 'FX_installed', return_value=inst), \
-                mock.patch('voiceforge.agent.msagent.speak', return_value=bad):
+                mock.patch('voiceforge.agent.msagent.speak', return_value=bad) as speak:
             p.test_mode_in_agent()
             self.pump()
+        self.assertFalse(speak.call_args[1]['cancel']())                    # Cancel stops the character
         msg = self.app.errors[-1]['message']
         self.assertIn('Fantasia X is installed', msg)
         self.assertIn('FantasiaX.json', msg)
@@ -986,6 +1069,31 @@ class TestRealPreview(PageBase):
         p.export_lwv()
         self.assertEqual(lwv.validate_lwv(path), [])
         self.assertTrue(lwv.read_lwv(path).phones)
+
+
+class TestRealTruVoicePause(unittest.TestCase):
+    def test_mouth_closes_in_a_pause(self):
+        """Round 4, item 9, with the real engine: \\Pau=1000\\ is a pause in the lip-sync timeline, where the
+        audio is silent, and the LWV file keeps the mouth closed there."""
+        from voiceforge.agent import lwv
+        try:
+            d = E.render_dry('truvoice', 'Adult Male #1', None, 'Hello there. \\Pau=1000\\ How are you?')
+        except (EngineError, OSError) as e:
+            self.skipTest('TruVoice is not available: %s' % e)
+        sr, x = d.rate, d.pcm.astype(float)
+        pauses = [p for p in d.timeline['phones']                       # between the sentences
+                  if p['ipa'] == '_' and p['end'] - p['start'] > 0.8 * sr and p['end'] < len(x)]
+        self.assertEqual(len(pauses), 1)
+        a, b = pauses[0]['start'], pauses[0]['end']
+        loud = float(np.sqrt(np.mean(x ** 2)))
+        mid = x[a + int(0.1 * sr):b - int(0.1 * sr)]
+        self.assertLess(float(np.sqrt(np.mean(mid ** 2))), 0.01 * loud)             # the audio is silent there
+        data, f = lwv.build_lwv(d.pcm, sr, 'Hello there. How are you?', d.timeline)
+        self.assertEqual(lwv.validate_lwv(data), [])
+        fps = lwv.SLOTS_PER_SECOND
+        mouth = f.mouth_track(fps)
+        self.assertEqual(set(mouth[int((a / sr + 0.1) * fps):int((b / sr - 0.1) * fps)]), {0})
+        self.assertEqual([w['text'] for w in d.timeline['words']], ['Hello', 'there.', 'How', 'are', 'you?'])
 
 
 def tearDownModule():

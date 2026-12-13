@@ -1231,7 +1231,8 @@ class SingPage(Page):
 
         def work(job):
             job.progress(None, '%s is singing' % char)
-            return msagent.speak(char, audio=(pcm, rate), timeline=tl, balloon=words, timeout=agent_timeout(secs))
+            return msagent.speak(char, audio=(pcm, rate), timeline=tl, balloon=words, timeout=agent_timeout(secs),
+                                 cancel=lambda: job.cancelled)
 
         def done(r) -> None:
             if r.ok:

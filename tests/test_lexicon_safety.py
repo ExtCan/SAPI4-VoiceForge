@@ -838,6 +838,69 @@ class TestVirtualizationProbe(unittest.TestCase):
                 self.assertTrue(common.never_virtualized(d), d)
                 self.assertIs(common.virtualization_active(d), False)
 
+    def test_two_probes_at_once_leave_no_folder(self):
+        """Round 4, item 9: two probes of one folder at the same moment (two VoiceForge processes, here two
+        threads) left an empty folder in VirtualStore: the second one found the folder made by the first, so
+        it did not remove it, and the first could not while the second's probe file was in it. One probe runs
+        at a time now; without the lock this test leaves VirtualStore\\Windows\\lhsp\\tv behind."""
+        # two processes have a result cache each: here two spellings of the folder, so neither finds the other's
+        calls, results = self._two_probes([r'C:\Windows\lhsp\tv', r'C:\Windows\lhsp\TV\..\tv2'])
+        self.assertEqual(len(calls), 2)                       # both really probed
+        self.assertEqual(results, [True, True])
+
+    def test_a_probe_that_waited_uses_the_result_it_waited_for(self):
+        """Two threads of one process: the second waits for the lock and then takes the first one's result
+        from the cache instead of probing again."""
+        calls, results = self._two_probes([r'C:\Windows\lhsp\tv'] * 2)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(results, [True, True])
+
+    def _two_probes(self, folders):
+        """Start a probe of ``folders[0]`` and, once it is inside sapi4render, one of ``folders[1]`` (both in
+        the same VirtualStore folder); assert that nothing is left in VirtualStore. Returns (the sapi4render
+        calls, the two results)."""
+        import threading
+        import time
+        tmp = tempfile.mkdtemp(prefix='vf_test_vstore_')
+        self.addCleanup(shutil.rmtree, tmp, True)
+        store = os.path.join(tmp, 'VirtualStore')
+        os.makedirs(store)
+        arrived = threading.Barrier(2)
+        inside = threading.Event()
+        calls = []
+        done = subprocess.CompletedProcess([], 0, b'{"virtualization": true, "paths": [{"exists": true}]}', b'')
+
+        def fake_run(cmd, **kw):
+            calls.append(cmd)
+            first = len(calls) == 1
+            inside.set()
+            try:
+                arrived.wait(0.5)              # both probes inside at once? (only without the lock)
+            except threading.BrokenBarrierError:
+                pass
+            if not first:
+                time.sleep(0.3)                # the one that made the folder finishes first
+            return done
+        common._VCACHE.clear()
+        self.addCleanup(common._VCACHE.clear)
+        with mock.patch.object(common, 'virtual_store_path', side_effect=lambda f: os.path.join(store, 'Windows', 'lhsp', 'tv')), \
+                mock.patch.object(common, 'is_virtualized_location', return_value=True), \
+                mock.patch.object(common, 'never_virtualized', return_value=False), \
+                mock.patch('voiceforge.engines.sapi4.exe_path', return_value='sapi4render.exe'), \
+                mock.patch('subprocess.run', side_effect=fake_run):
+            results = [None, None]
+
+            def probe(i):
+                results[i] = common.virtualization_active(folders[i])
+            ts = [threading.Thread(target=probe, args=(i,)) for i in range(2)]
+            ts[0].start()
+            self.assertTrue(inside.wait(5))                   # the first probe has made the folder...
+            ts[1].start()                                     # ...when the second one looks for it
+            for th in ts:
+                th.join(10)
+        self.assertEqual(os.listdir(store), [])               # nothing is left in VirtualStore
+        return calls, results
+
     def test_lhsp_is_still_probed(self):
         win = os.environ.get('SystemRoot') or os.environ.get('WINDIR') or 'C:\\Windows'
         d = os.path.join(win, 'lhsp', 'tv')

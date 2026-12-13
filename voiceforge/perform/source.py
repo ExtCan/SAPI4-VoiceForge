@@ -52,7 +52,8 @@ from .timeline import _TAG_RE, FORMAT, MAX_POINTS, Phone, Timeline, WordInfo, _f
 log = logging.getLogger('voiceforge.perform.source')
 
 __all__ = ['SourceTimeline', 'SourceVoice', 'Spoken', 'speak', 'is_source', 'SOURCE_KINDS', 'KIND_LABELS',
-           'XFADE_S', 'PAD_S', 'TIC_SAMPLES', 'TTS3000_TAIL_TICS', 'TRUVOICE_EVENT_LEAD_S']
+           'XFADE_S', 'PAD_S', 'TIC_SAMPLES', 'TTS3000_TAIL_TICS', 'TRUVOICE_EVENT_LEAD_S',
+           'truvoice_spoken']
 
 SOURCE_KINDS = ('truvoice', 'tts3000')
 KIND_LABELS = {'truvoice': 'TruVoice', 'tts3000': 'TTS3000'}
@@ -151,12 +152,19 @@ def _contiguous(raw: Sequence[Tuple[str, int, int, bool]], n: int) -> List[Tuple
 
 
 def _speak_truvoice(mode: str, text: str) -> Spoken:
+    from ..tv import render as tvr
+    return truvoice_spoken(tvr.render_result(text, mode=mode, events=True), text)
+
+
+def truvoice_spoken(r: Any, text: str) -> Spoken:
+    """A TruVoice render (:func:`voiceforge.tv.render.render_result` with ``events=True``) as a :class:`Spoken`:
+    its ``Visual`` sounds and ``WordPosition`` words, moved by the lead of the events over the audio (the
+    measured leading silence, else :data:`TRUVOICE_EVENT_LEAD_S`), with the pauses kept as sounds of their own.
+    Also used for the Effects page's lip-sync files."""
     from types import SimpleNamespace
 
     from ..agent.lwv import _spread_shared_starts
     from ..engines import sapi4
-    from ..tv import render as tvr
-    r = tvr.render_result(text, mode=mode, events=True)
     pcm = np.asarray(r.pcm, np.int16).ravel()
     sr, n = int(r.rate), len(pcm)
     notes: List[str] = []

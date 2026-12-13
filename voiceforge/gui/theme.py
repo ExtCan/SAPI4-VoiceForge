@@ -403,6 +403,8 @@ class ThemeManager:
               foreground=[('disabled', c['disabled_fg'])])
         s.configure('Help.TButton', padding=(6, 2), font='VFBold')
         s.configure('Small.TButton', padding=(6, 1), font='VFSmall')
+        # the normal font with less height: rows of buttons beside sliders (the Speech editor's word tab)
+        s.configure('Compact.TButton', padding=(8, 1))
         s.configure('Tile.TButton', padding=(14, 10), anchor='w', background=c['surface'], lightcolor=c['surface'],
                     darkcolor=c['surface'], font='VFBody')
         s.map('Tile.TButton', background=[('active', c['select_bg'])], foreground=[('active', c['select_fg'])])

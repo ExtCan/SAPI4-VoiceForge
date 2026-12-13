@@ -6,6 +6,47 @@ All notable changes to VoiceForge are listed here. The format follows
 
 ## [Unreleased]
 
+The known issues of 1.0.0 are fixed, and three problems found on the way.
+
+### Fixed
+
+* **TruVoice lip-sync files from the Effects page close the mouth in pauses** (**Export LWV** and
+  **Speak in MS Agent**; the voices of Merlin, Genie, Peedy and Robby). The engine's pauses are kept
+  as closed-mouth sounds, and the sounds are put on the audio: TruVoice's lip-sync events come about
+  0.13 s before the sound.
+* **Cancel stops the MS Agent character.** Cancelling **Sing in MS Agent**, **Speak in MS Agent**
+  (Effects page and Speech editor) or **Test in MS Agent** stops the character and hides it, in
+  about two seconds. A second performance waits until the first has ended, so two never overlap.
+  agentspeak 1.1 has a `--stop-event` option for this (exit code 7). An agentspeak.exe built before
+  it is left to finish the line; rebuild it with `tools\agentspeak\build.cmd`.
+* **TruVoice Adult Male #2 (Peedy's voice) sings in a usable range.** Automatic transpose put tunes
+  about an octave and a half too low (the C major scale at C1 to C2), because the voice's base pitch
+  of 50 Hz is far below how it sounds. The TruVoice singing range now has a floor of 65 Hz: the scale
+  is sung at C2 to C3.
+* **The Speech editor and Adapt fit a 1024 x 700 window.** The editor's word controls, down to
+  **Reset everything**, and every result tab of Adapt are in view without scrolling:
+  * a notebook is as tall as the tab that is shown, not its tallest tab (the editor's Export tab
+    made the word tab tall);
+  * the editor's **Long sounds** box moved to the top row, next to **Variant**, and **Reset word**
+    and **Reset everything** moved up to the **Apply to** row;
+  * on a short window the timeline gives up a little height (the waveform lane first), and the line
+    under it is one line (hover over it for the details);
+  * Adapt's **You**, **Before** and **After** players are the first tab of its results,
+    **Before / after**.
+
+  A page now also notices when a part of it grows (another tab, a label that wraps onto more lines)
+  and shows its scroll bar; before, the lower part could be cut off until the window was resized.
+* **The Fantasia X preview keeps the lip-sync of an emotion style.** With **Fantasia X DLL (exactly
+  as live)** and a style that makes the line longer (laughs, sobs), the LWV mouth followed the
+  loudness. The phones now move with the laughs and sobs, as on the other two routes.
+* **Export LWV and Speak in MS Agent failed for Sam, Mary and Mike with an emotion style** (since
+  1.1.0, *KeyError 'end'*). The Microsoft engine gives each word a start only, and moving the words
+  with the laughs and sobs expected an end too.
+* **Two UAC virtualization checks at the same moment** (two VoiceForge windows, or two test runs)
+  could leave an empty `tv` folder in `%LOCALAPPDATA%\VirtualStore\Windows\lhsp`. The check now
+  runs one at a time. The desktop program's tests no longer run it: they keep the dictionaries in a
+  temporary folder.
+
 ## [1.2.0] - 2026-12-06
 
 The Speech editor edits TruVoice and TTS3000 lines too, the Effects page has the effect chain and

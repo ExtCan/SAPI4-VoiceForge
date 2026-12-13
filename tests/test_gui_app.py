@@ -66,6 +66,10 @@ class GuiBase(unittest.TestCase):
         cls.tmp = tempfile.mkdtemp(prefix='vf_gui_test_')
         cls._old_work = os.environ.get('VOICEFORGE_WORK')
         os.environ['VOICEFORGE_WORK'] = os.path.join(cls.tmp, 'work')
+        # the Dictionary page reads dictionaries kept in the temp folder: it never probes the real VirtualStore
+        # for UAC virtualization (round 4, item 9) nor touches the user's dictionaries
+        cls._old_lex = os.environ.get('VOICEFORGE_LEXICON_DIR')
+        os.environ['VOICEFORGE_LEXICON_DIR'] = os.path.join(cls.tmp, 'lexicons')
         try:
             cls.root = tk.Tk()
         except tk.TclError as e:
@@ -90,6 +94,10 @@ class GuiBase(unittest.TestCase):
             os.environ.pop('VOICEFORGE_WORK', None)
         else:
             os.environ['VOICEFORGE_WORK'] = cls._old_work
+        if cls._old_lex is None:
+            os.environ.pop('VOICEFORGE_LEXICON_DIR', None)
+        else:
+            os.environ['VOICEFORGE_LEXICON_DIR'] = cls._old_lex
         shutil.rmtree(cls.tmp, ignore_errors=True)
         cls.app = cls.root = None          # free the window's Tk objects here, on the Tk thread
         gc.collect()

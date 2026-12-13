@@ -31,7 +31,7 @@
 #include <map>
 #include <tlhelp32.h>
 
-#define AGENTSPEAK_VERSION "1.0"
+#define AGENTSPEAK_VERSION "1.1"
 
 // --------------------------------------------------------------------------------------------
 // Agent server interfaces (vtable order from AgentSvr.exe's typelib; index = vtable slot)
@@ -432,6 +432,7 @@ struct Options {
     double timeoutS = 60.0;
     std::wstring clsid;          // alternative server CLSID (e.g. Double Agent)
     bool captureScreen = false;  // capture the screen rectangle instead of the character window
+    std::wstring stopEvent;      // named event: once set, stop the character (StopAll) and finish
 };
 
 static void Usage() {
@@ -445,8 +446,9 @@ static void Usage() {
         "                   [--x X --y Y] [--fast-show] [--anim NAME] [--keep] [--no-sound-fx]\n"
         "                   [--balloon-off] [--pre-ms N] [--hold-ms N] [--capture DIR]\n"
         "                   [--capture-ms N] [--capture-max N] [--capture-pad L,T,R,B]\n"
-        "                   [--capture-screen] [--timeout S] [--clsid {GUID}]\n"
-        "NAME is a file in C:\\Windows\\msagent\\chars (\".acs\" optional). Output: JSON lines.\n", stderr);
+        "                   [--capture-screen] [--timeout S] [--clsid {GUID}] [--stop-event NAME]\n"
+        "NAME is a file in C:\\Windows\\msagent\\chars (\".acs\" optional). Output: JSON lines.\n"
+        "--stop-event: a named event the caller sets to stop the performance (exit code 7).\n", stderr);
 }
 
 static bool ParseArgs(int argc, wchar_t **argv, Options &o) {
@@ -478,6 +480,7 @@ static bool ParseArgs(int argc, wchar_t **argv, Options &o) {
         else if (a == L"--y") { if (!nextl(o.y)) return false; }
         else if (a == L"--fast-show") o.fastShow = true;
         else if (a == L"--keep") o.keep = true;
+        else if (a == L"--stop-event") { if (!next(o.stopEvent)) return false; }
         else if (a == L"--no-sound-fx") o.noSoundFx = true;
         else if (a == L"--balloon-off") o.balloonOff = true;
         else if (a == L"--anim") { if (!next(o.anim)) return false; }
@@ -531,34 +534,49 @@ struct Session {
     int captureFailures = 0;     // frames that could not be grabbed
     std::string captureSource;
 
+    HANDLE stop = NULL;          // --stop-event, opened by CmdSpeak
+    bool stopped = false;
+
     explicit Session(Options &opt) : o(opt) {}
+    ~Session() { if (stop) CloseHandle(stop); }
+
+    // True once the caller has set the stop event (checked without waiting).
+    bool StopNow() {
+        if (!stopped && stop && WaitForSingleObject(stop, 0) == WAIT_OBJECT_0) stopped = true;
+        return stopped;
+    }
+
+    void WaitInput(DWORD ms) {
+        if (stop && !stopped) MsgWaitForMultipleObjects(1, &stop, FALSE, ms, QS_ALLINPUT);
+        else MsgWaitForMultipleObjects(0, NULL, FALSE, ms, QS_ALLINPUT);
+    }
 
     // Pump messages until request `req` completes (or the deadline passes). While pumping, take
-    // a capture every captureMs when capturing is on. Returns the request's hrStatus, or
-    // HRESULT_FROM_WIN32(ERROR_TIMEOUT).
-    HRESULT WaitReq(long req, double timeoutMs, bool capture) {
+    // a capture every captureMs when capturing is on. Returns the request's hrStatus,
+    // HRESULT_FROM_WIN32(ERROR_TIMEOUT), or E_ABORT when the stop event is set (`stoppable`).
+    HRESULT WaitReq(long req, double timeoutMs, bool capture, bool stoppable = true) {
         double end = NowMs() + timeoutMs;
         for (;;) {
             auto it = sink.completed.find(req);
             if (it != sink.completed.end()) return it->second;
+            if (stoppable && StopNow()) return E_ABORT;
             double now = NowMs();
             if (now >= end) return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
             if (capture && !o.captureDir.empty() && now >= nextCapture) { Capture("speak"); nextCapture = now + o.captureMs; }
             MSG m;
             while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
-            DWORD wait = 5;
-            MsgWaitForMultipleObjects(0, NULL, FALSE, wait, QS_ALLINPUT);
+            WaitInput(5);
         }
     }
 
     void Pump(double ms, bool capture, const char *phase) {
         double end = NowMs() + ms;
-        while (NowMs() < end) {
+        while (NowMs() < end && !StopNow()) {
             double now = NowMs();
             if (capture && !o.captureDir.empty() && now >= nextCapture) { Capture(phase); nextCapture = now + o.captureMs; }
             MSG m;
             while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
-            MsgWaitForMultipleObjects(0, NULL, FALSE, 5, QS_ALLINPUT);
+            WaitInput(5);
         }
     }
 
@@ -699,7 +717,7 @@ struct Session {
         if (ch) {
             if (!o.keep) {
                 long req = 0;
-                if (SUCCEEDED(ch->Hide(0, &req)) && req) WaitReq(req, 10000, false);
+                if (SUCCEEDED(ch->Hide(0, &req)) && req) WaitReq(req, 10000, false, false);
             }
             ch->Release(); ch = NULL;
         }
@@ -749,6 +767,10 @@ static int CmdSpeak(Options &o) {
     int result = 0;
     std::string err;
     if (!o.captureDir.empty()) CreateDirectoryW(o.captureDir.c_str(), NULL);
+    if (!o.stopEvent.empty()) {
+        s.stop = OpenEventW(SYNCHRONIZE, FALSE, o.stopEvent.c_str());
+        if (!s.stop) LogErr("cannot open the stop event (error %lu); Cancel will not stop the character", GetLastError());
+    }
     if (o.language >= 0) { hr = s.ch->SetLanguageID(o.language); if (FAILED(hr)) LogErr("SetLanguageID failed %s", Hex(hr).c_str()); }
     if (!o.ttsMode.empty()) {
         BSTR b = SysAllocString(o.ttsMode.c_str());
@@ -778,7 +800,7 @@ static int CmdSpeak(Options &o) {
     if (SUCCEEDED(hr) && req) s.WaitReq(req, 15000, false);
     double showMs = NowMs() - tShow;
     s.RefreshRect();
-    if (!o.anim.empty()) {
+    if (!o.anim.empty() && !s.StopNow()) {
         BSTR a = SysAllocString(o.anim.c_str());
         if (SUCCEEDED(s.ch->Play(a, &req)) && req) s.WaitReq(req, 15000, false);
         SysFreeString(a);
@@ -798,11 +820,13 @@ static int CmdSpeak(Options &o) {
     BSTR bu = SysAllocString(url.c_str());
     double t0 = NowMs();
     long speakReq = 0;
-    hr = s.ch->Speak(bt, bu, &speakReq);
+    hr = s.StopNow() ? E_ABORT : s.ch->Speak(bt, bu, &speakReq);
     SysFreeString(bt); SysFreeString(bu);
     HRESULT st = hr;
     double speakMs = 0;
-    if (FAILED(hr)) {
+    if (s.stopped) {
+        err = "stopped"; result = 7; s.ch->StopAll(0xFFFFFFFF);
+    } else if (FAILED(hr)) {
         LogErr("Speak failed %s", Hex(hr).c_str());
         err = "Speak failed"; result = 5;
     } else {
@@ -811,6 +835,7 @@ static int CmdSpeak(Options &o) {
         st = s.WaitReq(speakReq, o.timeoutS * 1000.0, true);
         speakMs = NowMs() - t0;
         if (st == HRESULT_FROM_WIN32(ERROR_TIMEOUT)) { err = "timeout"; result = 6; s.ch->StopAll(0xFFFFFFFF); }
+        else if (st == E_ABORT && s.stopped) { err = "stopped"; result = 7; s.ch->StopAll(0xFFFFFFFF); }
         else if (FAILED(st)) { err = "speak request failed"; result = 5; }
     }
     s.Pump((double)o.holdMs, true, "post");

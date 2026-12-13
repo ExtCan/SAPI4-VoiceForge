@@ -54,6 +54,7 @@ agentspeak speak --char Peedy  --audio hello.lwv --capture frames --capture-ms 3
 | `--capture-pad L,T,R,B` / `--capture-screen` | grab a screen rectangle grown by the pads (e.g. to include the balloon) instead of the character window. Screen captures contain whatever is behind the character. |
 | `--timeout S` | stop the Speak request (`StopAll`, exit code 6) after S seconds (default 60). `msagent.speak` raises it to the sound's length + a margin, so long audio is not cut off |
 | `--clsid {GUID}` | another Agent-compatible server |
+| `--stop-event NAME` | a named Windows event (made by the caller). Once it is set, agentspeak stops the character (`StopAll`), hides it and exits with code 7. VoiceForge's Cancel button uses it (version 1.1 and later) |
 
 Default capture renders the character's own window with `PrintWindow(PW_RENDERFULLCONTENT)` (found
 as the visible AgentSvr.exe top-level window with the character's rectangle), so the frames show the
@@ -70,7 +71,7 @@ is the summary: `ok`, `speak_req`, `hr`, `show_ms`, `speak_ms`, `captures`, `cap
 `capture_failures`, `bookmarks`, `character`. Times are milliseconds since the program started.
 
 Exit codes: 0 ok, 2 usage, 3 Agent server unavailable, 4 character load failed, 5 request failed,
-6 timeout.
+6 timeout, 7 stopped through `--stop-event`.
 
 ## Verified (MS Agent 2.0, Windows 11)
 

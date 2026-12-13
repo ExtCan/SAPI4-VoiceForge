@@ -37,7 +37,7 @@ log = logging.getLogger('voiceforge.gui.widgets')
 __all__ = ['button', 'entry', 'combo', 'check', 'radio', 'spin', 'wrap_label', 'FlowRow', 'ParamSlider', 'TextPanel',
            'ScrollFrame', 'ClipPlayer', 'VoiceChooser', 'LevelMeter', 'RecorderDialog', 'ErrorDialog', 'copy_text',
            'fmt_num', 'default_text', 'ExtremeBadge', 'BADGE_BG', 'BADGE_FG', 'badge_for_tier', 'LimitBadge',
-           'limit_bounds', 'is_crash_error', 'confirm_crash_twice', 'page_part']
+           'limit_bounds', 'is_crash_error', 'confirm_crash_twice', 'page_part', 'fit_notebook']
 
 
 # =============================================================================================
@@ -115,6 +115,33 @@ def wrap_label(label: ttk.Label, margin: int = 4, minimum: int = 120, chars: int
     label.bind('<Configure>', update, add='+')
     label.bind('<Map>', update, add='+')
     return label
+
+
+def fit_notebook(nb: ttk.Notebook) -> Callable[[], None]:
+    """Make ``nb`` ask for the size of its selected tab instead of its biggest one.
+
+    A ``ttk.Notebook`` is as tall as its tallest tab on every tab, so one tall tab (the Speech editor's
+    Export) pushed everything under and on the other tabs out of a 700 px window (round 4, item 9).
+    Here the frames of the tabs that are not shown stop asking for room; the one that is shown still
+    grows and shrinks with its content. Returns the function that applies it again (after adding a
+    tab)."""
+    def update(_e=None) -> None:
+        try:
+            cur = nb.select()
+            for t in nb.tabs():
+                w = nb.nametowidget(t)
+                if w.winfo_class() not in ('TFrame', 'Frame', 'TLabelframe', 'Labelframe'):
+                    continue                    # (a Text or list as a tab: its height means lines)
+                shown = t == cur
+                w.grid_propagate(shown)
+                w.pack_propagate(shown)
+                if not shown:
+                    w.configure(width=1, height=1)
+        except tk.TclError:
+            pass
+    nb.bind('<<NotebookTabChanged>>', update, add='+')
+    update()
+    return update
 
 
 def page_part(parent: tk.Misc, row: int, title: str, tooltip: str = '', first: bool = False) -> ttk.Frame:
@@ -755,6 +782,10 @@ class ScrollFrame(ttk.Frame):
     def __init__(self, parent: tk.Misc, fit: bool = False, max_width: Optional[float] = None, **kw):
         super().__init__(parent, **kw)
         self.fit = bool(fit)
+        #: ``fit=True``: pixels (or a callable giving them) by which the inner frame may be shorter than it asks
+        #: for before the scroll bar appears; its rows with weight give them up (a page's plot shrinks a little
+        #: on a short window, so the controls under it stay in view)
+        self.squeeze: Any = 0
         #: ``fit=True``: the inner frame grows with the view only up to this width in inches (never narrower
         #: than it asks for); None = no limit
         self.max_width = max_width
@@ -808,12 +839,21 @@ class ScrollFrame(ttk.Frame):
                 self.canvas.itemconfigure(self._win, width=w)
                 self.canvas.configure(scrollregion=(0, 0, w, rh))
                 return
+            # the inner frame is sized here, so a part of the page that grows later (a notebook tab, a label
+            # that wraps onto more lines) changes only what the frame asks for, which fires no event: watch
+            # the page's rows instead, whose size or place then changes
+            for c in self.inner.winfo_children():
+                if not getattr(c, '_vf_scroll_watch', False):
+                    c.bind('<Configure>', self._schedule, add='+')
+                    c._vf_scroll_watch = True                  # type: ignore[attr-defined]
             aw, ah = self.winfo_width(), self.winfo_height()
             if aw <= 1 or ah <= 1:
                 return
             bw, bh = self.vsb.winfo_reqwidth(), self.hsb.winfo_reqheight()
+            sq = self.squeeze() if callable(self.squeeze) else self.squeeze
+            fit_h = max(1, rh - max(0, int(sq or 0)))         # the least height the content can do with
             need_h = rw > aw
-            need_v = rh > ah - (bh if need_h else 0)
+            need_v = fit_h > ah - (bh if need_h else 0)
             if need_v and not need_h:
                 need_h = rw > aw - bw
             if (need_v, need_h) != self._bars:
@@ -829,7 +869,7 @@ class ScrollFrame(ttk.Frame):
             vw, vh = aw - (bw if need_v else 0), ah - (bh if need_h else 0)
             if self.max_width:
                 vw = min(vw, max(rw, int(self.winfo_fpixels('%gi' % float(self.max_width)))))
-            w, h = max(vw, rw), max(vh, rh)
+            w, h = max(vw, rw), max(vh, fit_h)
             self.canvas.itemconfigure(self._win, width=w, height=h)
             self.canvas.configure(scrollregion=(0, 0, w, h))
             if not need_h:

@@ -85,6 +85,10 @@ _ATTACK_MIN = 0.03
 _MIN_VOWEL = 0.5          # the vowel keeps at least this fraction of its note (consonants give way)
 _MIN_CONSONANT = 0.35     # ... but consonants are never squeezed below this fraction of their length
 _XFADE = 0.010            # psola path: cross-fade (s) where two syllables are sung legato
+#: Lowest note (Hz) of a TruVoice singing range: below it the voice only growls. TruVoice's base pitch is the
+#: bottom of its intonation (it speaks about 5 semitones higher), so a very low voice such as Adult Male #2
+#: (base 50 Hz, speaks at about 68 Hz) would otherwise be moved far down (round 4, item 9).
+TRUVOICE_SING_FLOOR_HZ = 65.0
 _EPS = 1e-9
 
 #: user-facing parameters of :func:`render` (the GUI builds sliders and tooltips from this)
@@ -702,9 +706,15 @@ def voice_range(voice: Any) -> dict:
     nat = _lh_natural_hz(s)
     c = int(round(hz_to_midi(nat)))
     # PSOLA: about an octave either way of the speaking pitch; singing sits a few semitones higher
-    lo, hi = c - 10, c + 14
+    lo, hi, sweet = c - 10, c + 14, c + 4
+    floor = int(math.ceil(hz_to_midi(TRUVOICE_SING_FLOOR_HZ)))
+    if s.kind == 'truvoice' and lo < floor:
+        # keep at least an octave above the floor, and the sweet spot a fourth into it
+        lo = floor
+        hi = max(hi, lo + 12)
+        sweet = min(max(sweet, lo + 5), hi)
     return {'low': lo, 'high': hi, 'low_hz': midi_to_hz(lo), 'high_hz': midi_to_hz(hi), 'low_name': note_name(lo),
-            'high_name': note_name(hi), 'median_hz': nat, 'sweet': c + 4}
+            'high_name': note_name(hi), 'median_hz': nat, 'sweet': sweet}
 
 
 def _ms_render(voice: Any, m: Melody, p: Dict[str, Any], tl: SingTimeline) -> np.ndarray:

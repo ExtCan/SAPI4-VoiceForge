@@ -37,6 +37,7 @@ naming VoiceForge's file, no admin rights). VoiceForge never runs these scripts.
 """
 from __future__ import annotations
 
+import contextlib
 import csv
 import datetime as _dt
 import io
@@ -254,6 +255,43 @@ def is_elevated() -> bool:
         return False
 
 
+#: name of the lock that lets one UAC probe run at a time on this desktop
+PROBE_LOCK = 'Local\\VoiceForge-UAC-probe'
+
+
+@contextlib.contextmanager
+def _probe_lock(timeout_s: float = 60.0):
+    """Hold :data:`PROBE_LOCK` (a named mutex: other VoiceForge processes and threads wait for it). Two
+    probes of one folder at once could leave an empty folder in VirtualStore, as each removes only the
+    folders it made itself (round 4, item 9). After ``timeout_s`` the probe runs anyway."""
+    k = h = None
+    if os.name == 'nt':
+        try:
+            import ctypes
+            from ctypes import wintypes
+            k = ctypes.WinDLL('kernel32', use_last_error=True)
+            k.CreateMutexW.restype = wintypes.HANDLE
+            k.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+            k.WaitForSingleObject.restype = wintypes.DWORD
+            k.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            k.ReleaseMutex.argtypes = [wintypes.HANDLE]
+            k.CloseHandle.argtypes = [wintypes.HANDLE]
+            h = k.CreateMutexW(None, False, PROBE_LOCK)
+            if h and k.WaitForSingleObject(h, int(timeout_s * 1000)) not in (0, 0x80):   # ours, or abandoned
+                log.debug('the UAC probe lock was not free within %g s; probing anyway', timeout_s)
+                k.CloseHandle(h)
+                h = None
+        except (OSError, AttributeError) as e:          # pragma: no cover
+            log.debug('no UAC probe lock: %s', e)
+            h = None
+    try:
+        yield
+    finally:
+        if h:
+            k.ReleaseMutex(h)
+            k.CloseHandle(h)
+
+
 def virtualization_active(folder: PathLike) -> Optional[bool]:
     """Does Windows virtualize ``folder`` for the engines' programs (32-bit, no manifest, no admin)?
 
@@ -262,10 +300,7 @@ def virtualization_active(folder: PathLike) -> Optional[bool]:
     and any folder it had to create. Result cached per process. False for folders Windows never
     virtualizes (outside Program Files and Windows, and the measured exceptions of
     :func:`never_virtualized`: no probe, nothing is created there); None when it cannot be checked
-    (no sapi4render)."""
-    import json
-    import subprocess
-    import uuid
+    (no sapi4render). One probe runs at a time (:func:`_probe_lock`)."""
     if os.name != 'nt' or not is_virtualized_location(folder) or never_virtualized(folder):
         return False
     key = os.path.normcase(os.path.abspath(os.fspath(folder)))
@@ -279,6 +314,19 @@ def virtualization_active(folder: PathLike) -> Optional[bool]:
     if not exe:
         _VCACHE[key] = None
         return None
+    with _probe_lock():
+        if key in _VCACHE:                             # a thread of this process probed while we waited
+            return _VCACHE[key]
+        result = _probe(folder, exe)
+        _VCACHE[key] = result
+    log.info('UAC virtualization of %s: %s', folder, result)
+    return result
+
+
+def _probe(folder: PathLike, exe: str) -> Optional[bool]:
+    import json
+    import subprocess
+    import uuid
     vdir = virtual_store_path(folder)
     created = []
     d = vdir
@@ -313,8 +361,6 @@ def virtualization_active(folder: PathLike) -> Optional[bool]:
                 os.rmdir(dd)
             except OSError:
                 break
-    log.info('UAC virtualization of %s: %s', folder, result)
-    _VCACHE[key] = result
     return result
 
 

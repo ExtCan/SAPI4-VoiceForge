@@ -46,14 +46,16 @@ from ... import limits
 from ...errors import EngineError, ValidationError, VoiceForgeError
 from .. import plots
 from ..tooltip import tip, tip_tabs
-from ..widgets import (ClipPlayer, FlowRow, ParamSlider, TextPanel, button, check, combo, copy_text, entry, fmt_num,
-                       is_crash_error, page_part, spin, wrap_label)
+from ..widgets import (ClipPlayer, FlowRow, ParamSlider, TextPanel, button, check, combo, copy_text, entry,
+                       fit_notebook, fmt_num, is_crash_error, page_part, spin, wrap_label)
 from .base import Page
 
 log = logging.getLogger('voiceforge.gui.pages.effects')
 
 __all__ = ['EffectsPage', 'HELP_TOPIC', 'fit_notebook_to_tab', 'param_kind', 'format_value', 'entry_summary', 'entry_label',
-           'chain_problems', 'chain_label', 'active_chain', 'preset_tooltip', 'events_timeline', 'voice_choices',
+           'chain_problems', 'chain_label', 'active_chain', 'preset_tooltip', 'events_timeline', 'spoken_timeline',
+           'render_timeline', 'fantasiax_lipsync',
+           'voice_choices',
            'split_key', 'tv_base_key', 'lh_base_key', 'DryRender', 'render_dry', 'apply_route', 'agent_timeout',
            'agent_characters', 'ROUTES', 'EVENT_PRESETS', 'preview_base', 'render_fantasiax', 'preview_kit', 'apply_route_ex',
            'map_timeline', 'NO_KIT', 'KIT_PROGRESS']
@@ -299,6 +301,28 @@ def events_timeline(events: Optional[Sequence[dict]], frames: int, sr: int) -> O
     return out
 
 
+def spoken_timeline(spoken: Any) -> Optional[dict]:
+    """An LWV timeline from an engine recording with its sounds placed on the audio
+    (:class:`voiceforge.perform.source.Spoken`, :func:`voiceforge.perform.source.truvoice_spoken`): every
+    sound, with the pauses as ``'_'`` (the mouth closes in them), and the words, each ending where its
+    next pause or the next word starts. None when there are no sounds."""
+    phones = list(getattr(spoken, 'phones', None) or [])
+    if not phones:
+        return None
+    n = len(spoken.pcm)
+    out: Dict[str, list] = {'phones': [], 'words': []}
+    for name, a, b, pause in phones:
+        out['phones'].append({'start': int(a), 'end': int(b), 'ipa': '_' if (pause or not name) else name})
+    pauses = [int(a) for name, a, _b, pause in phones if pause or not name]
+    words = sorted(spoken.words or [], key=lambda w: int(w[2]))
+    for i, (text, _off, a) in enumerate(words):
+        a = int(a)
+        nxt = int(words[i + 1][2]) if i + 1 < len(words) else n
+        end = min([p for p in pauses if a < p < nxt] + [nxt])
+        out['words'].append({'text': str(text), 'start': a, 'end': max(a, min(n, end))})
+    return out
+
+
 def agent_timeout(seconds: float) -> float:
     """agentspeak stops speech at its timeout: give long renders enough time (at least 60 s)."""
     return max(60.0, float(seconds) + 30.0)
@@ -461,6 +485,37 @@ class DryRender:
         return len(self.pcm) / float(self.rate or 1)
 
 
+def render_timeline(kind: str, r: Any, text: str, evs: Optional[Sequence[dict]] = None) -> Optional[dict]:
+    """The LWV timeline of an engine render made with events (a ``RenderResult``): the engine's phones and
+    words on its audio. ``kind`` 'ms' or 'truvoice' (TTS3000 renders carry no timings: None). For the dry
+    line, and for Fantasia X's own render of B, whose events Fantasia X moves with the words, so a line an
+    emotion style made longer keeps its lip-sync (round 4, item 9). ``evs``: the render's effect events
+    when already known."""
+    if kind not in ('ms', 'truvoice'):
+        return None
+    if evs is None:
+        try:
+            evs = list(_fx().events_from_render(r))
+        except Exception as e:                           # noqa: BLE001 - timings are optional
+            log.debug('events_from_render failed: %s', e)
+            evs = []
+    tl = None
+    try:
+        if kind == 'ms':
+            from ...agent import lwv
+            tl = lwv.timeline_from_render(r)
+        else:
+            # the sounds go on the audio (TruVoice's events lead it by its leading silence) and the pauses are
+            # kept, so the mouth closes in them
+            from ...perform import source
+            tl = spoken_timeline(source.truvoice_spoken(r, text))
+    except Exception as e:                               # noqa: BLE001 - timings are optional
+        log.debug('the %s timeline of the render failed: %s', kind, e)
+    if tl is None:
+        tl = events_timeline(evs, len(r.pcm), r.rate)
+    return tl
+
+
 def render_dry(kind: str, value: str, source: Any, text: str) -> DryRender:
     """Speak ``text`` with a voice and no effects. ``source``: for 'ms' the voice object or .vce path
     (``session.voice_for(ref)``), otherwise ignored. Runs the original engines (call it in a worker)."""
@@ -476,13 +531,7 @@ def render_dry(kind: str, value: str, source: Any, text: str) -> DryRender:
                     evs = list(fx.events_from_render(r))
                 except Exception as e:                   # noqa: BLE001 - timings are optional
                     notes.append('no word timings: %s' % e)
-                tl = None
-                try:
-                    from ...agent import lwv
-                    tl = lwv.timeline_from_render(r)
-                except Exception as e:                   # noqa: BLE001
-                    log.debug('timeline_from_render failed: %s', e)
-                    tl = events_timeline(evs, len(r.pcm), r.rate)
+                tl = render_timeline('ms', r, text, evs)
                 return DryRender(np.asarray(r.pcm, np.int16), int(r.rate), evs, tl,
                                  'the original Microsoft engine (exact, with word and phone timings)', notes)
             except EngineError as e:
@@ -502,7 +551,10 @@ def render_dry(kind: str, value: str, source: Any, text: str) -> DryRender:
             evs = list(fx.events_from_render(r))
         except Exception as e:                           # noqa: BLE001
             notes.append('no word timings: %s' % e)
-        return DryRender(np.asarray(r.pcm, np.int16), int(r.rate), evs, events_timeline(evs, len(r.pcm), r.rate),
+        # The effects keep the engine's own event times (as Fantasia X gets them live); the lip-sync
+        # timeline puts the sounds on the audio (render_timeline)
+        tl = render_timeline('truvoice', r, text, evs)
+        return DryRender(np.asarray(r.pcm, np.int16), int(r.rate), evs, tl,
                          'L&H TruVoice %s (with word and phone timings)' % value, notes)
     if kind == 'tts3000':
         from ... import character as C
@@ -546,6 +598,28 @@ def apply_route_ex(route: str, dry: DryRender, chain: Sequence[dict], seed: int 
         return np.asarray(y, np.int16), pm
     y, pm = fx.apply_ex(np.asarray(dry.pcm, np.float64) / 32768.0, dry.rate, act, dry.events or None, seed=seed, kit=kit)
     return np.asarray(fx.to_int16(y), np.int16), pm
+
+
+def fantasiax_lipsync(kind: str, dry: DryRender, r: Any, chain: Sequence[dict], seed: int, kit: Optional[str],
+                      text: str) -> Tuple[Any, Optional[dict]]:
+    """The lip-sync of Fantasia X's own render ``r`` of B when an emotion style made the line longer (round 4,
+    item 9: its LWV used the loudness mouth). Returns ``(position map, None)`` when the style's map, worked out
+    again on a fast route (a fraction of a second), puts every engine event where Fantasia X put it: the dry
+    line's phones are then moved through it, as on the fast routes. Otherwise ``(None, B's own timeline)``
+    from the events Fantasia X moved; TruVoice's events lead its sound, so where a laugh falls between an
+    event and its sound that one is off. Runs the effects: call it in a worker."""
+    try:
+        from ...fx import native
+        y, pm = apply_route_ex('native' if native.available() else 'numpy', dry, chain, seed, kit=kit)
+        if pm is not None and len(y) == len(r.pcm) and int(r.rate) == int(dry.rate):
+            want = [int(pm.map_pos(int(e['pos']))) for e in dry.events if e.get('pos') is not None]
+            got = [int(e['pos']) for e in _fx().events_from_render(r) if e.get('pos') is not None]
+            if want and len(want) == len(got) and all(abs(a - b) <= 2 for a, b in zip(want, got)):
+                return pm, None
+            log.debug('the style map does not match Fantasia X (%d and %d events)', len(want), len(got))
+    except Exception as e:                               # noqa: BLE001 - the lip-sync is optional
+        log.debug('no style map for the Fantasia X render: %s', e)
+    return None, render_timeline(kind, r, text)
 
 
 def _stage_ms_voice(voice: Any) -> Tuple[Any, str]:
@@ -660,57 +734,18 @@ def map_timeline(timeline: dict, posmap: Any, frames: int) -> dict:
         for d in timeline.get(k) or []:
             e = dict(d)
             e['start'] = max(0, min(frames, int(posmap.map_pos(int(d['start'])))))
-            e['end'] = max(e['start'], min(frames, int(posmap.map_pos(int(d['end'])))))
+            if 'end' in d:          # the Microsoft engine's words have a start only (lwv.timeline_from_render)
+                e['end'] = max(e['start'], min(frames, int(posmap.map_pos(int(d['end'])))))
             items.append(e)
         out[k] = items
     return out
 
 
-def fit_notebook_to_tab(nb: ttk.Notebook, interval: int = 300) -> Callable[[], None]:
-    """Make ``nb`` as tall as its *selected* tab. A ttk.Notebook asks for the height of its tallest tab, so
-    a short tab would leave a long empty area to scroll through. The height follows each tab change and is
-    re-checked a few times a second while the notebook is visible, so a tab whose content grows is never
-    cut off for long. Returns the fit function (call it after changing a tab's content)."""
-    state: Dict[str, Any] = {'after': None}
-
-    def fit(_e=None) -> None:
-        try:
-            sel = nb.select()
-            if not sel:
-                return
-            h = int(nb.nametowidget(sel).winfo_reqheight())
-            if h > 1 and int(float(nb.cget('height') or 0)) != h:
-                nb.configure(height=h)
-        except (tk.TclError, KeyError, ValueError):
-            pass
-
-    def poll() -> None:
-        state['after'] = None
-        try:
-            if nb.winfo_ismapped():
-                fit()
-            state['after'] = nb.after(interval, poll)
-        except tk.TclError:                              # destroyed
-            pass
-
-    def soon(_e=None) -> None:
-        fit()
-        try:
-            nb.after_idle(fit)                           # again once the new tab's size is known
-        except tk.TclError:
-            pass
-
-    def destroyed(e) -> None:
-        if e.widget is nb and state['after'] is not None:
-            try:
-                nb.after_cancel(state['after'])
-            except tk.TclError:
-                pass
-            state['after'] = None
-    nb.bind('<<NotebookTabChanged>>', soon, add='+')
-    nb.bind('<Destroy>', destroyed, add='+')
-    poll()
-    return soon
+def fit_notebook_to_tab(nb: ttk.Notebook) -> Callable[[], None]:
+    """Make ``nb`` as tall as its *selected* tab (a ttk.Notebook asks for the height of its tallest tab, so a
+    short tab would leave a long empty area to scroll through); the shown tab's content can grow. Returns
+    the fit function. Now :func:`voiceforge.gui.widgets.fit_notebook`, which needs no polling."""
+    return fit_notebook(nb)
 
 
 def _same_guid(a: Any, b: Any) -> bool:
@@ -758,6 +793,7 @@ class EffectsPage(Page):
         self.wet_rate = 22050
         self.wet_key: Optional[str] = None
         self.wet_map: Any = None                        # position map of B when an emotion style made it longer
+        self.wet_timeline: Optional[dict] = None        # B's own lip-sync timeline (the Fantasia X route)
         self.wet_info: List[str] = []
         self._b_stale = False                           # B shown greyed out: the settings changed since
         self._dry_cache: Dict[str, DryRender] = {}
@@ -1386,7 +1422,7 @@ class EffectsPage(Page):
             if self.wet is not None and not self.is_stale():
                 self.agent_state.configure(text='Ready: B is %.1f s. %s' % (
                     len(self.wet) / float(self.wet_rate),
-                    'The mouth follows the engine\'s phone timings.' if self.dry and self.dry.timeline else
+                    'The mouth follows the engine\'s phone timings.' if self.lwv_timeline() else
                     'This voice gives no phone timings, so the mouth follows the loudness (approximate).'))
             else:
                 self.agent_state.configure(text='B is rendered first when the voice, text or chain changed.')
@@ -1423,11 +1459,17 @@ class EffectsPage(Page):
             dry = cached or render_dry(kind, value, source, text)
             job.check()
             notes: List[str] = []
-            pm = None
+            pm = wtl = None
             if route == 'fantasiax':
                 job.progress(None, 'speaking through Fantasia X (B)')
                 r = render_fantasiax(kind, value, source, stock, text, chain, seed, progress=kit_progress)
                 wet, rate = np.asarray(r.pcm, np.int16), int(r.rate)
+                if longer and dry.timeline is not None:
+                    job.check()
+                    job.progress(None, 'moving the lip-sync with the laughs and sobs')
+                    # the kit the render above used (made by it when the voice had none)
+                    kit, _why = preview_kit(kind, value, source, stock, progress=kit_progress)
+                    pm, wtl = fantasiax_lipsync(kind, dry, r, chain, seed, kit, text)
                 if rate != dry.rate or (abs(len(wet) - len(dry.pcm)) > rate // 10 and not longer):
                     notes.append('Fantasia X gave %.2f s at %d Hz (A: %.2f s at %d Hz)'
                                  % (len(wet) / float(rate), rate, dry.seconds, dry.rate))
@@ -1442,15 +1484,16 @@ class EffectsPage(Page):
                 job.progress(None, 'applying the effects (B)')
                 wet, pm = apply_route_ex(route, dry, chain, seed, kit=kit)
                 rate = dry.rate
-            return dry, wet, rate, notes, pm
+            return dry, wet, rate, notes, pm, wtl
 
         def done(res) -> None:
-            dry, wet, rate, notes, pm = res
+            dry, wet, rate, notes, pm, wtl = res
             if len(self._dry_cache) > 8:
                 self._dry_cache.clear()
             self._dry_cache[dkey] = dry
             self.dry, self.wet, self.wet_rate, self.wet_key = dry, wet, rate, pkey
             self.wet_map = pm
+            self.wet_timeline = wtl
             self.wet_info = notes
             self._show_preview(route)
             if play:
@@ -1525,7 +1568,10 @@ class EffectsPage(Page):
     # ------------------------------------------------------------------ MS Agent and LWV
     def lwv_timeline(self) -> Optional[dict]:
         """The lip-sync timeline of B: the engine's phones and words (effects keep the timing; an emotion
-        style's longer line moves them through its position map), else None."""
+        style's longer line moves them through its position map; Fantasia X's own render of B carries them
+        moved), else None."""
+        if self.wet is not None and self.wet_timeline is not None:
+            return self.wet_timeline
         if self.dry is None or self.dry.timeline is None or self.wet is None:
             return None
         if self.wet_map is not None and self.wet_rate == self.dry.rate:
@@ -1549,7 +1595,8 @@ class EffectsPage(Page):
 
         def work(job):
             job.progress(None, '%s is speaking' % char)
-            return msagent.speak(char, text=text, audio=(pcm, rate), timeline=tl, timeout=agent_timeout(secs))
+            return msagent.speak(char, text=text, audio=(pcm, rate), timeline=tl, timeout=agent_timeout(secs),
+                                 cancel=lambda: job.cancelled)
 
         def done(r) -> None:
             if r.ok:
@@ -2184,7 +2231,8 @@ class EffectsPage(Page):
 
         def work(job):
             job.progress(None, '%s is speaking with %s' % (char, m.name))
-            return msagent.speak(char, text=text, tts_mode_guid=guid, language=lang, timeout=agent_timeout(10))
+            return msagent.speak(char, text=text, tts_mode_guid=guid, language=lang, timeout=agent_timeout(10),
+                                 cancel=lambda: job.cancelled)
 
         def done(r) -> None:
             if not r.ok:

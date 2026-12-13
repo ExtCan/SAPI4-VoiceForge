@@ -73,7 +73,7 @@ Press **Show syllables** to see which syllable each note will sing: the table li
 
 On **3 Voice & render**, choose the **Singer**: Sam, Mary or Mike, a Microsoft voice open in VoiceForge (**Open .vce…** opens one), a TruVoice speaker or a TTS3000 voice.
 
-The line under **Path** shows the voice's comfortable range and how the melody will be moved into it. Microsoft voices sing near their own pitch: every new period stays within half to double of the voice's stored period. Their comfortable ranges are about B1 to G3 for Sam, G2 to D#4 for Mary and D#2 to B3 for Mike. For a higher or lower singer, design a voice with another pitch on the [Designer](page:designer).
+The line under **Path** shows the voice's comfortable range and how the melody will be moved into it. Microsoft voices sing near their own pitch: every new period stays within half to double of the voice's stored period. Their comfortable ranges are about B1 to G3 for Sam, G2 to D#4 for Mary and D#2 to B3 for Mike. For a higher or lower singer, design a voice with another pitch on the [Designer](page:designer). TruVoice speakers sing around their own pitch too, but never below C2 (65 Hz): Adult Male #2 (Peedy's voice) has a base pitch of 50 Hz yet sounds much higher, and tunes moved down to it sounded about an octave and a half too low.
 
 **Fit to the voice** moves the melody into that range:
 

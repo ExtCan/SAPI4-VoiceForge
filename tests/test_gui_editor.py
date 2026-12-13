@@ -682,12 +682,19 @@ class TestEditorWithVoice(_App):
         p._update_controls()
         p.char_var.set('Merlin')
         res = types.SimpleNamespace(ok=True, error='', speak_ms=1200.0, stderr='')
-        with mock.patch('voiceforge.agent.msagent.speak', return_value=res) as sp:
+        with mock.patch('voiceforge.agent.msagent.speak', return_value=res) as sp, \
+                mock.patch.object(self.app, 'run_job', wraps=self.app.run_job) as rj:
             p.agent_mode.set('lwv')
             p.speak_in_agent()
             self.pump()
             args, kw = sp.call_args
             self.assertEqual(args[0], 'Merlin')
+            # round 4, item 9: Cancel (or Esc) stops the character, so the job can be cancelled and hands its
+            # cancel on to msagent.speak
+            job = [c for c in rj.call_args_list if c[0][0] == 'speaking in MS Agent']
+            self.assertEqual(len(job), 1)
+            self.assertTrue(job[0][1].get('cancellable', True))
+            self.assertFalse(kw['cancel']())
             pcm, sr = kw['audio']
             self.assertEqual(len(pcm), len(p.rendered_now()['pcm']))
             self.assertEqual([w['text'] for w in kw['timeline']['words']], [w.text for w in tl.words])

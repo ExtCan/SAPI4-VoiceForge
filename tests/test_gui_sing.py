@@ -472,6 +472,7 @@ class TestLyricsAndRender(PageBase):
         self.assertIs(kw['audio'][0], p.result.pcm)
         self.assertEqual(kw['timeline']['phones'][1]['start_s'], 0.3)
         self.assertGreaterEqual(kw['timeout'], 60)
+        self.assertFalse(kw['cancel']())                 # round 4, item 9: Cancel stops the character
         self.assertIn('Peedy sang', p.agent_state.cget('text'))
         self.assertNoErrors()
 

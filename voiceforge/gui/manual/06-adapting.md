@@ -12,7 +12,7 @@ It needs the original Microsoft engine (the Home page shows a tick next to *Micr
 4. Press **Save takes...** now and then: it writes every take as a WAV with its sentence in a `.txt` next to it, so you can come back later with **Load folder...**. Takes that were never saved are listed when you close VoiceForge.
 5. Optionally type a **New name** (default `<base> Adapted`) and change the settings.
 6. Press **Adapt**. The progress bar and the line under it show each stage; **Cancel** (or Esc) stops it without changing anything. A cancel waits for the engine step that is running (up to about ten seconds); the line says *cancelling…* until then.
-7. Listen: **You** is your take, **Before** the base voice and **After** the adapted voice, all saying the sentence in the box above them. Choose or type another sentence and press **Render** to compare that one.
+7. Listen on the **Before / after** tab: **You** is your take, **Before** the base voice and **After** the adapted voice, all saying the sentence in the box above them. Choose or type another sentence and press **Render** to compare that one.
 8. Look at the **Units** and **Record again** tabs, record the weak sentences again and press **Adapt** once more. The adapted voice is open and current; save it on [Build & Install](page:build).
 
 ## Guided sentences
@@ -63,6 +63,7 @@ It applies them to a copy of the base voice (the base itself is never changed). 
 
 ## Reading the result
 
+- **Before / after**: your take, the base voice and the adapted voice saying the same sentence (see step 7 above).
 - **Summary**: the estimates; for each measured sentence, the sentence in quotes followed by its figures (your pitch, the base voice's and the adapted voice's, and how far the spectrum moved); how many of your units were used and how many fell back to the stock unit; the takes left out for their transcript; warnings and the time each stage took.
 - **Units**: every unit cut from your takes, worst first, with its score (0 to 1) and whether it was used. Hover over the list to see what the score is made of (alignment, duration, level, noise, fidelity, spectrum, voicing). **Play this bit** plays the part of your take that became the selected unit.
 - **Record again**: the takes to record again, worst first. The **Why** column (and the line under the list for the selected take) says what went wrong:

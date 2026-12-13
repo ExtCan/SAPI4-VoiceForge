@@ -234,8 +234,19 @@ the user, who judges them by ear before the rest is built. Measurements alone ar
    TTS3000 too.
    **Done, released in 1.1.0** (CHANGELOG.md, Fixed: the whisper patch of the engine copy).
 6. **A VST plugin for FL Studio**, so the voices can sing songs with instrumentals.
+   **Scope (the user's choice, 13 December):** an instrument on a piano-roll track. FL Studio
+   sends the notes, the lyrics are typed into the plugin, and each syllable takes the next note.
+   It sings with every engine: Sam, Mary, Mike and the user's own voices, TruVoice, TTS3000 and
+   the new engine (7). FL Studio is 64-bit and the original engines are 32-bit, so TruVoice and
+   TTS3000 need a helper process. Not started; it comes after the core of 7.
 7. **A new VoiceForge engine** that makes voices by synthesizing waveforms and noises.
+   **Scope (13 December):** a toolbox with presets (among them a classic 1980s formant voice and
+   chip-style voices) that also speaks live in MS Agent, as a SAPI 4 engine of its own with an
+   install script the user runs. **Status:** a prototype with nine presets was made outside the
+   repository. Its listening samples are waiting for the user's verdict before it is built in.
 8. **Smoother phoneme loops**, as an option such as a smoothness slider, not a fixed change.
+   **Status (13 December):** a prototype was made outside the repository. Its listening samples
+   (Smoothness 0, the old loop, to 100) are waiting for the user's verdict before it is built in.
    * **Where looping happens:**
      * the Speech Editor's "Long sounds: loop" (`voiceforge/perform/timeline.py`,
        `long_phones='loop'`);
@@ -259,7 +270,15 @@ the user, who judges them by ear before the rest is built. Measurements alone ar
      the TruVoice singing range.
    * At 1024 x 700 the lower word controls of the Speech editor and Adapt's results still need
      scrolling (the main buttons stay in view; Sing has a fixed action bar).
+   * Also (RECOVERED_PLANS.md, not listed here before): two UAC virtualization probes at the same
+     moment can leave an empty `tv` folder in `%LOCALAPPDATA%\VirtualStore\Windows\lhsp`; the GUI
+     tests should not run the probe against the real VirtualStore.
+
+   **Done, not released yet** (CHANGELOG.md, [Unreleased]), all five, with tests. Found and fixed on
+   the way: the Fantasia X preview route gave an emotion style's longer line the loudness mouth; LWV
+   export and Speak in MS Agent failed for the Microsoft voices with a style (*KeyError 'end'*, since
+   1.1.0); a page's scroll frame missed content that grew after it was laid out.
 
 **Suggested order:** bugs 4 and 5 first; then 1, 2 and 8; then 3, with listening tests. Plan the
-scope of 6 and 7 with the user before building them. Fold the known issues (9) in where they touch
-the same pages.
+scope of 6 and 7 with the user before building them (done on 13 December; see 6 and 7). Fold the
+known issues (9) in where they touch the same pages.

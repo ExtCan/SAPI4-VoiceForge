@@ -139,10 +139,10 @@ The first Microsoft preview of a voice takes a second or two; after that A is re
 
 The **MS Agent and lip-sync files** box at the bottom of tab 1 works without installing anything:
 
-- **Speak in MS Agent** renders B when needed, writes it as an **LWV** file (the sound plus the word and mouth timings) and lets the chosen **Character** say it. The character appears on the desktop, speaks with its mouth following the phones and goes away again; it takes the length of the line plus about three seconds. Only one character speaks at a time.
+- **Speak in MS Agent** renders B when needed, writes it as an **LWV** file (the sound plus the word and mouth timings) and lets the chosen **Character** say it. The character appears on the desktop, speaks with its mouth following the phones and goes away again; it takes the length of the line plus about three seconds. Only one character speaks at a time: a second press waits until the first has finished, and **Cancel** (or Esc) stops the character.
 - **Export LWV…** saves the same file for your own programs: `Character.Speak "Hello there", "C:\Sounds\hello.lwv"`. With an empty text, `Character.Speak "", "hello.lwv"`, the balloon shows the words stored in the file.
 
-With the Microsoft engine and TruVoice the mouth follows the engine's phones. With TTS3000 and the offline python path there are no phone timings, so the mouth follows the loudness instead (approximate).
+With the Microsoft engine and TruVoice the mouth follows the engine's phones, and closes in the pauses. An emotion style that adds laughs or sobs moves the phones with them, on every **Route**. With TTS3000 and the offline python path there are no phone timings, so the mouth follows the loudness instead (approximate).
 
 This needs Microsoft Agent 2.0 (`C:\Windows\msagent`) and its characters (`C:\Windows\msagent\chars`). Double Agent is not supported for this button. More about characters, voices and tags: [Using a character voice in MS Agent](12-character-voice-in-ms-agent.md).
 

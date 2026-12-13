@@ -29,7 +29,7 @@ from ... import cli
 from ...errors import VoiceForgeError
 from ..tooltip import tip
 from ..widgets import (ClipPlayer, FlowRow, ParamSlider, RecorderDialog, TextPanel, VoiceChooser, button, check,
-                       combo, entry, spin, wrap_label)
+                       combo, entry, fit_notebook, spin, wrap_label)
 from .base import Page
 
 __all__ = ['AdaptPage', 'PROMPTS', 'unit_rows', 'rerecord_rows', 'summary_lines', 'measured_lines',
@@ -144,8 +144,8 @@ def extreme_range(key: str, spec: Dict[str, Any]) -> Optional[Tuple[float, float
 class AdaptPage(Page):
     key = 'adapt'
     title = 'Adapt'
-    subtitle = ('Make a voice sound like you: record the suggested sentences, VoiceForge moves a stock voice towards '
-                'you and can use your recordings as its sound units.')
+    subtitle = ('Record a few sentences: VoiceForge moves a stock voice towards yours and can use your takes as its '
+                'sound units.')
     help_topic = 'adapting'
     nav_tip = '"Sounds like me": adapt a stock voice to sentences you record, with a guided prompt list.'
 
@@ -302,12 +302,17 @@ class AdaptPage(Page):
         self.stage = wrap_label(ttk.Label(right, text='', style='Small.TLabel'))
         self.stage.grid(row=r, column=0, sticky='ew')
         r += 1
-        ttk.Label(right, text='Before / after', style='Section.TLabel').grid(row=r, column=0, sticky='w', pady=(8, 2))
-        r += 1
-        pv = ttk.Frame(right)
-        pv.grid(row=r, column=0, sticky='ew')
+        # Before / after is the first tab of the results, so the results stay in view on a 1024 x 700 window
+        # (round 4, item 9); the notebook is as tall as the tab that is shown
+        self.results = ttk.Notebook(right)
+        self.results.grid(row=r, column=0, sticky='nsew', pady=(8, 0))
+        right.rowconfigure(r, weight=1)
+        tip(self.results, 'Listen to the result (your take, the base voice and the adapted voice), and read what the '
+                          'last adaptation found: summary, per-unit quality and what to record again.')
+        pv = ttk.Frame(self.results, padding=(0, 6, 0, 0))
         pv.columnconfigure(0, weight=1)
-        r += 1
+        self.results.add(pv, text='Before / after')
+        self.listen_tab = pv
         sf = FlowRow(pv, gap=6)
         sf.grid(row=0, column=0, sticky='ew')
         self.preview_text = tk.StringVar()
@@ -323,10 +328,6 @@ class AdaptPage(Page):
         self.p_base.grid(row=2, column=0, sticky='ew')
         self.p_new = ClipPlayer(pv, self.app, 'After', 'the adapted voice saying the sentence', style='Accent.TButton')
         self.p_new.grid(row=3, column=0, sticky='ew')
-        self.results = ttk.Notebook(right)
-        self.results.grid(row=r, column=0, sticky='nsew', pady=(8, 0))
-        right.rowconfigure(r, weight=1)
-        tip(self.results, 'The result of the last adaptation: summary, per-unit quality and what to record again.')
         self.report_panel = TextPanel(self.results, self.app, height=8, width=30, tooltip='What adaptation estimated '
                                       '(pitch, vocal tract, tilt, tempo...), how many of your units were used, and '
                                       'warnings.')
@@ -335,7 +336,7 @@ class AdaptPage(Page):
         uf.columnconfigure(0, weight=1)
         uf.rowconfigure(0, weight=1)
         self.units = ttk.Treeview(uf, columns=('take', 'score', 'used'), show='tree headings', selectmode='browse',
-                                  height=6)
+                                  height=5)                 # grows with a taller window
         self.units.heading('#0', text='Unit')
         self.units.heading('take', text='Take')
         self.units.heading('score', text='Score')
@@ -357,7 +358,7 @@ class AdaptPage(Page):
         rf.columnconfigure(0, weight=1)
         rf.rowconfigure(0, weight=1)
         self.redo = ttk.Treeview(rf, columns=('score', 'why', 'text'), show='tree headings', selectmode='browse',
-                                 height=6)
+                                 height=5)                  # grows with a taller window
         self.redo.heading('#0', text='Take')
         self.redo.heading('score', text='Worst')
         self.redo.heading('why', text='Why')
@@ -380,6 +381,9 @@ class AdaptPage(Page):
                       'then press Adapt.', style='Accent.TButton'))
         self.redo_info = rb.add(ttk.Label(rb, text='', style='Small.TLabel'))
         self.results.add(rf, text='Record again')
+        self.redo_tab = rf
+        self.results.select(self.report_panel)          # how adaptation works, until there is a result
+        fit_notebook(self.results)
         self.report_panel.set('How adaptation works\n', 'h')
         self.report_panel.append(
             '1. Pick the base voice closest to yours, then Make guided script (or use the starter sentences).\n'
@@ -745,6 +749,7 @@ class AdaptPage(Page):
                 self.p_you.set_clip(None, info='no take of this sentence')
             self.p_base.set_clip(rb.pcm, rb.rate, '%s path' % rb.engine, name=base.name)
             self.p_new.set_clip(ra.pcm, ra.rate, '%s path' % ra.engine, name=v.name)
+            self.results.select(self.report_panel)
             self._show_report(v, names)
             self.app.play(ra.pcm, ra.rate)
 
@@ -864,7 +869,7 @@ class AdaptPage(Page):
         self._name_rows = names
         self._fill_tree()
         if redo:
-            self.results.select(2)
+            self.results.select(self.redo_tab)
 
     def _unit_selected(self) -> None:
         u = self._selected_unit()

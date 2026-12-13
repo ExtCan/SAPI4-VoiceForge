@@ -50,7 +50,7 @@ from ...errors import VoiceForgeError
 from .. import plots
 from ..tooltip import tip, tip_tabs
 from ..widgets import (FlowRow, ParamSlider, RecorderDialog, TextPanel, VoiceChooser, button, check, combo, copy_text,
-                       radio, wrap_label)
+                       fit_notebook, radio, wrap_label)
 from .base import Page
 
 log = logging.getLogger('voiceforge.gui.editor')
@@ -281,6 +281,9 @@ def _ext(d: dict) -> Tuple[float, float]:
 # =============================================================================================
 #: the timeline's requested height in text lines (ruler, words, phones, pitch curve and waveform lanes)
 TIMELINE_LINES = 13
+#: on a short window the timeline gives up height down to this many lines before the page scrolls, so the word
+#: controls under it stay in view at 1024 x 700 (round 4, item 9); the waveform lane shrinks first
+TIMELINE_MIN_LINES = 11
 
 
 class TimelineCanvas(tk.Canvas):
@@ -342,7 +345,7 @@ class TimelineCanvas(tk.Canvas):
         ruler = (0, ls + 6)
         words = (ruler[1] + 2, ruler[1] + 2 + int(ls * 1.8))
         phones = (words[1] + 2, words[1] + 2 + int(ls * 1.5))
-        wave_h = max(28, int(ls * 2.6))
+        wave_h = max(28, min(int(ls * 2.6), (h - phones[1]) // 3))     # a short timeline keeps its pitch lane
         wave = (h - wave_h - 2, h - 2)
         pitch = (phones[1] + 8, max(phones[1] + 40, wave[0] - 8))
         self._lanes = {'ruler': ruler, 'words': words, 'phones': phones, 'pitch': pitch, 'wave': wave}
@@ -925,8 +928,8 @@ class TimelineCanvas(tk.Canvas):
 class SpeechEditorPage(Page):
     key = 'editor'
     title = 'Speech editor'
-    subtitle = ('Shape exactly how a line is spoken: timing, pitch, pauses, emphasis and volume, word by word; or say '
-                'it yourself and let the voice copy you.')
+    subtitle = ('Shape timing, pitch, pauses, emphasis and volume word by word, or say the line and let the voice copy '
+                'you.')
     help_topic = 'speech-editor'
     nav_tip = ('Speech editor: a word-by-word timeline of a line (drag timing and pitch), "say it like I said it", '
                'WAV/LWV export and Speak in MS Agent.')
@@ -976,6 +979,19 @@ class SpeechEditorPage(Page):
                                  'only.', width=20)
         self.variant_box.pack(side='left')
         self.variant_box.bind('<<ComboboxSelected>>', lambda e: self._voice_changed(self.voice.ref))
+        # Long sounds sits with Voice and Variant (how the line is rendered), so the toolbar keeps to one line on a
+        # 1024 px window (round 4, item 9)
+        lf = top.add(ttk.Frame(top))
+        ttk.Label(lf, text='Long sounds:').pack(side='left', padx=(0, 4))
+        self.long_var = tk.StringVar(value='loop')
+        lb = combo(lf, self.long_var, list(LONG_PHONES), 'How a sound stretched beyond what one recorded unit can hold '
+                   '(about 3 times its length) is played. loop (recommended): replay the unit, so the sound gets the '
+                   'length you asked for; clip: play it once, so very long sounds come out shorter. Shorter sounds '
+                   'and ordinary stretches are the same either way. Microsoft voices only: TruVoice and TTS3000 sounds '
+                   'always get the length you ask for.', width=6)
+        lb.pack(side='left')
+        lb.bind('<<ComboboxSelected>>', lambda e: self._edited_render_only())
+        self.long_box = lb
         # ---- text
         tf = ttk.Frame(body)
         tf.grid(row=1, column=0, sticky='ew', pady=(0, 6))
@@ -1005,17 +1021,6 @@ class SpeechEditorPage(Page):
                        width=3), gap=14)
         bar.add(button(bar, 'Fit', lambda: self.canvas.fit_view(), 'Fit the whole line into the view.', width=4))
         bar.add(button(bar, '+', lambda: self.canvas.zoom(1.5), 'Zoom in to see and drag single sounds.', width=3))
-        lf = bar.add(ttk.Frame(bar), gap=14)
-        ttk.Label(lf, text='Long sounds:').pack(side='left', padx=(0, 4))
-        self.long_var = tk.StringVar(value='loop')
-        lb = combo(lf, self.long_var, list(LONG_PHONES), 'How a sound stretched beyond what one recorded unit can hold '
-                   '(about 3 times its length) is played. loop (recommended): replay the unit, so the sound gets the '
-                   'length you asked for; clip: play it once, so very long sounds come out shorter. Shorter sounds '
-                   'and ordinary stretches are the same either way. Microsoft voices only: TruVoice and TTS3000 sounds '
-                   'always get the length you ask for.', width=6)
-        lb.pack(side='left')
-        lb.bind('<<ComboboxSelected>>', lambda e: self._edited_render_only())
-        self.long_box = lb
         # ---- canvas
         cf = ttk.Frame(body)
         cf.grid(row=3, column=0, sticky='nsew')
@@ -1028,6 +1033,9 @@ class SpeechEditorPage(Page):
         self.canvas.configure(xscrollcommand=self.hbar.set)
         self.info_label = wrap_label(ttk.Label(body, text='', style='Small.TLabel'))
         self.info_label.grid(row=4, column=0, sticky='ew', pady=(2, 6))
+        self._info_tip = ''
+        tip(self.info_label, lambda: self._info_tip)
+        self.viewport.squeeze = lambda: self.canvas.ls * (TIMELINE_LINES - TIMELINE_MIN_LINES)
         # ---- tabs
         nb = ttk.Notebook(body)
         nb.grid(row=5, column=0, sticky='ew')
@@ -1036,6 +1044,7 @@ class SpeechEditorPage(Page):
         self._build_transfer_tab(nb)
         self._build_export_tab(nb)
         self._build_agent_tab(nb)
+        fit_notebook(nb)                         # the tall Export tab must not push the word controls down
         tip_tabs(nb, {self.tab_word: 'Change the selected word (or the whole line): pitch, length, volume, emphasis, '
                                      'pauses before or after it.',
                       self.tab_transfer: '"Say it like I said it": record or load yourself saying the line; the voice '
@@ -1057,14 +1066,22 @@ class SpeechEditorPage(Page):
         f.columnconfigure(0, weight=1)
         self.sel_label = wrap_label(ttk.Label(f, text='', style='Sub.TLabel'))
         self.sel_label.grid(row=0, column=0, columnspan=2, sticky='ew')
-        sc = ttk.Frame(f)
-        sc.grid(row=1, column=0, columnspan=2, sticky='w', pady=(2, 4))
+        # "Apply to" and the Reset buttons share a row, so the whole tab fits under the timeline on a 1024 x 700
+        # window (round 4, item 9)
+        rb = FlowRow(f, gap=6)
+        rb.grid(row=1, column=0, columnspan=2, sticky='ew', pady=(2, 4))
+        sc = rb.add(ttk.Frame(rb))
         ttk.Label(sc, text='Apply to:').pack(side='left', padx=(0, 6))
         self.scope = tk.StringVar(value='word')
         radio(sc, 'the selected word', self.scope, 'word', 'Pitch, length, volume and pauses change only the word '
               'selected on the timeline.').pack(side='left', padx=(0, 8))
         radio(sc, 'the whole line', self.scope, 'line', 'Pitch, length, volume and pauses change the whole line (pauses go '
               'before the first or after the last word).').pack(side='left')
+        self.reset_word_btn = rb.add(button(rb, 'Reset word', self.reset_word, 'Give the selected word back the engine\'s '
+                                            'timing, pitch and volume (undoable).', style='Compact.TButton'), gap=18)
+        self.reset_all_btn = rb.add(button(rb, 'Reset everything', self.reset_all, 'Undo every edit at once: back to the '
+                                           'line exactly as the engine said it (itself undoable).',
+                                           style='Compact.TButton'))
         P = _T().PARAMS
         rows: List[Tuple[str, ParamSlider, List[Tuple[str, Callable[[], None], str]]]] = []
 
@@ -1102,16 +1119,10 @@ class SpeechEditorPage(Page):
             bf = ttk.Frame(f)
             bf.grid(row=r, column=1, sticky='w', padx=(6, 0))
             for text, cmd, tt in btns:
-                b = button(bf, text, cmd, tt, width=7)
+                b = button(bf, text, cmd, tt, width=7, style='Compact.TButton')
                 b.pack(side='left', padx=(0, 3))
                 self.word_buttons.append(b)
         self.emph_btn = self.word_buttons[3]
-        rb = FlowRow(f, gap=6)
-        rb.grid(row=len(rows) + 2, column=0, columnspan=2, sticky='ew', pady=(6, 0))
-        self.reset_word_btn = rb.add(button(rb, 'Reset word', self.reset_word, 'Give the selected word back the engine\'s '
-                                            'timing, pitch and volume (undoable).'))
-        self.reset_all_btn = rb.add(button(rb, 'Reset everything', self.reset_all, 'Undo every edit at once: back to the '
-                                           'line exactly as the engine said it (itself undoable).'))
 
     def _build_transfer_tab(self, nb: ttk.Notebook) -> None:
         f = ttk.Frame(nb, padding=8)
@@ -2345,7 +2356,7 @@ class SpeechEditorPage(Page):
         def work(job):
             from ...agent import msagent
             job.progress(None, '%s is speaking' % char)
-            return msagent.speak(char, timeout=timeout, **kw)
+            return msagent.speak(char, timeout=timeout, cancel=lambda: job.cancelled, **kw)
 
         def done(res) -> None:
             if res.ok:
@@ -2357,7 +2368,8 @@ class SpeechEditorPage(Page):
                         if 'tts_mode_guid' in kw else '')
                 self.app.show_error('MS Agent could not speak the line: %s.%s' % (res.error or 'unknown error', hint),
                                     details=res.stderr or '')
-        self.app.run_job('speaking in MS Agent', work, done, busy=[self.agent_btn], cancellable=False)
+        # cancellable: Cancel (or Esc) stops the character too (round 4, item 9)
+        self.app.run_job('speaking in MS Agent', work, done, busy=[self.agent_btn])
 
     # ------------------------------------------------------------------ controls
     def _update_info(self) -> None:
@@ -2367,20 +2379,24 @@ class SpeechEditorPage(Page):
             return
         r = self.rendered_now()
         secs = (len(r['pcm']) / float(r['sr'])) if r is not None else tl.duration
+        # one short line (a second one would push the word controls out of a 700 px window); the tooltip explains
         if is_source(tl):
-            exact = ('Edited on the %s engine\'s own recording: untouched sounds play exactly as the engine said them, '
-                     'changed ones are re-timed and re-pitched from it (PSOLA).' %
-                     ('TruVoice' if tl.source == 'truvoice' else 'TTS3000'))
+            eng = 'TruVoice' if tl.source == 'truvoice' else 'TTS3000'
+            exact = 'on the %s engine\'s own recording, changed sounds re-timed (PSOLA)' % eng
+            why = ('Edited on the %s engine\'s own recording: untouched sounds play exactly as the engine said them, '
+                   'changed ones are re-timed and re-pitched from it (PSOLA).' % eng)
         elif tl.source == 'engine':
-            exact = 'Exact: the timeline comes from the original engine and renders through its bit-exact back end.'
+            exact = 'Exact: original engine timeline, bit-exact back end'
+            why = 'Exact: the timeline comes from the original engine and renders through its bit-exact back end.'
         else:
-            exact = ('Approximate timing: the original engine was not found, so the timeline comes from VoiceForge\'s '
-                     'python front end (the render itself is exact for that timeline).')
-        loop = (' Long sounds replay their unit.' if r is not None and r.get('mode') == 'loop' and not is_source(tl)
-                else '')                                  # (no units in a TruVoice / TTS3000 line)
-        self.info_label.configure(text='%s · %s%.2f s · %d edit%s. %s%s' % (
+            exact = 'Approximate timing: original engine not found'
+            why = ('Approximate timing: the original engine was not found, so the timeline comes from VoiceForge\'s '
+                   'python front end (the render itself is exact for that timeline).')
+        looping = r is not None and r.get('mode') == 'loop' and not is_source(tl)   # (no units in TruVoice / TTS3000)
+        self.info_label.configure(text='%s · %s%.2f s · %d edit%s · %s%s' % (
             self._voice_label(), 'variant %s · ' % tl.variant if tl.variant else '', secs, len(tl.history),
-            '' if len(tl.history) == 1 else 's', exact, loop))
+            '' if len(tl.history) == 1 else 's', exact, ' · Long sounds replay their unit' if looping else ''))
+        self._info_tip = why + (' Long sounds replay their unit (the Long sounds box: loop).' if looping else '')
 
     def _update_controls(self) -> None:
         has = self.tl is not None
