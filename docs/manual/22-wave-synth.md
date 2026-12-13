@@ -9,7 +9,7 @@ A Microsoft voice reads the text (**Read by**: Sam, Mary or Mike). It decides wh
 1. Open **Wave Synth** (under **Synth voices** in the sidebar).
 2. Pick a **Preset**, for example **Robot** or **Old timer**.
 3. Type the **Text** and press **▶ Speak**.
-4. Change something on the **Toolbox** tabs and press **▶ Speak** again. The reading is kept, so this is quick.
+4. Change something on the **Toolbox** tabs. You hear the change at once: the line is made again and played (**Play each change**, next to **▶ Speak**). The reading is kept, so this is quick.
 5. Keep the result: **Save WAV…**, **Export LWV…** (MS Agent lip-sync) or **Speak in MS Agent**. **Save voice…** keeps the voice itself.
 
 ## The presets
@@ -35,7 +35,11 @@ A Microsoft voice reads the text (**Read by**: Sam, Mary or Mike). It decides wh
 
 ## The toolbox
 
-The settings are on seven tabs. Hover over any control to see what it does. A tool has a switch (**Vibrato**, **Echo**…); its settings are greyed out while it is off, and keep their values for when you switch it on again. Settings that do nothing for the way the vowels are made are greyed out too: the **Buzz** belongs to the formant filters, **Chip wave** to the formant oscillators, **Vocoder chord** to the vocoder.
+The settings are on seven tabs. Hover over any control to see what it does.
+
+- **Every change is heard.** A moment after you change a setting, pick a preset or open a voice file, the line is made again and played. To change several things in silence, untick **Play each change** (next to **▶ Speak**): the line is still made again, so the spectrogram shows the change, and **▶ Play** under **Listen** plays it. **▶ Play** always plays the voice as it is set now.
+- **A tool has a switch** (**Vibrato**, **Echo**…). Changing one of its settings while it is off switches it on, so you hear what you changed. An LFO that was off then moves the **Pitch**; the **Arpeggio** plays a **Major chord**. Untick the switch to hear the voice without the tool: its settings keep their values for when you switch it on again.
+- **Greyed out** (a grey knob, a grey value) are the settings that do nothing for the way the vowels are made: the **Buzz** belongs to the formant filters, **Chip wave** to the formant oscillators, **Vocoder chord** to the vocoder, **Pulse width** to the Pulse buzz and the Pulse chip wave, **Glide time** to **Whole notes, gliding**. The tooltip says when a setting works.
 
 ### Sound
 
@@ -105,7 +109,7 @@ A voice says a line the same way every time. The random tools (drift, shaky voic
 - **Export LWV…** saves it as an LWV lip-sync file. An MS Agent character plays it with its mouth following the words: `Character.Speak "", "line.lwv"`.
 - **Speak in MS Agent**: choose a **Character** under **Listen**. The character appears on the desktop and says the line, its mouth following the words and the balloon showing them. Nothing has to be installed besides MS Agent 2.0.
 
-These three speak the line first if the text or the voice changed since **▶ Speak**.
+These three make the line again first if the text or the voice changed since it was last made.
 
 **Live in MS Agent:** not yet. For a character to speak any text a program gives it, with a Wave Synth voice, MS Agent needs the Wave Synth as an engine of its own, and that is not built yet. Until then, use **Export LWV…** or **Speak in MS Agent**. Every tool keeps the timing of the line, so the lip-sync stays right.
 

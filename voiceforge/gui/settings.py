@@ -1,4 +1,5 @@
-"""Small per-user preferences of the desktop program (theme, recent voices, window size).
+"""Small per-user preferences of the desktop program (theme, recent voices, window size, a few page
+options).
 
 Stored as JSON in ``voiceforge.paths.work_dir()/gui_settings.json``; a missing or damaged file just
 means defaults. Nothing here is required for the program to work: when the work folder itself
@@ -34,6 +35,8 @@ class Settings:
     last_page: str = 'home'
     preview_text: str = ''
     recent: List[dict] = field(default_factory=list)    # [{'path', 'name', 'kind'}] newest first
+    #: the Wave Synth page plays the line again after each change of the voice
+    wavesynth_autoplay: bool = True
     path: Optional[str] = field(default=None, repr=False)
     #: why the settings cannot be read or saved (the work folder is unusable), or ''
     problem: str = field(default='', repr=False, compare=False)
@@ -54,6 +57,8 @@ class Settings:
             for k in ('theme', 'geometry', 'last_page', 'preview_text'):
                 if isinstance(d.get(k), str):
                     setattr(s, k, d[k])
+            if isinstance(d.get('wavesynth_autoplay'), bool):
+                s.wavesynth_autoplay = d['wavesynth_autoplay']
             if isinstance(d.get('recent'), list):
                 s.recent = [r for r in d['recent'] if isinstance(r, dict) and isinstance(r.get('path'), str)][:MAX_RECENT]
         return s

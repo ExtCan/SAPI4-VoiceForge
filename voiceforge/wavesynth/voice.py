@@ -18,8 +18,8 @@ from .engine import ARPEGGIOS, CHORDS
 
 __all__ = ['Param', 'PARAMS', 'PARAM', 'GROUPS', 'TOOLS', 'PRESETS', 'DEFAULT_PRESET', 'READERS', 'LFO_DEPTH',
            'VOICE_EXT', 'VOICE_FORMAT', 'default_voice', 'preset', 'preset_names', 'find_preset', 'validate',
-           'tool_on', 'applies', 'to_engine', 'save_voice', 'load_voice', 'voice_to_json', 'voice_from_json',
-           'describe']
+           'tool_on', 'applies', 'adjustable', 'switch_on_value', 'to_engine', 'save_voice', 'load_voice',
+           'voice_to_json', 'voice_from_json', 'describe']
 
 VOICE_EXT = '.wsv'
 VOICE_FORMAT = 'voiceforge-wavesynth-voice'
@@ -413,11 +413,40 @@ def tool_on(voice: dict, tool: str) -> bool:
     return v not in (False, 'off', None)
 
 
+def switch_on_value(tool: str) -> Any:
+    """What a tool's switch is set to when the program switches the tool on (one of its settings was changed
+    while it was off): on for a check box, the first choice that is not Off for a list (an LFO then moves the
+    pitch, the arpeggio plays a major chord)."""
+    p = PARAM[TOOLS[tool]]
+    if p.kind == 'bool':
+        return True
+    return next(v for v, _ in p.choices if v != 'off')
+
+
+def adjustable(voice: dict) -> Dict[str, bool]:
+    """Which settings the program lets you change (it greys out the others): those that change the sound
+    (:func:`applies`), and a tool's settings while the tool is off as well, since changing one of them
+    switches the tool on (:func:`switch_on_value`). A tool that cannot work with the way the vowels are made
+    stays greyed out with its settings (the growl is part of the formant filters, for example)."""
+    v = validate(voice)
+    out = applies(v)
+    on = dict(v)
+    for tool, key in TOOLS.items():
+        if not tool_on(v, tool):
+            on[key] = switch_on_value(tool)
+    could = applies(on)
+    for p in PARAMS:
+        if p.tool and TOOLS[p.tool] != p.key:
+            out[p.key] = could[p.key]
+    return out
+
+
 def applies(voice: dict) -> Dict[str, bool]:
-    """Which settings change the sound of ``voice`` as it is set (the program greys out the others): a tool's
-    settings while its switch is on, and the settings of one way of making the vowels (the buzz, breath, drift
-    and growl belong to the formant filters, the chip settings to the oscillators, the chord and bands to the
-    vocoder; the pulse width to the Pulse buzz and the Pulse chip wave)."""
+    """Which settings change the sound of ``voice`` as it is set: a tool's settings while its switch is on,
+    and the settings of one way of making the vowels (the buzz, breath, drift and growl belong to the formant
+    filters, the chip settings to the oscillators, the chord and bands to the vocoder; the pulse width to the
+    Pulse buzz and the Pulse chip wave). The program greys out what :func:`adjustable` says cannot be
+    changed."""
     v = validate(voice)
     m = v['method']
     filt, osc, voc = m == 'filters', m == 'oscillators', m == 'vocoder'

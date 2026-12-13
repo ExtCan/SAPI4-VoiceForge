@@ -117,7 +117,10 @@ also refuses settings it does not know. `wavesynth.default_voice()` is the Class
 
 A tool has a switch (`vibrato_on`, `echo_on`, `lfo1_target`, `arpeggio`); its other settings do nothing
 while it is off. `wavesynth.applies(voice)` says, for every setting, whether it changes the sound of this
-voice. The program greys out the others. Some settings belong to one way of making vowels:
+voice. `wavesynth.adjustable(voice)` says what the program lets you change: what applies, and also the
+settings of a tool that is off, since changing one switches the tool on (to
+`wavesynth.switch_on_value(tool)`: on, an LFO on the pitch, the arpeggio on a major chord). The program greys
+out the rest, and makes the line again after every change. Some settings belong to one way of making vowels:
 
 * `buzz`, `breath`, `drift` and the growl (`growl_on`, `growl`) work only with `filters`;
 * `chip_*` only with `oscillators`, where `formants` and `hiss_level` do nothing;
@@ -312,7 +315,7 @@ when something is wrong.
   * `dsp.py`: the building blocks: waves with band-limited edges, noises, resonators, a state-variable
     filter, LFO shapes and the limiter;
   * `engine.py`: the synthesizer;
-  * `voice.py`: the settings, presets, voice files and `applies()`;
+  * `voice.py`: the settings, presets, voice files, `applies()` and `adjustable()`;
   * `__main__.py`: the command line.
 * `voice.to_engine()` turns a voice's settings into the engine settings `engine.render_settings()` works
   on. Percentages are divided exactly, so a voice and the settings it was approved with give the same

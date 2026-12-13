@@ -23,9 +23,12 @@ and three problems found on the way.
     delay), whole notes or glide, arpeggio, shaky voice, creak, growl, tremolo, two LFOs, a
     resonant filter, ring modulator, tin can, chorus, flanger, echo and glitch.
   * **The Wave Synth page** (a new sidebar section, *Synth voices*): presets, a tab per group of
-    tools, tooltips on every control, settings that do nothing for the current voice greyed out,
-    voice files (`.wsv`), WAV and LWV export, and **Speak in MS Agent** with lip-sync. There is a new
-    manual page.
+    tools, tooltips on every control, voice files (`.wsv`), WAV and LWV export, and **Speak in MS
+    Agent** with lip-sync. There is a new manual page. Every change is heard: a moment after a
+    setting changes, the line is made again and played (**Play each change** turns the playing
+    off), and **▶ Play** always plays the voice as it is set. Changing a setting of a tool that is
+    off switches the tool on; settings that do nothing for the way the vowels are made are greyed
+    out.
   * Command line: `voiceforge wavesynth presets|settings|speak|save|line`.
   * Live in MS Agent (a SAPI 4 engine of its own) comes later; until then, use LWV files or Speak
     in MS Agent.
@@ -48,6 +51,8 @@ and three problems found on the way.
 
 ### Fixed
 
+* **A greyed-out slider looks greyed out.** Its knob stayed blue, as if it could be moved; now it is
+  grey, like its value.
 * **TruVoice lip-sync files from the Effects page close the mouth in pauses** (**Export LWV** and
   **Speak in MS Agent**; the voices of Merlin, Genie, Peedy and Robby). The engine's pauses are kept
   as closed-mouth sounds, and the sounds are put on the audio: TruVoice's lip-sync events come about

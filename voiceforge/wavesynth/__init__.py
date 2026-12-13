@@ -22,13 +22,14 @@ from ..errors import ValidationError
 from .engine import render_settings
 from .line import LinePhone, LineWord, PhoneLine
 from .voice import (DEFAULT_PRESET, GROUPS, LFO_DEPTH, PARAM, PARAMS, PRESETS, READERS, TOOLS, VOICE_EXT, Param,
-                    applies, default_voice, describe, find_preset, load_voice, preset, preset_names, save_voice,
-                    to_engine, tool_on, validate, voice_from_json, voice_to_json)
+                    adjustable, applies, default_voice, describe, find_preset, load_voice, preset, preset_names,
+                    save_voice, switch_on_value, to_engine, tool_on, validate, voice_from_json, voice_to_json)
 
 __all__ = ['render', 'speak', 'read_line', 'lwv_timeline', 'PhoneLine', 'LinePhone', 'LineWord', 'Param',
            'PARAMS', 'PARAM', 'GROUPS', 'TOOLS', 'PRESETS', 'DEFAULT_PRESET', 'READERS', 'LFO_DEPTH', 'VOICE_EXT',
            'default_voice', 'preset', 'preset_names', 'find_preset', 'validate', 'to_engine', 'tool_on',
-           'applies', 'describe', 'save_voice', 'load_voice', 'voice_to_json', 'voice_from_json', 'SEED']
+           'applies', 'adjustable', 'switch_on_value', 'describe', 'save_voice', 'load_voice', 'voice_to_json',
+           'voice_from_json', 'SEED']
 
 #: the seed of the voice's randomness: a voice says a line the same way every time
 SEED = 7

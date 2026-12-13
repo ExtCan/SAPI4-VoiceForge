@@ -142,6 +142,10 @@ def element_images(c: Dict[str, str], scale: float = 1.0) -> Dict[str, bytes]:
     for name, fill in (('thumb', c['accent']), ('thumb_active', c['accent_hover'])):
         out[name] = png_bytes(_compose(t, t, [(_coverage(_circle(r, r, r - 0.5), t, t), c['surface']),
                                               (_coverage(_circle(r, r, r - 2.5 * scale), t, t), fill)]))
+    # greyed out (the setting does nothing now): a grey knob, so the slider does not look as if it could move
+    out['thumb_dis'] = png_bytes(_compose(t, t, [(_coverage(_circle(r, r, r - 0.5), t, t), c['surface']),
+                                                 (_coverage(_circle(r, r, r - 2.5 * scale), t, t),
+                                                  c['disabled_fg'])]))
     # keyboard focus: a ring in the text colour around a smaller thumb (Tab to a slider and you see it)
     out['thumb_focus'] = png_bytes(_compose(t, t, [(_coverage(_circle(r, r, r - 0.5), t, t), c['fg']),
                                                    (_coverage(_circle(r, r, r - 2.0 * scale), t, t), c['surface']),
@@ -334,7 +338,8 @@ class ThemeManager:
             return
         s = self.style
         s.element_create('VF.Hscale.trough', 'image', 'vf_el_trough', border=(9, 0), padding=0, sticky='ew')
-        s.element_create('VF.Hscale.slider', 'image', 'vf_el_thumb', ('pressed', 'vf_el_thumb_active'),
+        s.element_create('VF.Hscale.slider', 'image', 'vf_el_thumb', ('disabled', 'vf_el_thumb_dis'),
+                         ('pressed', 'vf_el_thumb_active'),
                          ('focus', 'vf_el_thumb_focus'), ('active', 'vf_el_thumb_active'))
         s.element_create('VF.Check.indicator', 'image', 'vf_el_check_off', ('selected', 'vf_el_check_on'),
                          ('disabled', 'vf_el_check_dis'), sticky='')

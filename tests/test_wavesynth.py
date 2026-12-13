@@ -459,6 +459,46 @@ class TestApplies(unittest.TestCase):
         self.assertFalse(all(W.applies(voice()).values()))
 
 
+class TestAdjustable(unittest.TestCase):
+    """adjustable(): what the program lets you change (a tool's settings switch it on); switch_on_value()."""
+
+    def test_a_tools_settings_can_be_changed_while_it_is_off(self):
+        v = voice()
+        on, ad = W.applies(v), W.adjustable(v)
+        for tool, key in W.TOOLS.items():
+            self.assertFalse(W.tool_on(v, tool), tool)
+            for p in W.PARAMS:
+                if p.tool == tool and p.key != key:
+                    self.assertFalse(on[p.key], p.key)
+                    self.assertTrue(ad[p.key], p.key)
+        for key in ('chip_wave', 'chip_frames', 'vocoder_bands', 'pulse_width', 'glide_time'):
+            self.assertFalse(ad[key], key)              # another way of making vowels, another pitch mode
+
+    def test_every_preset(self):
+        for name in W.preset_names():
+            v = W.preset(name)
+            on, ad = W.applies(v), W.adjustable(v)
+            for p in W.PARAMS:
+                with self.subTest(preset=name, setting=p.key):
+                    if on[p.key]:
+                        self.assertTrue(ad[p.key])      # what changes the sound can always be changed
+                    elif ad[p.key]:                     # else only a setting of a tool that is off
+                        self.assertTrue(p.tool and W.TOOLS[p.tool] != p.key and not W.tool_on(v, p.tool))
+                        sw = W.TOOLS[p.tool]
+                        self.assertTrue(W.applies(dict(v, **{sw: W.switch_on_value(p.tool)}))[p.key])
+
+    def test_a_tool_that_cannot_work_stays_greyed_out(self):
+        ad = W.adjustable(voice('Chip'))                # formant oscillators: no growl
+        self.assertEqual((ad['growl_on'], ad['growl'], ad['vibrato_depth']), (False, False, True))
+
+    def test_switch_on_value(self):
+        for tool, key in W.TOOLS.items():
+            with self.subTest(tool=tool):
+                self.assertTrue(W.tool_on(W.validate(voice(**{key: W.switch_on_value(tool)})), tool))
+        self.assertEqual((W.switch_on_value('lfo1'), W.switch_on_value('arpeggio')), ('pitch', 'major'))
+        self.assertIs(W.switch_on_value('echo'), True)
+
+
 class TestDocs(unittest.TestCase):
     def test_every_setting_and_preset_is_documented(self):
         path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'docs', 'WAVESYNTH.md')

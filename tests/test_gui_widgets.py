@@ -135,7 +135,7 @@ class TestTheme(TkCase):
     def test_png_and_elements(self):
         from voiceforge.gui import theme
         imgs = theme.element_images(theme.PALETTES['dark'], 1.5)
-        for name in ('thumb', 'thumb_active', 'trough', 'check_on', 'check_off', 'radio_on', 'radio_off', 'gap'):
+        for name in ('thumb', 'thumb_active', 'thumb_dis', 'trough', 'check_on', 'check_off', 'radio_on', 'radio_off', 'gap'):
             data = imgs[name]
             self.assertTrue(data.startswith(b'\x89PNG\r\n\x1a\n'), name)
             w, h = struct.unpack('>II', data[16:24])
@@ -281,7 +281,9 @@ class TestSettingsSession(unittest.TestCase):
             p = os.path.join(d, 's.json')
             s = Settings.load(p)
             self.assertEqual(s.theme, 'auto')
+            self.assertTrue(s.wavesynth_autoplay)
             s.theme = 'dark'
+            s.wavesynth_autoplay = False
             f = os.path.join(d, 'a.vce')
             open(f, 'wb').close()
             s.add_recent(f, 'A', 'vce')
@@ -289,6 +291,7 @@ class TestSettingsSession(unittest.TestCase):
             s.save()
             s2 = Settings.load(p)
             self.assertEqual(s2.theme, 'dark')
+            self.assertFalse(s2.wavesynth_autoplay)
             self.assertEqual([r['name'] for r in s2.existing_recent()], ['A2'])
             with open(p, 'w') as fh:
                 fh.write('{broken')

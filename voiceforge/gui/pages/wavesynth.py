@@ -8,14 +8,18 @@ The page, top to bottom:
    intonation; the Wave Synth makes the sound).
 3. **Toolbox**: a tab for each group of settings (:data:`voiceforge.wavesynth.GROUPS`: Sound, Voice, Pitch,
    Character, LFOs, Filter, Effects). Every setting of :data:`voiceforge.wavesynth.PARAMS` has a control with
-   its help as the tooltip. A tool has a switch, and its settings are greyed out while it is off; so are the
-   settings that do nothing for the way the vowels are made (:func:`voiceforge.wavesynth.applies`). An LFO's
-   depth slider takes the unit of what the LFO moves.
+   its help as the tooltip. A tool has a switch; changing one of its settings while it is off switches it on
+   (:func:`voiceforge.wavesynth.switch_on_value`). The settings that do nothing for the way the vowels are made
+   are greyed out (:func:`voiceforge.wavesynth.adjustable`). An LFO's depth slider takes the unit of what the
+   LFO moves.
 4. **Listen**: the line, its spectrogram, notes, and the MS Agent character for **Speak in MS Agent** (an LWV
    with lip-sync: nothing to install).
 
-**Speak**, **Save WAV…**, **Export LWV…** and **Speak in MS Agent** stay in view in the action bar. The reader's
-reading of the text is kept, so changing a tool and speaking again only makes the sound again.
+**Speak**, **Play each change**, **Save WAV…**, **Export LWV…** and **Speak in MS Agent** stay in view in the
+action bar. Every change is heard: shortly after a change of the voice (a control, a preset, a voice file,
+Reset) the line is made again, and played when **Play each change** is on; Listen's **Play** makes the line again
+first when the voice or the text changed. Requests made while a line is being made wait for it (one line is
+made at a time). The reader's reading of the text is kept, so a change of a tool only makes the sound again.
 """
 from __future__ import annotations
 
@@ -35,6 +39,14 @@ from .base import Page
 from .effects import agent_characters, agent_timeout, default_character
 
 log = logging.getLogger('voiceforge.gui.pages.wavesynth')
+
+
+class _Starting:
+    """Stands for the job making a line while the job is being started."""
+    status = 'running'
+
+
+_STARTING = _Starting()
 
 __all__ = ['WaveSynthPage', 'HELP_TOPIC', 'DEFAULT_TEXT', 'GROUP_TIPS', 'lfo_depth_spec', 'choice_labels',
            'choice_value']
@@ -108,6 +120,10 @@ class WaveSynthPage(Page):
         self.result: Optional[Dict[str, Any]] = None      # {'pcm', 'rate', 'line', 'voice'}
         self.result_key: Optional[str] = None
         self._loading = False
+        self._job: Any = None                             # the job making the line, while it runs
+        self._want: Optional[Dict[str, Any]] = None       # asked meanwhile: {'play': bool, 'then': [callables]}
+        self._remake_after: Optional[str] = None          # the line is made again shortly after a change
+        self._read_failed: Optional[Tuple[str, str]] = None   # (text, reader) the reader could not read
         self.vars: Dict[str, tk.Variable] = {}
         self.widgets: Dict[str, Any] = {}
         body.columnconfigure(0, weight=1)
@@ -219,6 +235,9 @@ class WaveSynthPage(Page):
     def _build_listen_part(self, f: ttk.Frame) -> None:
         self.player = ClipPlayer(f, self.app, 'Line', 'the line')
         self.player.grid(row=0, column=0, sticky='ew', pady=(0, 4))
+        self.player.play_btn.configure(command=self.play_line)
+        tip(self.player.play_btn, 'Play the line. When the voice or the text changed since it was made, it is made '
+                                  'again first: you always hear the settings as they are now.')
         self.wave = tk.Canvas(f, height=120, width=240, highlightthickness=1, borderwidth=0)
         self.wave._vf_role = 'plot'
         self.wave.grid(row=1, column=0, sticky='ew')
@@ -255,6 +274,12 @@ class WaveSynthPage(Page):
                                       'an MS Agent character plays it with its mouth following the words '
                                       '(Character.Speak "", "line.lwv").'))
         self.agent_btn = act.add(button(act, 'Speak in MS Agent', self.speak_in_agent, self._agent_tip))
+        self.autoplay_var = tk.BooleanVar(value=bool(getattr(self.app.settings, 'wavesynth_autoplay', True)))
+        self.autoplay_chk = act.add(check(act, 'Play each change', self.autoplay_var,
+                                          'On: after you change a setting, pick a preset or open a voice, the line '
+                                          'is made again and played, so you hear the change at once. Off: it is '
+                                          'still made again (the spectrogram shows it); press Speak or Play to '
+                                          'hear it.', command=self._autoplay_changed))
         from .effects import agent_available
         ok, why = agent_available()
         if not ok:
@@ -315,15 +340,38 @@ class WaveSynthPage(Page):
     def _changed(self, key: str) -> None:
         if self._loading:
             return
+        W = _ws()
         if key.startswith('lfo') and key.endswith('_target'):
             n = int(key[3])
             self._lfo_range(n, self.control_value(key))
+        p = W.PARAM[key]
+        if p.tool and W.TOOLS[p.tool] != key:
+            self._switch_on(p.tool)
         self.voice = self.read_voice()
         self._update_states()
+        self._voice_changed()
+
+    def _switch_on(self, tool: str) -> None:
+        """One of a tool's settings changed while the tool is off: switch it on, so the change is heard."""
+        W = _ws()
+        key = W.TOOLS[tool]
+        if W.tool_on({key: self.control_value(key)}, tool):
+            return
+        value = W.switch_on_value(tool)
+        p = W.PARAM[key]
+        if p.kind == 'choice':
+            self.vars[key].set(p.choice_label(value))
+            if key.startswith('lfo') and key.endswith('_target'):
+                self._lfo_range(int(key[3]), value, keep=True)
+            what = '%s: %s' % (p.label, p.choice_label(value))
+        else:
+            self.vars[key].set(True)
+            what = '%s is on' % p.label
+        self.app.set_status('%s (you changed one of its settings)' % what)
 
     def _update_states(self) -> None:
         W = _ws()
-        on = W.applies(self.voice)
+        on = W.adjustable(self.voice)
         for key, w in self.widgets.items():
             if isinstance(w, ParamSlider):
                 w.set_enabled(on[key])
@@ -344,9 +392,11 @@ class WaveSynthPage(Page):
         self.preset_var.set(found)
         self.load_voice_settings(v)
         self.app.set_status('Wave Synth preset: %s' % found)
+        self._voice_changed()
 
     def reset_voice(self) -> None:
         self.load_voice_settings(self.source_voice)
+        self._voice_changed()
 
     def open_voice(self) -> None:
         W = _ws()
@@ -362,6 +412,7 @@ class WaveSynthPage(Page):
         self.source_name, self.source_voice, self.voice_path = name, dict(v), path
         self.load_voice_settings(v)
         self.app.set_status('opened %s' % path)
+        self._voice_changed()
 
     def save_voice(self) -> None:
         W = _ws()
@@ -400,11 +451,44 @@ class WaveSynthPage(Page):
     def is_stale(self) -> bool:
         return self.result is None or self.result_key != self._render_key(self.text_value(), self.read_voice())
 
+    #: a change of the voice makes the line again this many ms later (None: only Speak, Play and the exports do)
+    remake_delay_ms: Optional[int] = 350
+
     def speak(self, then: Optional[Any] = None, play: bool = True) -> None:
+        """Make the line for the voice and the text as they are set (unless the line made last still matches them),
+        play it (``play``) and call ``then()``. Asked while a line is being made, it waits for that one."""
+        self._request(play=play, then=then)
+
+    def play_line(self) -> None:
+        """Listen's Play: the line as the controls set it now (made again first when they changed)."""
+        self._request(play=True)
+
+    def making(self) -> bool:
+        """Is a line being made?"""
+        return self._job is not None and getattr(self._job, 'status', '') == 'running'
+
+    def _request(self, play: bool = False, then: Optional[Any] = None) -> None:
+        if not self.making():
+            self._want = None                  # left from a line whose making was cancelled or failed
+        w = self._want or {'play': False, 'then': []}
+        w['play'] = w['play'] or bool(play)
+        if then is not None and then not in w['then']:     # Save WAV pressed twice meanwhile: one dialog
+            w['then'].append(then)
+        self._want = w
+        if not self.making():
+            self._make()
+
+    def _make(self) -> None:
         W = _ws()
+        want, self._want = self._want, None
+        if want is None:
+            return
         text = self.text_value()
         if not text:
             self.app.show_error('Type something to say first (Text).')
+            return
+        if not self.is_stale():
+            self._deliver(want)
             return
         voice = self.read_voice()
         lkey = (text, voice['reader'])
@@ -421,16 +505,84 @@ class WaveSynthPage(Page):
             return ln, pcm, rate
 
         def done(res) -> None:
+            self._job = None
+            self._read_failed = None
             ln, pcm, rate = res
             self.line, self.line_key = ln, lkey
             self.result, self.result_key = {'pcm': pcm, 'rate': rate, 'line': ln, 'voice': voice}, rkey
             self._show_result()
-            if play:
-                self.app.play(pcm, rate)
-            if then is not None:
-                then()
-        self.app.run_job('speaking with the Wave Synth', work, done,
-                         busy=[self.speak_btn, self.wav_btn, self.lwv_btn, self.agent_btn])
+            if self._want is not None or self.is_stale():
+                # the voice or the text changed while the line was made: make it for what is set now (what was
+                # asked meanwhile is added), then play it or go on
+                later = self._want or {'play': False, 'then': []}
+                self._want = {'play': want['play'] or later['play'], 'then': want['then'] + later['then']}
+                self._make()
+                return
+            self._deliver(want)
+
+        def failed(job) -> None:
+            self._job = None
+            self._want = None
+            if line is None and not job.cancelled:
+                self._read_failed = lkey               # no more tries after each change (Speak tries again)
+            if not job.cancelled:
+                self.app.show_job_error(job)
+        # busy from now on (a job run at once, as in the tests, calls done() before run_job returns)
+        self._job = _STARTING
+        try:
+            job = self.app.run_job('speaking with the Wave Synth', work, done, on_error=failed)
+        finally:
+            if self._job is _STARTING:
+                self._job = None
+        if self._job is None and job.status == 'running':
+            self._job = job
+
+    def _deliver(self, want: Dict[str, Any]) -> None:
+        """The line matches the controls: play it when asked, then whatever waited for it."""
+        res = self.result
+        if want['play'] and res is not None:
+            self.app.play(res['pcm'], res['rate'])
+        for fn in want['then']:
+            fn()
+
+    def _voice_changed(self) -> None:
+        """The voice changed (a control, a preset, a voice file, Reset): the line is out of date. It is made again
+        shortly (:attr:`remake_delay_ms`) and played when Play each change is on."""
+        self._show_stale()
+        if self._remake_after is not None:
+            try:
+                self.after_cancel(self._remake_after)
+            except tk.TclError:
+                pass
+            self._remake_after = None
+        if self.remake_delay_ms is not None:
+            self._remake_after = self.after(self.remake_delay_ms, self._remake)
+
+    def _remake(self) -> None:
+        self._remake_after = None
+        try:
+            if not self.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        play = bool(self.autoplay_var.get())
+        text = self.text_value()
+        if not text or (self.result is None and not play):
+            return                              # nothing to say, or nothing made or played yet: Speak does it
+        lkey = (text, self.read_voice()['reader'])
+        if self._read_failed == lkey and self.line_key != lkey:
+            return                              # the reader could not read it: Speak tries again
+        self._request(play=play)
+
+    def _show_stale(self) -> None:
+        """Say in Listen that the line no longer matches the voice or the text (until it is made again)."""
+        if self.result is not None and self.is_stale():
+            self.player.set_info('out of date: %s' % ('making it again…' if self.remake_delay_ms is not None
+                                                      else 'Play makes it again'))
+
+    def _autoplay_changed(self) -> None:
+        self.app.settings.wavesynth_autoplay = bool(self.autoplay_var.get())
+        self.app.settings.save()
 
     def _show_result(self) -> None:
         from ..audio import level_dbfs
@@ -448,6 +600,7 @@ class WaveSynthPage(Page):
         self.messages.set('%s: %.1f s at %d Hz, peak %.1f dBFS. Read by %s: %d phones, %d words.' % (
             self.source_name, secs, rate, level_dbfs(pcm), (ln.reader or res['voice']['reader']).capitalize(),
             len(ln.phones), len(ln.words)))
+        self._show_stale()
 
     def on_theme(self) -> None:
         self._show_result()
@@ -458,7 +611,7 @@ class WaveSynthPage(Page):
     def _ensure(self, then) -> bool:
         """True when the last line spoken is current; otherwise speak first and call ``then`` afterwards."""
         if self.is_stale():
-            self.speak(then=then, play=False)
+            self._request(then=then)
             return False
         return True
 

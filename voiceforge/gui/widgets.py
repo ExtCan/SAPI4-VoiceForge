@@ -1001,6 +1001,10 @@ class ClipPlayer(ttk.Frame):
             self.info.configure(text=info or '%.2f s' % (len(self.pcm) / float(self.rate)))
         self._state()
 
+    def set_info(self, text: str) -> None:
+        """Replace the note after the buttons (the clip stays), e.g. to say that it is out of date."""
+        self.info.configure(text=text)
+
     def play(self) -> None:
         if self.pcm is not None:
             self.app.play(self.pcm, self.rate)
