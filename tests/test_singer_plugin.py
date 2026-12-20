@@ -15,6 +15,8 @@
     lyrics;
   - ``validator.exe``: Steinberg's VST3 validator passes.
 
+The tests that hear it sing need Microsoft Sam (he reads for the Wave Synth) and the pronunciation data; they
+skip without them.
 The plugin runs the singer with this Python (``VOICEFORGE_PYTHON``) and logs to a temporary file
 (``VOICEFORGE_SINGER_LOG``). Lyrics are original filler lines.
 Run: ``py -X utf8 -m unittest tests.test_singer_plugin -v``
@@ -38,6 +40,7 @@ from voiceforge.sing.melody import midi_to_hz
 from voiceforge.singer import protocol as P
 from voiceforge.singer.schedule import Edit, Schedule
 
+from tests import needs_frontend_data, needs_stock_voices
 from tests.test_singer import song
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -313,6 +316,8 @@ class TestPlugin(unittest.TestCase):
         job.update(kw)
         return job
 
+    @needs_frontend_data
+    @needs_stock_voices
     def test_export_matches_the_python_plugin(self):
         from voiceforge.singer.client import PluginClient
         notes, tempo = song(6)
@@ -352,6 +357,8 @@ class TestPlugin(unittest.TestCase):
         n = min(len(a), len(b))
         self.assertLessEqual(float(np.abs(a[:n] - b[:n]).max()), 1e-6)
 
+    @needs_frontend_data
+    @needs_stock_voices
     def test_new_sample_rate_and_reloaded_project(self):
         notes, tempo = song(5)
         rep = self.host('rate', self.song_job(notes, tempo, passes=2, rate2=44100))
@@ -363,6 +370,8 @@ class TestPlugin(unittest.TestCase):
         for k in range(2):
             self.assertPassSung(rep, k, notes, tempo)
 
+    @needs_frontend_data
+    @needs_stock_voices
     def test_real_time(self):
         notes, tempo = song(5)
         rep = self.host('realtime', self.song_job(notes, tempo, mode='realtime', passes=2, wait_ready=120))

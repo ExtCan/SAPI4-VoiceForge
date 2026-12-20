@@ -2,12 +2,12 @@
 
 The helper tests need no display: where the plugin and its installed copy are, the ini the installed copy reads,
 what the page says for each way it can stand, the version of a DLL, and a tune sung through the plugin's singer
-(the Wave Synth: no engine needed). The page tests build the whole program (withdrawn window, dialogs answered
-automatically, jobs run synchronously) and drive the page: the status of a plugin laid out in temporary folders,
-Install / Uninstall (you run the script and the page follows it; or, as administrator, VoiceForge runs it:
-``run_script`` stubbed, nothing is ever installed), Copy run command (the clipboard stubbed), the log and folder
-buttons, and singing (``sing_song`` stubbed, except once): the result, the play buttons, Save WAVs and Sing each
-change.
+(the Wave Synth; Microsoft Sam reads its words, so it skips without him). The page tests build the whole program
+(withdrawn window, dialogs answered automatically, jobs run synchronously) and drive the page: the status of a
+plugin laid out in temporary folders, Install / Uninstall (you run the script and the page follows it; or, as
+administrator, VoiceForge runs it: ``run_script`` stubbed, nothing is ever installed), Copy run command (the
+clipboard stubbed), the log and folder buttons, and singing (``sing_song`` stubbed, except once): the result,
+the play buttons, Save WAVs and Sing each change.
 """
 import gc
 import os
@@ -22,6 +22,7 @@ import numpy as np
 
 from voiceforge.gui.pages import flstudio as F
 
+from tests import needs_frontend_data, needs_stock_voices
 from tests.test_gui_wavesynth import missing_tooltips
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -167,6 +168,8 @@ class TestHelpers(unittest.TestCase):
         self.assertIn(F.DEFAULT_TUNE, [n for _, n in tunes])
         self.assertTrue(all(l for l, _ in tunes))
 
+    @needs_frontend_data
+    @needs_stock_voices
     def test_sing_a_tune(self):
         """Through the plugin's singer, as an export: the first time note by note, the second from the learned
         phrases, every note sung."""

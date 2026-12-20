@@ -103,6 +103,10 @@ def stock_voices_missing() -> bool:
 #: Whether the stock Microsoft voices are missing in this test process (see :func:`stock_voices_missing`).
 STOCK_VOICES_MISSING = stock_voices_missing()
 
+#: Class or method decorator: skip when the stock Microsoft voices are missing. (Everything that sings or speaks
+#: with the Wave Synth needs them too: Sam reads its words.)
+needs_stock_voices = _unittest.skipIf(STOCK_VOICES_MISSING, 'needs the stock Microsoft voices (Sam, Mary, Mike)')
+
 
 def stand_in_stock_voices(test: _unittest.TestCase, session) -> None:
     """For page tests whose renders are mocked: when the stock voices are missing (CI), let

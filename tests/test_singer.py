@@ -3,7 +3,8 @@
 * The message frames, the lyrics stream, the learned score, the schedule and its splices, the singer's
   resampler: always.
 * The session played by the simulated FL Studio (:func:`voiceforge.singer.host.simulate`) with the Wave Synth
-  (VoiceForge's own engine: runs everywhere): first and second time through, an export, loops (between blocks
+  (VoiceForge's own engine; Microsoft Sam reads its words, so these tests and the server's that sing skip
+  without him or the pronunciation data): first and second time through, an export, loops (between blocks
   and inside one), notes edited between plays, a stop in the middle of a note, chords, notes played while
   stopped, the automatic lookahead, the saved state.
 * The server: in this process over pipes, and as ``python -m voiceforge.singer serve`` (a second process).
@@ -33,6 +34,8 @@ from voiceforge.singer.schedule import Edit, Schedule, plan_splice
 from voiceforge.singer.score import TICKS, Score
 from voiceforge.singer.session import STOP_FADE, Event, Session
 from voiceforge.singer.takes import Take, TakeNote
+
+from tests import needs_frontend_data, needs_stock_voices
 
 FAST = os.environ.get('VOICEFORGE_FAST') == '1'
 RATE = 48000
@@ -128,6 +131,7 @@ class TestProtocol(unittest.TestCase):
 
 class TestLyrics(unittest.TestCase):
 
+    @needs_frontend_data
     def test_items(self):
         ly = Lyrics('sing a-gain _ % end', phones_source='python')
         kinds = [ly.item(k).kind for k in range(6)]
@@ -137,6 +141,7 @@ class TestLyrics(unittest.TestCase):
         self.assertIsNone(ly.item(2).word)                    # the second syllable of "again"
         self.assertEqual(ly.item(1).word_index, ly.item(2).word_index)
 
+    @needs_frontend_data
     def test_run_out(self):
         rep = Lyrics('one two', 'repeat', phones_source='python')
         self.assertEqual(rep.item(2).phones, rep.item(0).phones)
@@ -263,6 +268,8 @@ class TestResample(unittest.TestCase):
 # =============================================================================================
 # the session, played by the simulated FL Studio (the Wave Synth)
 # =============================================================================================
+@needs_frontend_data
+@needs_stock_voices
 class TestSession(Sings, unittest.TestCase):
 
     def run_song(self, notes, tempo, passes=2, mode='offline', settings=None, **kw):
@@ -460,6 +467,8 @@ class TestSession(Sings, unittest.TestCase):
 # =============================================================================================
 class TestServer(Sings, unittest.TestCase):
 
+    @needs_frontend_data
+    @needs_stock_voices
     def test_in_process(self):
         from voiceforge.singer.client import PluginClient
         notes, tempo = song()
@@ -499,6 +508,8 @@ class TestServer(Sings, unittest.TestCase):
         finally:
             c.close()
 
+    @needs_frontend_data
+    @needs_stock_voices
     def test_second_process(self):
         """``python -m voiceforge.singer serve``, as the plugin starts it (an export: fast and exact)."""
         from voiceforge.singer.client import PluginClient
