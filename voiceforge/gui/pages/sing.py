@@ -40,7 +40,8 @@ from .effects import (agent_characters, agent_timeout, default_character, load_v
 log = logging.getLogger('voiceforge.gui.pages.sing')
 
 __all__ = ['SingPage', 'HELP_TOPIC', 'sing_lwv_timeline', 'melody_tip', 'track_label', 'channel_choices',
-           'roll_geometry', 'syllable_rows', 'engine_choices', 'ENGINE_LABELS', 'VOWELS', 'transpose_value',
+           'roll_geometry', 'syllable_rows', 'engine_choices', 'wavesynth_choices', 'split_voice_key',
+           'ENGINE_LABELS', 'VOWELS', 'transpose_value',
            'melody_summary', 'accuracy_text']
 
 #: manual topic of this page (voiceforge/gui/manual/16-singing.md)
@@ -48,13 +49,15 @@ HELP_TOPIC = 'singing'
 
 #: rendering paths (voiceforge.sing.ENGINES) for people
 ENGINE_LABELS: Dict[str, Tuple[str, str]] = {
-    'auto': ('auto', 'Exact for Microsoft voices, PSOLA for TruVoice and TTS3000.'),
+    'auto': ('auto', 'Exact for Microsoft voices, PSOLA for TruVoice and TTS3000, the Wave Synth for its own voices.'),
     'exact': ('exact (Microsoft voices)', 'VoiceForge drives the bit-exact Microsoft back end itself: every period and '
                                           'every duration of every note is set exactly. Best quality and timing.'),
     'engine': ('engine tags (Microsoft voices)', 'The original engine sings with \\Pit=\\ and \\Spd=\\ tags (word-level '
                                                  'pitch only). Also gives the tagged text for live use in MS Agent.'),
     'psola': ('PSOLA (any voice)', 'Each word is spoken by the engine, cut into syllables and tuned and stretched to '
                                    'the notes. Approximate; the only path for TruVoice and TTS3000.'),
+    'wavesynth': ('Wave Synth', 'The Wave Synth makes every note itself, from waves and noises: on pitch and on the '
+                                'beat. The only path for Wave Synth voices.'),
 }
 
 #: default vowel choices (sung on notes without lyrics)
@@ -141,8 +144,26 @@ def channel_choices(t: Optional[dict]) -> List[Tuple[str, Optional[int]]]:
 
 
 def engine_choices(kind: str) -> List[str]:
-    """Rendering paths for a singer kind ('ms', 'truvoice', 'tts3000')."""
-    return ['auto', 'exact', 'engine', 'psola'] if kind == 'ms' else ['auto', 'psola']
+    """Rendering paths for a singer kind ('ms', 'truvoice', 'tts3000', 'wavesynth')."""
+    if kind == 'ms':
+        return ['auto', 'exact', 'engine', 'psola']
+    if kind == 'wavesynth':
+        return ['auto', 'wavesynth']
+    return ['auto', 'psola']
+
+
+def wavesynth_choices() -> List[Tuple[str, str]]:
+    """[(label, key)] of the Wave Synth's presets, for the singer list."""
+    from ...wavesynth import PRESETS
+    return [('Wave Synth: %s' % name, 'wavesynth:%s' % name) for name in PRESETS]
+
+
+def split_voice_key(key: str) -> Tuple[str, str]:
+    """('ms' | 'truvoice' | 'tts3000' | 'wavesynth', value) of a singer key."""
+    kind, _, value = str(key).partition(':')
+    if kind == 'wavesynth' and value:
+        return kind, value
+    return split_key(key)
 
 
 def transpose_value(mode: str, semitones: int) -> Any:
@@ -833,7 +854,8 @@ class SingPage(Page):
     def _voice_tip(self) -> str:
         why = self.voice_lists.get('why') or {}
         lines = ['Who sings: Sam, Mary, Mike and the Microsoft voices open in VoiceForge sing exactly; TruVoice '
-                 'speakers and TTS3000 voices sing through PSOLA (approximate).']
+                 'speakers and TTS3000 voices sing through PSOLA (approximate); the Wave Synth\'s presets make '
+                 'every note themselves.']
         for name, label in (('truvoice', 'TruVoice'), ('tts3000', 'TTS3000')):
             if why.get(name):
                 lines.append('%s is not listed: %s.' % (label, str(why[name]).rstrip('.')))
@@ -841,7 +863,7 @@ class SingPage(Page):
 
     def _engine_tip(self) -> str:
         return 'How the song is made:\n' + '\n'.join('• %s: %s' % (ENGINE_LABELS[k][0], ENGINE_LABELS[k][1])
-                                                    for k in ('auto', 'exact', 'engine', 'psola'))
+                                                    for k in ('auto', 'exact', 'engine', 'psola', 'wavesynth'))
 
     def _fit_tip(self) -> str:
         return ('How the melody is moved into the singer\'s range before singing:\n• auto: by whole octaves (the tune '
@@ -893,7 +915,7 @@ class SingPage(Page):
     def _refresh_voices(self) -> None:
         cur = self.voice_key()
         self._voice_items = voice_choices(self.app.session, self.voice_lists.get('truvoice') or [],
-                                          self.voice_lists.get('tts3000') or [])
+                                          self.voice_lists.get('tts3000') or []) + wavesynth_choices()
         self.voice_box.configure(values=[l for l, _ in self._voice_items])
         keys = [k for _, k in self._voice_items]
         if cur not in keys:
@@ -913,7 +935,7 @@ class SingPage(Page):
 
     def _voice_changed(self) -> None:
         key = self.voice_key()
-        kind = split_key(key)[0] if key else 'ms'
+        kind = split_voice_key(key)[0] if key else 'ms'
         labels = [ENGINE_LABELS[k][0] for k in engine_choices(kind)]
         self.engine_box.configure(values=labels)
         if self.engine_var.get() not in labels:
@@ -926,7 +948,7 @@ class SingPage(Page):
     def sings_exact(self) -> bool:
         """Will the song be made by the 'exact' path (the chosen path, or 'auto' with a Microsoft voice)?"""
         key = self.voice_key()
-        kind = split_key(key)[0] if key else 'ms'
+        kind = split_voice_key(key)[0] if key else 'ms'
         path = self._engine_key()
         return path == 'exact' or (path == 'auto' and kind == 'ms')
 
@@ -939,13 +961,13 @@ class SingPage(Page):
 
     def _singer(self, key: str) -> Any:
         """The voice argument of voiceforge.sing for a voice key (resolved on the Tk thread)."""
-        kind, value = split_key(key)
+        kind, value = split_voice_key(key)
         if kind == 'ms':
             return self.app.session.voice_for(value)
         return '%s:%s' % (kind, value)
 
     def _compute_range(self, key: str) -> None:
-        kind, value = split_key(key)
+        kind, value = split_voice_key(key)
         session = self.app.session
 
         def work(job):

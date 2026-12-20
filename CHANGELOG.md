@@ -59,11 +59,41 @@ issues of 1.0.0 are fixed, and four problems found on the way.
     `voiceforge sing ... --smoothness N`.
   * TruVoice and TTS3000 are not affected: they never looped.
 
+* **The Wave Synth sings.** Its 16 presets are singers on the Sing page, with a path of their own
+  (**Wave Synth**): the reader reads the words and the Wave Synth makes every note itself, on pitch
+  and on the beat. Command line: `voiceforge sing ... --voice wavesynth:Robot`.
+
+* **VoiceForge Singer, a plugin for FL Studio** (VST3, 64-bit). Put it on a channel, draw notes in
+  its piano roll and type the words into it. FL Studio sends the notes, and each note
+  sings the next syllable with any VoiceForge voice: Sam, Mary, Mike and your own voices, TruVoice,
+  TTS3000 and the Wave Synth. The first time new notes play, each is sung as it comes; the singer
+  learns the song, and from the second time on sings every phrase in one piece, as the Sing page
+  does. Loops, edits between plays, chords, notes played while FL Studio is stopped and exports all
+  work. The lookahead the plugin asks FL Studio for is set by itself for each voice. Without FL
+  Studio, `python -m voiceforge.singer sing SONG.mid --lyrics "..."` plays a song through the singer
+  into WAV files. See docs/SINGER.md.
+  * **The plugin** (`tools/singer/`, C++) plays what VoiceForge's singer sings and never makes
+    FL Studio wait while it plays; an export waits for every note. Its window has the voice, the
+    lyrics, what happens when the words run out, the lookahead, the singing settings (vibrato,
+    glide, transpose, consonant length, smoothness, volume, tuning, default vowel) and the
+    singer's status, with a tooltip on every control. Everything is saved in the FL Studio project,
+    the learned song too.
+  * **Install it** with `tools\singer\install.cmd`, run as administrator: it copies the plugin into
+    the VST3 folder and tells it where VoiceForge is. A new manual page, *FL Studio singer*,
+    explains installing it, using it, and what to do when it does not sing.
+  * **The FL Studio singer page** (under *Perform*) says whether the plugin is installed and is this
+    VoiceForge's, shows the install scripts and follows the install, and sings a library tune the
+    way the plugin sings it in FL Studio, every time through, so you can hear it without FL Studio.
+  * `VoiceForge.exe --manual TOPIC` opens the manual at a page (the plugin's **Manual** button
+    uses it).
+
 ### Changed
 
 * **Fantasia X 1.3.0** (`FantasiaX.dll`) has the Wave Synth voices. Install it again (**Write
   install scripts…**, then `Install-FantasiaX.ps1` as administrator) to use them. Everything else
   works as in 1.2.0.
+* **The sidebar is a little tighter** (a pixel or two between its rows), so with the new page all
+  17 pages and the Dark mode button still fit the smallest window.
 
 ### Fixed
 

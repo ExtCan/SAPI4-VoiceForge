@@ -1,6 +1,8 @@
 # Singing
 
-The **Sing** page makes the old voices sing: a tune from the library, a MIDI file or notes you type, with your own words. Sam, Mary, Mike and the Microsoft voices you design sing **exactly**: VoiceForge sets the pitch and the length of every note itself, through the same back end the engine uses. The TruVoice speakers and the TTS3000 voices sing too: each word is spoken by the engine, then tuned and stretched to its notes.
+The **Sing** page makes the old voices sing: a tune from the library, a MIDI file or notes you type, with your own words. Sam, Mary, Mike and the Microsoft voices you design sing **exactly**: VoiceForge sets the pitch and the length of every note itself, through the same back end the engine uses. The TruVoice speakers and the TTS3000 voices sing too: each word is spoken by the engine, then tuned and stretched to its notes. The presets of the [Wave Synth](22-wave-synth.md) make every note themselves.
+
+To sing along with your own music in FL Studio, use the **VoiceForge Singer** plugin: see [FL Studio singer](23-fl-studio-singer.md).
 
 The page has a **piano roll** at the top and the three steps below it, one under the other: **1 Melody**, **2 Lyrics** and **3 Voice & render**. **♪ Sing**, **Cancel** and the progress bar stay at the bottom of the window while you scroll.
 
@@ -71,7 +73,7 @@ Press **Show syllables** to see which syllable each note will sing: the table li
 
 ## Voice and range
 
-On **3 Voice & render**, choose the **Singer**: Sam, Mary or Mike, a Microsoft voice open in VoiceForge (**Open .vce…** opens one), a TruVoice speaker or a TTS3000 voice.
+On **3 Voice & render**, choose the **Singer**: Sam, Mary or Mike, a Microsoft voice open in VoiceForge (**Open .vce…** opens one), a TruVoice speaker, a TTS3000 voice or a Wave Synth preset.
 
 The line under **Path** shows the voice's comfortable range and how the melody will be moved into it. Microsoft voices sing near their own pitch: every new period stays within half to double of the voice's stored period. Their comfortable ranges are about B1 to G3 for Sam, G2 to D#4 for Mary and D#2 to B3 for Mike. For a higher or lower singer, design a voice with another pitch on the **Designer**. TruVoice speakers sing around their own pitch too, but never below C2 (65 Hz): Adult Male #2 (Peedy's voice) has a base pitch of 50 Hz yet sounds much higher, and tunes moved down to it sounded about an octave and a half too low.
 
@@ -85,10 +87,11 @@ Notes that stay outside the range are sung as close as the voice allows and list
 
 **Path** chooses how the song is made:
 
-- **auto**: exact for Microsoft voices, PSOLA for TruVoice and TTS3000;
+- **auto**: exact for Microsoft voices, PSOLA for TruVoice and TTS3000, Wave Synth for Wave Synth voices;
 - **exact** (Microsoft voices): VoiceForge sets every period and duration. The best quality and the most exact timing;
 - **engine tags** (Microsoft voices): the original engine sings with pitch and speed tags. A word keeps one pitch (its later syllables keep the word's first note), and the engine cannot hold a vowel much longer than in speech, so pauses fill the rest. It also gives the tagged text for live singing (see below);
 - **PSOLA** (any voice): each word is spoken, cut into syllables and tuned and stretched to its notes. Approximate; the only path for TruVoice and TTS3000.
+- **Wave Synth** (Wave Synth voices): the Wave Synth makes every note itself, from its waves and noises, on pitch and on the beat. A Microsoft voice reads the words first, as on the Wave Synth page.
 
 ### The sliders
 

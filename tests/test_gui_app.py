@@ -121,7 +121,7 @@ class TestAppStructure(GuiBase):
         app.build_all_pages()
         self.assertEqual(app.page_order, ['home', 'library', 'designer', 'units', 'adapt', 'morph', 'variants',
                                           'identity', 'build', 'characters', 'wavesynth', 'effects', 'sing',
-                                          'editor', 'dictionary', 'manual'])
+                                          'flstudio', 'editor', 'dictionary', 'manual'])
         for key in app.page_order:
             app.show_page(key)
             self.root.update()

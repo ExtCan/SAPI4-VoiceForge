@@ -238,7 +238,22 @@ the user, who judges them by ear before the rest is built. Measurements alone ar
    sends the notes, the lyrics are typed into the plugin, and each syllable takes the next note.
    It sings with every engine: Sam, Mary, Mike and the user's own voices, TruVoice, TTS3000 and
    the new engine (7). FL Studio is 64-bit and the original engines are 32-bit, so TruVoice and
-   TTS3000 need a helper process. Not started; it comes after the core of 7.
+   TTS3000 need a helper process.
+   * **The singer: built 20 December, not released yet** (`voiceforge/singer/`, docs/SINGER.md,
+     tests/test_singer.py). It runs as `python -m voiceforge.singer serve`, which the plugin
+     starts. It sings each note the first time FL Studio plays it, learns the song, and from the
+     second time sings whole phrases rendered in a second process. It handles loops, edits
+     between plays, chords, notes played while stopped and exports. The lookahead is automatic,
+     measured on the voice and the words: 0.75 to 1.5 s on the user's computer.
+     Without FL Studio, `python -m voiceforge.singer sing` plays a song through it into WAVs.
+   * **The plugin: built 20 December, not released yet** (`tools/singer/`, C++, VST3, 64-bit,
+     with Steinberg's VST3 SDK 3.8.1, MIT, downloaded with the user's go-ahead). It passes
+     Steinberg's validator; `tests/test_singer_plugin.py` plays songs through it with a small test
+     host and compares them with the Python model sample for sample. It has an install script
+     (`install.cmd`, run by the user as administrator) and a manual page (*FL Studio singer*).
+     The **FL Studio singer** page in the program shows whether it is installed, opens the install
+     script for the user and follows the install, and sings a library tune the way the plugin does.
+     Still to do: the user's ears, on the samples and in FL Studio.
 7. **A new VoiceForge engine** that makes voices by synthesizing waveforms and noises.
    **Scope (13 December):** a toolbox with presets (among them a classic 1980s formant voice and
    chip-style voices) that also speaks live in MS Agent, as a SAPI 4 engine of its own with an

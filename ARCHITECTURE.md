@@ -645,6 +645,8 @@ Nothing is pushed without the user's go-ahead.
     duration split over its phones (vowel gets the sustain, within the engine stretch limits; longer
     notes are looped across units).
   * TruVoice / TTS3000: render each syllable, then fx.psola to the note pitch, plus time-stretch.
+  * Wave Synth voices (`'wavesynth'` path, round 4): a Microsoft voice reads the words, the phones are
+    placed on the notes and the Wave Synth renders the line with the notes as its pitch.
 * The returned timeline feeds LWV export.
 
 ## 14. Performance tools: `voiceforge/perform/` + `voiceforge/ms/morph.py`, owner P1
@@ -736,3 +738,38 @@ voice reads the text, and the Wave Synth makes the sound. docs/WAVESYNTH.md has 
 * **Command line:** `voiceforge wavesynth` (`wavesynth/__main__.py`).
 * **Next:** a live SAPI 4 engine for MS Agent: a 32-bit DLL in C that lets `msttssyn` read the text,
   replaces the sound and keeps the timing, with an install script the user runs.
+
+## 20. The FL Studio singer: `voiceforge/singer/` (round 4, item 6)
+The singing behind the FL Studio plugin, an instrument on a piano-roll track: FL Studio sends the
+notes, the lyrics are typed into the plugin, and each note sings the next syllable with any
+VoiceForge voice. docs/SINGER.md has the details.
+* **Split:** the plugin (a 64-bit VST3, C++, `tools/singer/`) only plays audio. It
+  starts `python -m voiceforge.singer serve` and talks to it over standard input and output
+  (`protocol.py`: framed JSON plus a binary payload). TruVoice and TTS3000 stay in their 32-bit
+  helpers, as everywhere else in VoiceForge.
+* **Modules:** `session.py` (the singing, note by note), `score.py` (the learned song, in ticks),
+  `lyrics.py` (syllables for notes), `takes.py` (rendering notes through `voiceforge.sing`),
+  `schedule.py` (what the plugin plays, and where new audio goes in), `worker.py` (a second process
+  for learned phrases), `voices.py`, `server.py`, `client.py` (the plugin's side in Python, for
+  tests) and `host.py` (a stand-in for FL Studio).
+* **Rules:**
+  * the plugin reports a lookahead (latency) to FL Studio; 'auto' measures what the voice needs;
+  * the first time new notes play they are sung note by note; every note heard is learned, and a
+    learned phrase is sung whole from the next time on;
+  * the singer never waits in real time, and an export waits for every block (`ack`); an export's
+    plan does not use measured render times, so it sings the same every time;
+  * nothing slow runs in the singer's main loop besides the singing: the TruVoice and TTS3000 voices
+    for the plugin's list are listed by a separate process;
+  * the user's lyrics and learned notes are saved in the FL Studio project, never in the repo.
+* **The plugin** (`tools/singer/`, its README): `plugin.cpp` (a `SingleComponentEffect`: the audio
+  thread never locks, allocates or waits while FL Studio plays), `schedule.cpp` (the twin of
+  `schedule.py`, compared sample for sample by `tests/test_singer_plugin.py`), `link.cpp` (the singer
+  process, its writer and reader threads, numbered sessions), `pyfind.cpp` (VoiceForge's folder and
+  Python, as the launcher finds them), `view.cpp` (the Win32 window). It is built with the VST3 SDK
+  3.8.1 (MIT; never in the repo: `build.cmd` takes `VST3_SDK`); `test/hosttest.cpp` is a small host
+  for the tests and samples, and Steinberg's validator checks it. `install.cmd` (run by the user as
+  administrator) copies it into the VST3 folder and writes where VoiceForge is.
+* **Program:** `gui/pages/flstudio.py`, the *FL Studio singer* page under *Perform*: the plugin's
+  status (built, installed, the same file, which VoiceForge it starts), the install scripts (shown
+  for the user to run; run by VoiceForge only when it runs as administrator), and a library tune sung
+  through `host.py`. Its manual topic is `fl-studio-singer`.

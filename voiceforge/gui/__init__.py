@@ -4,7 +4,8 @@ Start it with ``VoiceForge.exe`` (next to the ``voiceforge`` folder), ``python -
 ``voiceforge gui`` or the ``voiceforge-gui`` script. Pages: Home, Library, Designer, Units, Adapt,
 Morph, Variants & Effects, Identity, Build & Install, Character Voices, Wave Synth, Effects & Fantasia X,
 Sing, Speech editor, Dictionary and Manual (:data:`.pages.PAGES`); every control has a tooltip and every
-page a "?" button that opens its manual section. ``--page`` takes a page key (:data:`PAGE_KEYS`).
+page a "?" button that opens its manual section. ``--page`` takes a page key (:data:`PAGE_KEYS`), ``--manual``
+a manual topic (the FL Studio plugin's Manual button uses it).
 
 Modules: :mod:`.app` (main window), :mod:`.pages` (one module per page), :mod:`.session` (open
 voices), :mod:`.worker` (background jobs), :mod:`.audio` (winsound playback, winmm recording),
@@ -25,7 +26,7 @@ __all__ = ['main', 'build_arg_parser', 'PAGE_KEYS']
 #: the page keys ``--page`` takes, in navigation order (the keys of :data:`.pages.PAGES`; a test keeps them
 #: equal, so building the command-line parser does not import Tkinter)
 PAGE_KEYS = ('home', 'library', 'designer', 'units', 'adapt', 'morph', 'variants', 'identity', 'build', 'characters',
-             'wavesynth', 'effects', 'sing', 'editor', 'dictionary', 'manual')
+             'wavesynth', 'effects', 'sing', 'flstudio', 'editor', 'dictionary', 'manual')
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -38,6 +39,8 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     """The options of ``voiceforge gui`` (shared with the CLI sub-command)."""
     p.add_argument('paths', nargs='*', metavar='VOICE', help='voices to open (.vce files or *.vfvoice project folders)')
     p.add_argument('--page', metavar='NAME', help='page to start on (%s)' % ', '.join(PAGE_KEYS))
+    p.add_argument('--manual', metavar='TOPIC', help='open the manual at this topic: its file name without the number '
+                   '(singing, fl-studio-singer...), "TOPIC#SECTION" for a section of it')
     p.add_argument('--theme', choices=('auto', 'light', 'dark'), help='look (default: as last time, else follow Windows)')
     p.add_argument('--work-dir', metavar='DIR', help='scratch folder (default %%LOCALAPPDATA%%\\VoiceForge)')
 
@@ -75,7 +78,7 @@ def run_from_args(args: argparse.Namespace) -> int:
     try:
         from .app import run
         return run(open_paths=list(getattr(args, 'paths', None) or []), page=getattr(args, 'page', None),
-                   theme=getattr(args, 'theme', None))
+                   theme=getattr(args, 'theme', None), manual=getattr(args, 'manual', None))
     except Exception as e:
         _fatal('VoiceForge stopped with an error:\n\n%s: %s\n\n%s' % (e.__class__.__name__, e, traceback.format_exc()))
         return 1

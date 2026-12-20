@@ -65,6 +65,8 @@ BINARIES = [
     ('tools/agentspeak/agentspeak.exe', r'tools\agentspeak\build.cmd'),
     ('tools/fantasiax/fxdsp/fxdsp64.dll', r'tools\fantasiax\fxdsp\build.cmd'),
     ('tools/fantasiax/FantasiaX.dll', r'tools\fantasiax\build.cmd'),
+    # the FL Studio plugin (64-bit VST3; its build.cmd needs VST3_SDK set: tools/singer/README.md)
+    ('tools/singer/VoiceForge Singer.vst3/Contents/x86_64-win/VoiceForge Singer.vst3', r'tools\singer\build.cmd'),
 ]
 #: text files of tools/ that ship (sources, build scripts, docs, the starter config)
 TOOL_TEXT = ('*.c', '*.cpp', '*.h', '*.cmd', '*.bat', '*.rc', '*.def', '*.manifest', '*.md', '*.py', '*.json')
@@ -87,7 +89,7 @@ TEXT_EXT = ('.py', '.md', '.txt', '.json', '.toml', '.cmd', '.bat', '.c', '.cpp'
             '.html', '.css', '.js', '.yml')
 MAX_FILE = 4 * 1024 * 1024
 #: binaries: release assets only, never tracked in git (.gitignore blocks them too)
-BINARY_EXT = ('.exe', '.dll')
+BINARY_EXT = ('.exe', '.dll', '.vst3')
 #: tracked folders that must never exist in git: fixtures recorded from the engine, research scratch
 FORBIDDEN_TRACKED = ('tests/data/ms_cart/',)
 FORBIDDEN_TRACKED_DIRS = {'tmp', 'build', 'corpus', 'build_tmp', 'dist'}
@@ -120,7 +122,7 @@ def _wanted(rel: str) -> bool:
         return False
     if any(fnmatch.fnmatch(name, pat) for pat in EXCLUDE_FILES):
         return False
-    if rel in ENGINE_DERIVED or rel.lower().endswith(FORBIDDEN_EXT) or rel.lower().endswith(('.exe', '.dll')):
+    if rel in ENGINE_DERIVED or rel.lower().endswith(FORBIDDEN_EXT) or rel.lower().endswith(BINARY_EXT):
         return False
     if parts[0] == 'tools' and not any(fnmatch.fnmatch(name, pat) for pat in TOOL_TEXT):
         return False

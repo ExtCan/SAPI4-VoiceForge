@@ -38,6 +38,7 @@ build_tmp/
 #     engine DLLs and installers are third-party and are never distributed at all
 *.exe
 *.dll
+*.vst3
 *.ocx
 *.sys
 *.cab

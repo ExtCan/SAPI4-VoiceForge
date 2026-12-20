@@ -108,6 +108,11 @@ PAGES: List[PageSpec] = [
              'Make a voice sing a melody: library tunes, notation or a MIDI file, with your lyrics.', 'perform',
              'singing', alternatives=('singing',), keys=('sing', 'singing'),
              cli='voiceforge sing --melody ode_to_joy --voice mary --text "..." -o song.wav'),
+    PageSpec('flstudio', 'FLStudioPage', 'flstudio', 'FL Studio singer',
+             'VoiceForge Singer, a plugin for FL Studio: draw notes, type words, and any VoiceForge voice sings '
+             'them. Install it here, and hear how it sings.', 'perform', 'fl-studio-singer',
+             keys=('flstudio', 'fl-studio', 'fl_studio', 'fl-studio-singer', 'vst', 'plugin'),
+             cli='python -m voiceforge.singer sing --melody twinkle --lyrics "..." --passes 2'),
     PageSpec('editor', 'SpeechEditorPage', 'editor', 'Speech editor',
              'Direct a line word by word: pitch, timing, pauses and emphasis, "say it like I said it", LWV '
              'lip-sync export and Speak in MS Agent.', 'perform', 'speech-editor',

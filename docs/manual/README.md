@@ -24,3 +24,4 @@ These pages are the manual of the VoiceForge desktop program (the Manual page in
 - [Extreme values mode](20-extreme-mode.md)
 - [Testing with an MS Agent character](21-ms-agent-testing.md)
 - [Wave Synth: voices made of waves](22-wave-synth.md)
+- [FL Studio singer](23-fl-studio-singer.md)

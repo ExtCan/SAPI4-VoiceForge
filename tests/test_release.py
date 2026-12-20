@@ -63,7 +63,9 @@ class TestTrackedRules(unittest.TestCase):
 
     def test_gitignore_blocks_every_forbidden_type(self):
         self.assertEqual(MR.gitignore_gaps(_read('.gitignore')), [])
-        self.assertEqual(MR.gitignore_gaps('*.exe\n'), ['*' + e for e in MR.FORBIDDEN_EXT + ('.dll',)])
+        self.assertEqual(MR.gitignore_gaps('*.exe\n'),
+                         ['*' + e for e in MR.FORBIDDEN_EXT + tuple(b for b in MR.BINARY_EXT if b != '.exe')])
+        self.assertIn('.vst3', MR.BINARY_EXT)                         # the FL Studio plugin
         gi = _read('.gitignore')
         for rel in MR.ENGINE_DERIVED:
             self.assertIn(rel, gi)

@@ -397,8 +397,8 @@ with examples; the documents named here explain them in depth.
 `voiceforge engines` prints the pack location, work folder, helper tools and which speaking paths
 are available. `voiceforge studio [--port N] [--host 127.0.0.1] [--no-browser] [--work-dir DIR]`
 starts VoiceForge Studio (section 4); Ctrl+C stops it. `voiceforge gui [VOICE ...] [--page NAME]
-[--theme auto|light|dark] [--work-dir DIR]` opens the desktop program (section 3), which `VoiceForge.exe`
-also starts.
+[--manual TOPIC] [--theme auto|light|dark] [--work-dir DIR]` opens the desktop program (section 3), which
+`VoiceForge.exe` also starts; `--manual` opens its manual at a topic (`singing`, `fl-studio-singer`...).
 
 ## 3. The desktop program
 
@@ -433,6 +433,7 @@ controls. Started from VoiceForge.exe, "Pin to taskbar" on the window pins Voice
 | **Wave Synth** | VoiceForge's own voice engine of waveforms and noises: 16 presets and a toolbox (vibrato, LFOs, filter, echo ...); WAV, LWV, Speak in MS Agent and Live in MS Agent ([manual](manual/22-wave-synth.md)). |
 | **Effects & Fantasia X** | 23 effects and 21 presets on any voice, with a preview; Fantasia X voices that MS Agent characters speak with live ([manual](manual/15-effects-and-fantasia-x.md)). |
 | **Sing** | A library tune, typed notes or a MIDI file, with your lyrics; WAV, LWV and Sing in MS Agent ([manual](manual/16-singing.md)). |
+| **FL Studio singer** | VoiceForge Singer, the FL Studio plugin: whether it is built and installed, the install and uninstall scripts (you run them as administrator), and a library tune sung the way the plugin sings it ([manual](manual/23-fl-studio-singer.md)). |
 | **Speech editor** | A line directed word by word: timing, pitch curve, pauses, emphasis, "Say it like I said it"; WAV, LWV, tagged text and Speak in MS Agent ([manual](manual/17-speech-editor.md)). |
 | **Dictionary** | The engines' pronunciation dictionaries: see, add and test words ([manual](manual/19-dictionary.md)). |
 | **Manual** | The manual: how to do each task, with search. |

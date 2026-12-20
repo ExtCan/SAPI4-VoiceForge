@@ -332,6 +332,9 @@ class TestCliEntry(unittest.TestCase):
         self.assertEqual(a.paths, ['x.vce'])
         from voiceforge.gui import build_arg_parser
         self.assertEqual(build_arg_parser().parse_args(['--theme', 'light']).theme, 'light')
+        # (the FL Studio plugin's Manual button)
+        self.assertEqual(p.parse_args(['gui', '--page', 'manual', '--manual', 'fl-studio-singer']).manual,
+                         'fl-studio-singer')
 
     def test_page_help_lists_every_page(self):
         """Round-3 review: --page help and the module docstring listed only the round-2 pages."""

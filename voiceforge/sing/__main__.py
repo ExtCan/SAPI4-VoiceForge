@@ -29,10 +29,12 @@ def _parser() -> argparse.ArgumentParser:
     src.add_argument('--notes', help='melody in text notation, e.g. "T=100 C4/4 D4 E4/2"')
     ap.add_argument('--list', action='store_true', help='list the melody library and exit')
     ap.add_argument('--voice', default='sam',
-                    help="sam | mary | mike | a .vce file | truvoice[:mode] | tts3000[:lang/gender] (default sam)")
+                    help="sam | mary | mike | a .vce file | truvoice[:mode] | tts3000[:lang/gender] | "
+                         "wavesynth[:PRESET] or a .wsv file (default sam)")
     ap.add_argument('--text', help='lyrics: one syllable per note; "_" holds a syllable, "%%" leaves a note silent')
     ap.add_argument('--engine', default='auto', choices=ENGINES,
-                    help='auto (exact for MS voices, psola for L&H), exact, psola or engine (original MS engine)')
+                    help='auto (exact for MS voices, psola for L&H, wavesynth for Wave Synth voices), exact, psola, '
+                         'engine (original MS engine) or wavesynth')
     ap.add_argument('--track', type=int, help='MIDI track index (default: the one with most notes)')
     ap.add_argument('--channel', type=int, help='MIDI channel 1..16 to keep (default: all)')
     ap.add_argument('--tempo', type=float, help='tempo in quarter notes per minute (overrides the melody)')

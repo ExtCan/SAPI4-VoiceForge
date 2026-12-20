@@ -85,6 +85,14 @@ lip-synced LWV and let an Agent character sing it.
 
 ![Sing](docs/images/sing.png)
 
+### Sing in FL Studio
+
+**VoiceForge Singer** is a plugin for FL Studio (VST3, 64-bit). Put it on a channel, draw the notes
+in its piano roll and type the words into its window: each syllable takes the next note, sung by any
+VoiceForge voice (Sam, Mary, Mike and your own, TruVoice, TTS3000, the Wave Synth). It learns the
+song as FL Studio plays it, and sings whole phrases from the second time through. Install it from
+the **FL Studio singer** page ([manual](docs/manual/23-fl-studio-singer.md), [how it works](docs/SINGER.md)).
+
 ### Wave Synth
 
 VoiceForge's own voice engine, made of waveforms and noises: the speech chip of the 1980s, a game
@@ -158,6 +166,7 @@ MS Agent needs to use them.
   (`MS Voices`, `Character Voices`), or the Microsoft voices, TruVoice and TTS3000 already installed.
   VoiceForge unpacks the installers itself (pure Python); it does not need them to be installed.
 * For MS Agent features: MS Agent 2.0 installed (`C:\Windows\msagent`).
+* For the FL Studio plugin: FL Studio (64-bit), or another VST3 host that sends notes.
 * Optional: Visual Studio with the C++ tools, only to build the helper programs from source (the
   release zip includes them).
 
@@ -280,8 +289,8 @@ Every command has `--help`. The local web app from the first version is still th
 * [Tutorial](docs/TUTORIAL.md): your first voice in five minutes, then MS Agent.
 * [User guide](docs/USER_GUIDE.md): every command.
 * [Voice design](docs/VOICE_DESIGN.md), [Effects](docs/EFFECTS.md), [Fantasia X](docs/FANTASIA_X.md),
-  [Singing](docs/SINGING.md), [Performance tools](docs/PERFORMANCE.md), [Wave Synth](docs/WAVESYNTH.md),
-  [Installing voices](docs/INSTALLING_VOICES.md).
+  [Singing](docs/SINGING.md), [The FL Studio singer](docs/SINGER.md), [Performance tools](docs/PERFORMANCE.md),
+  [Wave Synth](docs/WAVESYNTH.md), [Installing voices](docs/INSTALLING_VOICES.md).
 * [File formats](docs/FORMATS.md) and the specifications in [docs/formats/](docs/formats/).
 * [ARCHITECTURE.md](ARCHITECTURE.md): how the code fits together.
 * [CHANGELOG.md](CHANGELOG.md).
@@ -319,8 +328,9 @@ py -X utf8 tools\make_release.py   :: builds dist\VoiceForge-<version>-win.zip
 The helper programs are C/C++ (MSVC, x86): `tools/sapi4render` (renders any SAPI 4 voice, even
 unregistered ones), `tools/vfharness` and `tools/lhtext` (L&H engines), `tools/agentspeak` (drives
 MS Agent), `tools/fantasiax` (the Fantasia X engine and its effect library) and `tools/launcher`
-(`VoiceForge.exe`). See [CONTRIBUTING.md](CONTRIBUTING.md), including the rules about what must
-never be added to the repository.
+(`VoiceForge.exe`). The FL Studio plugin, `tools/singer`, is C++ for x64 and needs Steinberg's VST3
+SDK (MIT licence; [tools/singer/README.md](tools/singer/README.md)). See [CONTRIBUTING.md](CONTRIBUTING.md),
+including the rules about what must never be added to the repository.
 
 ## Legal
 

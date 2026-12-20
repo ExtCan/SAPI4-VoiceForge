@@ -1,0 +1,46 @@
+// singer.rc - version information, the lyrics window and the controls' manifest of VoiceForge Singer.vst3
+#include <winver.h>
+#include <winuser.h>
+#include "resource.h"
+
+2 24 "singer.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 1,3,0,0
+ PRODUCTVERSION 1,3,0,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_DLL
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "VoiceForge"
+            VALUE "FileDescription", "VoiceForge Singer: a VST3 instrument that sings with VoiceForge's voices"
+            VALUE "FileVersion", "1.3.0"
+            VALUE "InternalName", "VoiceForge Singer"
+            VALUE "LegalCopyright", "Copyright (c) 2026 ExtCan. MIT License. VST is a registered trademark of Steinberg Media Technologies GmbH."
+            VALUE "OriginalFilename", "VoiceForge Singer.vst3"
+            VALUE "ProductName", "VoiceForge Singer"
+            VALUE "ProductVersion", "1.3.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+
+IDD_LYRICS DIALOGEX 0, 0, 380, 236
+STYLE DS_MODALFRAME | DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "VoiceForge Singer: the lyrics"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT           "Type the words. Each note sings the next syllable, in order through the song. Separate words with spaces; a hyphen only shows where a word splits (twin-kle); _ holds the last syllable over the next note; % leaves the next note silent.", IDC_DLG_HELP, 7, 7, 366, 26
+    EDITTEXT        IDC_DLG_LYRICS, 7, 38, 366, 168, ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON   "OK", IDOK, 263, 214, 52, 15
+    PUSHBUTTON      "Cancel", IDCANCEL, 321, 214, 52, 15
+END

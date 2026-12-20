@@ -53,7 +53,15 @@ Three paths (``engine=``):
     phone timing), but the same text works live in MS Agent with a voice that has a monotone
     variant.
 
-``'auto'``: 'exact' for Microsoft voices, 'psola' for the L&H engines.
+``'wavesynth'`` (Wave Synth voices, :mod:`voiceforge.wavesynth`)
+    VoiceForge's own engine of waveforms and noises sings the phones itself: onset consonants before the
+    beat (as long as the voice's reader says them, times ``consonant_scale``), the vowel through the note (a
+    diphthong held on its first vowel and moved to the second at the end), codas ending it, and the pitch plan
+    as its pitch. The voice's own pitch and intonation give way to the melody, and the singing controls set
+    the vibrato (the voice's vibrato tool is not used); every other tool works as in speech. Every phrase of a
+    song comes out at one loudness (the voice's level is measured once, on a short sung line).
+
+``'auto'``: 'exact' for Microsoft voices, 'psola' for the L&H engines, 'wavesynth' for Wave Synth voices.
 
 The returned :class:`SingTimeline` lists notes, words and phones with times in seconds (it feeds
 LWV lip-sync export); :func:`verify` measures pitch and onsets from the audio.
@@ -79,10 +87,10 @@ from .melody import A4_HZ, Melody, Note, cents, hz_to_midi, midi_to_hz, note_nam
 log = logging.getLogger('voiceforge.sing.render')
 
 __all__ = ['render', 'render_result', 'SingTimeline', 'SingResult', 'PARAMS', 'ENGINES', 'resolve_singer', 'Singer',
-           'voice_range', 'choose_transpose', 'verify', 'tagged_text', 'singer_kind']
+           'voice_range', 'choose_transpose', 'verify', 'tagged_text', 'singer_kind', 'wavesynth_singer']
 
 #: rendering paths (module docstring)
-ENGINES = ('auto', 'exact', 'psola', 'engine')
+ENGINES = ('auto', 'exact', 'psola', 'engine', 'wavesynth')
 _MS_STOCK = ('sam', 'mary', 'mike', 'female', 'male')
 _SUSTAIN_OF = {'AY': 'AA', 'AW': 'AA', 'OY': 'AO', 'EY': 'EH'}       # diphthong -> steady first vowel
 _ATTACK_MIN = 0.03
@@ -240,25 +248,50 @@ class SingResult:
 # =============================================================================================
 @dataclass
 class Singer:
-    """A resolved voice: ``kind`` 'ms' | 'truvoice' | 'tts3000', a ``label``, and the MSVoice or
-    :class:`voiceforge.character.CharacterVoice` behind it."""
+    """A resolved voice: ``kind`` 'ms' | 'truvoice' | 'tts3000' | 'wavesynth', a ``label``, and the MSVoice,
+    :class:`voiceforge.character.CharacterVoice` or Wave Synth settings (``ws_voice``) behind it."""
     kind: str
     label: str
     ms_voice: Any = None
     character: Any = None
+    ws_voice: Optional[dict] = None
 
 
 def singer_kind(voice: Any) -> str:
-    """'ms', 'truvoice' or 'tts3000' for anything :func:`resolve_singer` accepts."""
+    """'ms', 'truvoice', 'tts3000' or 'wavesynth' for anything :func:`resolve_singer` accepts."""
     return resolve_singer(voice).kind
+
+
+def wavesynth_singer(voice: Any, label: Optional[str] = None) -> Singer:
+    """A Wave Synth :class:`Singer` from a preset name ('Robot'), a ``.wsv`` voice file or a settings dict."""
+    from .. import wavesynth as W
+    if isinstance(voice, dict):
+        return Singer('wavesynth', label or 'Wave Synth voice', ws_voice=W.validate(voice))
+    s = os.fspath(voice).strip()
+    if s.lower().endswith(W.VOICE_EXT) or os.path.isfile(s):
+        v = W.load_voice(s)
+        return Singer('wavesynth', label or 'Wave Synth: %s' % os.path.splitext(os.path.basename(s))[0], ws_voice=v)
+    name = W.find_preset(s or W.DEFAULT_PRESET)
+    if name is None:
+        raise FormatError('no Wave Synth preset %r (presets: %s)' % (s, ', '.join(W.preset_names())))
+    return Singer('wavesynth', label or 'Wave Synth: %s' % name, ws_voice=W.preset(name))
 
 
 def resolve_singer(voice: Any) -> Singer:
     """A :class:`Singer` from: an MSVoice; a stock name ('sam', 'mary', 'mike'); a ``.vce`` path; a
     :class:`voiceforge.character.CharacterVoice`; 'truvoice' / 'truvoice:Adult Female #1';
-    'tts3000' / 'tts3000:eng/female'; or a Singer."""
+    'tts3000' / 'tts3000:eng/female'; 'wavesynth' / 'wavesynth:Robot' / a ``.wsv`` file (also
+    'wavesynth:<path>'); or a Singer."""
     if isinstance(voice, Singer):
         return voice
+    if isinstance(voice, (str, os.PathLike)):
+        ws = os.fspath(voice).strip()
+        low = ws.lower()
+        if low.endswith('.wsv'):
+            return wavesynth_singer(ws)
+        for prefix in ('wavesynth', 'ws'):
+            if low == prefix or low.startswith(prefix + ':'):
+                return wavesynth_singer(ws.split(':', 1)[1].strip() if ':' in ws else '')
     from ..ms.voice import MSVoice
     if isinstance(voice, MSVoice):
         return Singer('ms', voice.name or 'MS voice', ms_voice=voice)
@@ -280,7 +313,8 @@ def resolve_singer(voice: Any) -> Singer:
                 base = s.split(':', 1)[1].strip() if ':' in s else default
                 return Singer(kind, '%s %s' % (kind, base), character=CharacterVoice('Singer', kind, base or default))
     raise FormatError('cannot sing with %r: give an MS voice (sam, mary, mike, a .vce or an MSVoice), '
-                      "'truvoice[:mode]', 'tts3000[:lang/gender]' or a CharacterVoice" % (voice,))
+                      "'truvoice[:mode]', 'tts3000[:lang/gender]', 'wavesynth[:preset]', a .wsv file or a "
+                      'CharacterVoice' % (voice,))
 
 
 # =============================================================================================
@@ -288,7 +322,7 @@ def resolve_singer(voice: Any) -> Singer:
 # =============================================================================================
 def _merged(params: Dict[str, Any]) -> Dict[str, Any]:
     unknown = set(params) - set(_DEFAULTS) - {'variant', 'progress', 'cancel', 'phones_source', 'overflow',
-                                               'underflow', 'source_speed'}
+                                               'underflow', 'source_speed', 'source_hz', 'fixed_gain'}
     if unknown:
         raise TypeError('unknown singing parameter(s): %s' % ', '.join(sorted(unknown)))
     p = dict(_DEFAULTS)
@@ -749,6 +783,12 @@ def voice_range(voice: Any) -> dict:
     s = resolve_singer(voice)
     if s.kind == 'ms':
         return dict(_range_cached(id(s.ms_voice.inventory), s.ms_voice))
+    if s.kind == 'wavesynth':
+        # waveforms sing any note; around the voice's own pitch it sounds most like itself
+        c = int(round(hz_to_midi(float((s.ws_voice or {}).get('pitch') or 110.0))))
+        lo, hi = max(24, c - 12), min(96, c + 19)
+        return {'low': lo, 'high': hi, 'low_hz': midi_to_hz(lo), 'high_hz': midi_to_hz(hi), 'low_name': note_name(lo),
+                'high_name': note_name(hi), 'median_hz': midi_to_hz(c), 'sweet': min(hi, c + 4)}
     nat = _lh_natural_hz(s)
     c = int(round(hz_to_midi(nat)))
     # PSOLA: about an octave either way of the speaking pitch; singing sits a few semitones higher
@@ -1446,10 +1486,42 @@ def _lh_natural_hz(s: Singer) -> float:
     return 110.0
 
 
+#: words spoken by the L&H engines, kept for the next render (key: singer, word, pitch, speed)
+_WORD_AUDIO: Dict[Tuple[Any, ...], Tuple[np.ndarray, int]] = {}
+_WORD_AUDIO_MAX = 4000
+
+
+def _word_key(s: Singer, word: str, pitch_hz: float, speed: float) -> Tuple[Any, ...]:
+    cv = s.character
+    fields = ('voice', 'pitch_semitones', 'speed', 'formant_shift', 'breathiness', 'params', 'effect', 'extreme')
+    who = json.dumps({f: getattr(cv, f, None) for f in fields}, sort_keys=True, default=str)
+    return (s.kind, who, word, int(round(pitch_hz)), round(float(speed), 3))
+
+
 def _speak_words(s: Singer, words: List[str], pitch_hz: float, speed: float, messages: List[str]
                  ) -> Dict[str, Tuple[np.ndarray, int]]:
-    """Audio of each distinct word, spoken by the singer's engine (batched where possible)."""
+    """Audio of each distinct word, spoken by the singer's engine (batched where possible). A word spoken
+    before at the same pitch and speed comes from memory (a song's words are spoken once, not per render)."""
     uniq = list(dict.fromkeys(w for w in words if w))
+    out: Dict[str, Tuple[np.ndarray, int]] = {}
+    for w in uniq:
+        got = _WORD_AUDIO.get(_word_key(s, w, pitch_hz, speed))
+        if got is not None:
+            out[w] = got
+    todo = [w for w in uniq if w not in out]
+    if todo:
+        new = _speak_new_words(s, todo, pitch_hz, speed, messages)
+        if len(_WORD_AUDIO) + len(new) > _WORD_AUDIO_MAX:
+            _WORD_AUDIO.clear()
+        for w, a in new.items():
+            _WORD_AUDIO[_word_key(s, w, pitch_hz, speed)] = a
+        out.update(new)
+    return out
+
+
+def _speak_new_words(s: Singer, uniq: List[str], pitch_hz: float, speed: float, messages: List[str]
+                     ) -> Dict[str, Tuple[np.ndarray, int]]:
+    """Audio of each word, spoken by the singer's engine now (batched where possible)."""
     out: Dict[str, Tuple[np.ndarray, int]] = {}
     if not uniq:
         return out
@@ -1672,7 +1744,7 @@ def _lh_render(s: Singer, m: Melody, p: Dict[str, Any], tl: SingTimeline) -> Tup
             texts.append(_speakable(x.word))
         else:
             texts.append(_vowel_word(x.nucleus))
-    med = float(np.median([h for x in syls for h in x.info['hz']]))
+    med = float(p.get('source_hz') or np.median([h for x in syls for h in x.info['hz']]))
     speed = float(p.get('source_speed') or 0.8)
     if progress is not None:
         progress(0.02, 'speaking the words')
@@ -1824,9 +1896,15 @@ def _lh_render(s: Singer, m: Melody, p: Dict[str, Any], tl: SingTimeline) -> Tup
         tl.messages.append('%d syllable(s) used the built-in PSOLA where voiceforge.fx.psola strayed from the '
                            'note' % n_fallback)
     out = out[:int(round(total * sr))]
+    fixed = p.get('fixed_gain')
+    if fixed is not None:
+        out *= float(fixed)
     peak = float(np.max(np.abs(out))) if len(out) else 0.0
     tl.peak = round(peak / 32767.0, 4)
-    if peak > 32000.0:                       # PSOLA overlap can exceed full scale: scale, never clip
+    if fixed is not None:
+        if peak > 32767.0:
+            tl.messages.append('%d sample(s) clip at full scale' % int(np.sum(np.abs(out) > 32767.0)))
+    elif peak > 32000.0:                     # PSOLA overlap can exceed full scale: scale, never clip
         out *= 32000.0 / peak
         tl.messages.append('output scaled by %.1f dB to avoid clipping' % (20 * math.log10(32000.0 / peak)))
     pcm = np.clip(np.round(out), -32768, 32767).astype(np.int16)
@@ -1834,6 +1912,227 @@ def _lh_render(s: Singer, m: Melody, p: Dict[str, Any], tl: SingTimeline) -> Tup
         progress(1.0, 'done')
     tl.phones = sorted(phones_tl, key=lambda d: d['start'])
     _fill_notes(tl, syls, m, shift, a4, sr, lambda x: x.info['v_samples'], curve=curve)
+    return pcm, sr
+
+
+# =============================================================================================
+# Wave Synth voices
+# =============================================================================================
+_WS_READERS: Dict[str, Any] = {}
+_WS_LEVELS: Dict[str, dict] = {}
+#: a diphthong is held on its first vowel and moves to the second over this long at the end of its note
+_WS_DIPHTHONG_END = 0.14
+#: the phone line's rate (the reader's): times are kept in samples at it
+_WS_LINE_RATE = 22050
+_WS_SEED = 7
+#: the sung line a Wave Synth voice's loudness is measured on ("so let's sing a little song")
+_WS_LEVEL_LINE = (('', 0.05), ('S', 0.10), ('OW1', 0.35), ('L', 0.06), ('EH1', 0.28), ('T', 0.07), ('S', 0.10),
+                  ('S', 0.08), ('IH1', 0.32), ('NG', 0.06), ('AH0', 0.14), ('L', 0.06), ('IH1', 0.25), ('T', 0.06),
+                  ('AH0', 0.10), ('L', 0.06), ('S', 0.10), ('AO1', 0.45), ('NG', 0.08), ('', 0.1))
+
+
+def _ws_reader(name: str) -> Any:
+    """The Microsoft voice that reads for a Wave Synth voice (it sets the consonants' lengths), loaded once."""
+    key = str(name or 'sam').lower()
+    v = _WS_READERS.get(key)
+    if v is None:
+        from ..ms.pipeline import resolve_voice
+        v, _ = resolve_voice(key)
+        _WS_READERS[key] = v
+    return v
+
+
+def ws_settings(voice: dict) -> dict:
+    """The Wave Synth engine settings a sung line uses: the voice's, with the melody as the pitch (no own pitch
+    or intonation), the buzz as loud on every note, normal speed, and the singing controls' vibrato instead of the
+    voice's vibrato tool."""
+    from .. import wavesynth as W
+    st = W.to_engine(W.validate(voice))
+    st['pitch_absolute'] = True
+    st['steady_source'] = True
+    st['speed'] = 1.0
+    for k in ('vibrato', 'vibrato_rate', 'vibrato_delay'):
+        st.pop(k, None)
+    return st
+
+
+def ws_levels(st: dict) -> dict:
+    """The fixed loudness of a Wave Synth singer (engine ``levels``, see
+    :func:`voiceforge.wavesynth.engine.render_settings`): measured once on a short sung line ("la la la" around
+    the voice's own pitch, with the hissing and stopping consonants a song has), so every phrase of a song is
+    as loud as every other."""
+    from ..wavesynth.engine import render_settings
+    from ..wavesynth.line import PhoneLine
+    key = json.dumps(st, sort_keys=True, default=str)
+    lv = _WS_LEVELS.get(key)
+    if lv is None:
+        f = float(st.get('pitch') or 110.0) * 2.0 ** (4 / 12.0)      # the voice's sweet spot (voice_range)
+        line = PhoneLine.from_phones(_WS_LEVEL_LINE, rate=_WS_LINE_RATE,
+                                     f0=([0.0, 1.0, 1.05, 2.0, 2.05, 3.0], [f, f, f * 1.12, f * 1.12, f * 0.89, f]))
+        lv = {}
+        render_settings(line, st, _WS_SEED, levels=lv)
+        _WS_LEVELS[key] = lv
+    return dict(lv)
+
+
+def _ws_render(sg: Singer, m: Melody, p: Dict[str, Any], tl: SingTimeline) -> Tuple[np.ndarray, int]:
+    """The 'wavesynth' path (module docstring)."""
+    from .. import wavesynth as W
+    from ..wavesynth.engine import render_settings
+    from ..wavesynth.line import F0_STEP, LinePhone, LineWord, PhoneLine
+    from ..wavesynth.phones import phone_info
+    voice = W.validate(sg.ws_voice)
+    syls = _syllables(m, p['vowel'])
+    a4 = float(p['a4'])
+    progress: Optional[Callable] = p.get('progress')
+    cancel: Optional[Callable] = p.get('cancel')
+    rng = voice_range(sg)
+    shift = choose_transpose(m, rng['low_hz'], rng['high_hz'], midi_to_hz(rng['sweet']), p['transpose'], a4)
+    tl.transpose = shift
+    if shift:
+        tl.messages.append('melody transposed by %+d semitones to fit %s' % (shift, tl.voice))
+    for x in syls:
+        x.info['hz'] = [midi_to_hz(n.pitch + shift, a4) for n in x.notes]
+    # ---- the consonants' lengths: the reader's (its units' mean lengths in context, as the 'exact' path) -----
+    reader = _ws_reader(voice['reader'])
+    known = set(reader.phones.names)
+    for x in syls:
+        drop = [ph for ph in x.onset + x.coda if ph not in known or not phone_info(ph)[1]]
+        if drop:
+            tl.messages.append('phones %s are not known; left out' % ' '.join(drop))
+            x.onset = [ph for ph in x.onset if ph not in drop]
+            x.coda = [ph for ph in x.coda if ph not in drop]
+    toks: List[str] = ['#', 'SIL', '#']
+    roles: List[Tuple[int, str, int]] = [(-1, 'sil', 0)]
+    for i, x in enumerate(syls):
+        prev = syls[i - 1] if i else None
+        if prev is not None and m.beat_to_seconds(x.notes[0].start) - m.beat_to_seconds(prev.notes[-1].end) > 0.08:
+            toks += ['SIL', '#']
+            roles.append((-1, 'sil', 0))
+        elif prev is not None and (x.word_index < 0 or x.word_index != prev.word_index):
+            toks.append('#')
+        for k, ph in enumerate(x.onset):
+            toks.append(ph)
+            roles.append((i, 'on', k))
+        toks.append(x.nucleus if x.nucleus in known else p['vowel'])
+        roles.append((i, 'nuc', 0))
+        for k, ph in enumerate(x.coda):
+            toks.append(ph)
+            roles.append((i, 'coda', k))
+    toks += ['#', 'SIL', '#']
+    roles.append((-1, 'sil', 0))
+    recs = reader.phones_to_units(toks, use_altunits=False)
+    if len(recs) != len(roles):
+        raise VoiceForgeError('internal: %d unit records for %d phones' % (len(recs), len(roles)))
+    for (i, role, k), r in zip(roles, recs):
+        if i >= 0:
+            syls[i].info.setdefault(role, {})[k] = r
+    cs = float(p['consonant_scale'])
+
+    def cdur(rec: dict) -> float:
+        return min(0.25, (rec.get('dur_mean_ms') or 80.0) / 1000.0) * cs
+    for x in syls:
+        x.info['on_d'] = [cdur(x.info['on'][k]) for k in range(len(x.onset))]
+        x.info['coda_d'] = [cdur(x.info['coda'][k]) for k in range(len(x.coda))]
+        x.c_on = sum(x.info['on_d'])
+        x.c_coda = sum(x.info['coda_d'])
+    # ---- timing: the 'psola' path's rules -------------------------------------------------------------------
+    lead = max(float(p['lead_in']), syls[0].c_on + 0.03)
+    for x in syls:
+        x.t0 = lead + m.beat_to_seconds(x.notes[0].start)
+        x.t_end = lead + m.beat_to_seconds(x.notes[-1].end)
+        x.info['parts'] = [(lead + m.beat_to_seconds(n.start), lead + m.beat_to_seconds(n.end)) for n in x.notes]
+    for i, x in enumerate(syls):
+        nxt = syls[i + 1] if i + 1 < len(syls) else None
+        x.adjacent_next = nxt is not None and (nxt.t0 - nxt.c_on) - x.t_end < 0.03
+        if nxt is not None:
+            nxt.legato_prev = x.adjacent_next
+        x.c_end = (nxt.t0 - nxt.c_on) if x.adjacent_next else x.t_end
+        x.v_end = x.c_end - x.c_coda
+        min_v = max(_ATTACK_MIN, _MIN_VOWEL * (x.t_end - x.t0))
+        if x.v_end - x.t0 < min_v:
+            limit = nxt.t0 if x.adjacent_next else x.t_end
+            need = x.c_coda + (nxt.c_on if x.adjacent_next else 0.0)
+            f = min(1.0, max(_MIN_CONSONANT, (limit - x.t0 - min_v) / need)) if need > 0 else 1.0
+            x.c_coda *= f
+            x.coda_scale = f
+            x.info['coda_d'] = [d * f for d in x.info['coda_d']]
+            if x.adjacent_next:
+                nxt.c_on *= f
+                nxt.on_scale = f
+                nxt.info['on_d'] = [d * f for d in nxt.info['on_d']]
+                x.c_end = nxt.t0 - nxt.c_on
+            x.v_end = max(x.t0 + 0.02, x.c_end - x.c_coda)
+    vib_c, vib_r, vib_d = float(p['vibrato_cents']), float(p['vibrato_rate']), float(p['vibrato_delay'])
+    curve = _build_curve(syls, float(p['glide']), vib_c, vib_r, vib_d)
+    # ---- the phone line -------------------------------------------------------------------------------------
+    lr = _WS_LINE_RATE
+    phones: List[LinePhone] = []
+    words: List[LineWord] = []
+    note_of: List[int] = []
+
+    def put(name: str, a_s: float, b_s: float, amp: float, word: int, note: int) -> None:
+        a, b = int(round(a_s * lr)), int(round(b_s * lr))
+        end = phones[-1].end if phones else 0
+        a = max(a, end)
+        if b <= a:
+            return
+        if a > end:
+            phones.append(LinePhone('', end, a))
+            note_of.append(-1)
+        phones.append(LinePhone(name, a, b, amp, word))
+        note_of.append(note)
+        if word >= 0:
+            words[word].phones.append(len(phones) - 1)
+    for i, x in enumerate(syls):
+        if cancel is not None and cancel():
+            raise VoiceForgeError('cancelled')
+        n0 = x.notes[0]
+        amp = max(0.05, min(1.27, n0.velocity / 100.0))
+        new_word = i == 0 or x.word_index < 0 or x.word_index != syls[i - 1].word_index
+        if new_word:
+            words.append(LineWord(x.word or (n0.syllable or 'ah')))
+        w = len(words) - 1
+        t = x.t0 - x.c_on
+        for k, ph in enumerate(x.onset):
+            put(ph, t, t + x.info['on_d'][k], amp, w, x.note_ids[0])
+            t += x.info['on_d'][k]
+        nuc = x.nucleus if phone_info(x.nucleus)[1] else p['vowel']
+        base, stress = nuc.rstrip('012'), nuc[len(nuc.rstrip('012')):]
+        hold = _SUSTAIN_OF.get(base)
+        if hold and x.v_end - x.t0 > 2.5 * _WS_DIPHTHONG_END:
+            put(hold + (stress or '1'), x.t0, x.v_end - _WS_DIPHTHONG_END, amp, w, x.note_ids[0])
+            put(nuc, x.v_end - _WS_DIPHTHONG_END, x.v_end, amp, w, x.note_ids[-1])
+        else:
+            put(nuc, x.t0, x.v_end, amp, w, x.note_ids[0])
+        t = x.v_end
+        for k, ph in enumerate(x.coda):
+            put(ph, t, t + x.info['coda_d'][k], amp, w, x.note_ids[-1])
+            t += x.info['coda_d'][k]
+    total = syls[-1].c_end + float(p['tail'])
+    put('', 0.0, total, 0.0, -1, -1)
+    times = np.arange(int(math.ceil(total / F0_STEP)) + 1) * F0_STEP
+    hz = np.asarray(curve.at(times), np.float64)
+    for ph in phones:
+        if ph.is_pause:
+            hz[(times >= ph.start / lr) & (times < ph.end / lr)] = 0.0
+    line = PhoneLine(lr, phones, times, hz, words, ' '.join(wd.text for wd in words), str(voice['reader']))
+    if progress is not None:
+        progress(0.2, 'synthesizing')
+    st = ws_settings(voice)
+    pcm, sr = render_settings(line, st, _WS_SEED, levels=ws_levels(st))
+    volume = float(p['volume'])
+    y = pcm.astype(np.float64) * volume
+    _clip_report(tl, y, volume)
+    pcm = np.clip(np.round(y), -32768, 32767).astype(np.int16)
+    # ---- the timeline -------------------------------------------------------------------------------------
+    tl.phones = [{'phone': ph.name, 'start': ph.start / lr, 'end': ph.end / lr, 'note': k}
+                 for ph, k in zip(phones, note_of) if not ph.is_pause]
+    for x in syls:
+        x.info['v_samples'] = (int(round(x.t0 * sr)), int(round(x.v_end * sr)))
+    _fill_notes(tl, syls, m, shift, a4, sr, lambda x: x.info['v_samples'], curve=curve)
+    if progress is not None:
+        progress(1.0, 'done')
     return pcm, sr
 
 
@@ -2091,7 +2390,10 @@ def render_result(voice: Any, melody: Melody, engine: str = 'auto', text: Option
     (module docstring). ``params``: the keys of :data:`PARAMS` (transpose, vibrato_cents,
     vibrato_rate, vibrato_delay, glide, consonant_scale, volume, vowel, lead_in, tail, a4) plus
     ``variant`` (MS CFG variant), ``overflow`` / ``underflow`` / ``phones_source`` (lyrics),
-    ``source_speed`` (psola: speaking-rate factor of the source words, default 0.8),
+    ``source_speed`` (psola: speaking-rate factor of the source words, default 0.8), ``source_hz`` (psola: the
+    pitch the source words are spoken at, default the melody's median; a fixed one lets every phrase of a song
+    use the same spoken words, as :mod:`voiceforge.singer` does), ``fixed_gain`` (psola: multiply the output by
+    this and never turn a loud render down to fit, so every render of a song has the same level: the singer),
     ``progress(fraction, message)`` and ``cancel() -> bool`` callbacks."""
     if engine not in ENGINES:
         raise ValueError('engine must be one of %s' % ', '.join(ENGINES))
@@ -2105,7 +2407,11 @@ def render_result(voice: Any, melody: Melody, engine: str = 'auto', text: Option
     m = _prepare(melody, text, p)
     path = engine
     if engine == 'auto':
-        path = 'exact' if sg.kind == 'ms' else 'psola'
+        path = {'ms': 'exact', 'wavesynth': 'wavesynth'}.get(sg.kind, 'psola')
+    if path == 'wavesynth' and sg.kind != 'wavesynth':
+        raise FormatError("the 'wavesynth' path is for Wave Synth voices, not %s" % sg.kind)
+    if sg.kind == 'wavesynth' and path != 'wavesynth':
+        raise FormatError("Wave Synth voices sing on the 'wavesynth' path only (not %r)" % path)
     if path in ('exact', 'engine') and sg.kind != 'ms':
         raise FormatError("the %r path is for Microsoft voices; use 'psola' for %s" % (path, sg.kind))
     tl = SingTimeline(sample_rate=0, engine=path, voice=sg.label)
@@ -2114,6 +2420,8 @@ def render_result(voice: Any, melody: Melody, engine: str = 'auto', text: Option
         sr = int(sg.ms_voice.inventory.sample_rate)
     elif path == 'engine':
         pcm, sr = _ms_engine_render(sg.ms_voice, m, p, tl)
+    elif path == 'wavesynth':
+        pcm, sr = _ws_render(sg, m, p, tl)
     else:
         pcm, sr = _lh_render(sg, m, p, tl)
     tl.sample_rate = sr

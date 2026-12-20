@@ -96,3 +96,55 @@ jobs:
             tools/fantasiax/FantasiaX.dll
             tools/fantasiax/fxdsp/fxdsp64.dll
           if-no-files-found: error
+
+  singer:
+    name: build and test the FL Studio plugin (x64)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install numpy
+        run: python -m pip install --upgrade pip numpy
+
+      - name: Use a scratch work folder
+        shell: pwsh
+        run: |
+          $w = Join-Path $env:RUNNER_TEMP 'voiceforge-work'
+          New-Item -ItemType Directory -Force $w | Out-Null
+          "VOICEFORGE_WORK=$w" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      # Steinberg's VST3 SDK (MIT licence; never in this repository): the three parts the plugin is built with
+      - name: Get the VST3 SDK 3.8.1
+        shell: bash
+        run: |
+          sdk="$RUNNER_TEMP/vst3sdk"
+          for part in base pluginterfaces public.sdk; do
+            git clone --quiet --depth 1 --branch v3.8.1_build_84 \
+              "https://github.com/steinbergmedia/vst3_${part/./_}" "$sdk/$part"
+          done
+          echo "VST3_SDK=$(cygpath -w "$sdk")" >> "$GITHUB_ENV"
+
+      - name: Build
+        shell: cmd
+        run: call tools\singer\build.cmd || exit /b 1
+
+      - name: Steinberg's VST3 validator
+        shell: cmd
+        run: tools\singer\obj\validator.exe "tools\singer\VoiceForge Singer.vst3"
+
+      # songs through the plugin with a small VST3 host, compared with the Python model sample for sample
+      - name: Plugin tests
+        run: python -X utf8 -m unittest tests.test_singer_plugin -v
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voiceforge-singer-vst3
+          path: tools/singer/VoiceForge Singer.vst3
+          if-no-files-found: error

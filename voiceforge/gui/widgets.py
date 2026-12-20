@@ -199,6 +199,20 @@ class FlowRow(ttk.Frame):
     def items(self) -> List[tk.Misc]:
         return [w for w, _ in self._items]
 
+    def clear(self) -> None:
+        """Destroy every widget of the row (to fill it again)."""
+        for w, _ in self._items:
+            try:
+                w.destroy()
+            except tk.TclError:
+                pass
+        self._items = []
+        self._last = ()
+        try:
+            self.configure(width=1, height=1)
+        except tk.TclError:
+            pass
+
     def destroy(self) -> None:
         _cancel_after(self, self._pending)
         self._pending = None

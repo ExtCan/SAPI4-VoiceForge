@@ -116,13 +116,15 @@ def tremor(n: int, fs: int, rng, rate: float = 5.5) -> Tuple[np.ndarray, np.ndar
     return np.sin(ph) * size, np.sin(ph + 0.9) * size
 
 
-def shape_pitch(f0: np.ndarray, fs: int, pitch: float, intonation: float, vibrato: float = 0.0,
+def shape_pitch(f0: np.ndarray, fs: int, pitch: Optional[float], intonation: float, vibrato: float = 0.0,
                 vib_rate: float = 5.5, semitones: bool = False) -> np.ndarray:
     """The reader's pitch moved to ``pitch`` (Hz, the median) with its ups and downs times ``intonation``;
-    a plain vibrato (``vibrato`` cents) and whole notes if asked."""
+    a plain vibrato (``vibrato`` cents) and whole notes if asked. ``pitch`` None keeps the line's own pitch (a
+    sung line: the melody is the pitch)."""
     st = 12 * np.log2(np.maximum(f0, 30) / 100.0)
-    mean = float(np.median(st))
-    st = (st - mean) * intonation + 12 * math.log2(pitch / 100.0)
+    if pitch is not None:
+        mean = float(np.median(st))
+        st = (st - mean) * intonation + 12 * math.log2(pitch / 100.0)
     out = 100.0 * 2 ** (st / 12.0)
     if vibrato:
         t = np.arange(len(out)) / fs
@@ -139,8 +141,8 @@ def pitch_track(sc: dict, voice: dict, fs: int, trng, semitones_default: bool = 
     semis = voice.get('semitones', semitones_default)
     delay = voice.get('vibrato_delay')
     old_vib = voice.get('vibrato', 0.0) if delay is None else 0.0          # a plain vibrato, from the start
-    f0 = shape_pitch(sc['f0'], fs, voice['pitch'], voice['intonation'], old_vib,
-                     vib_rate=voice.get('vibrato_rate', 5.5), semitones=semis)
+    f0 = shape_pitch(sc['f0'], fs, None if voice.get('pitch_absolute') else voice['pitch'], voice['intonation'],
+                     old_vib, vib_rate=voice.get('vibrato_rate', 5.5), semitones=semis)
     if semis and voice.get('glide_time'):               # whole notes, sliding from one to the next
         r = math.exp(-1.0 / (float(voice['glide_time']) * fs))
         st = np.log2(f0).tolist()
@@ -214,9 +216,13 @@ def formant_filters(sc: dict, voice: dict, rng) -> np.ndarray:
         k = period_index(f0, fs)
         g = float(voice['growl'])
         src = src * (1.0 + g * np.where(k % 2 == 0, 1.0, -1.0))
-    srms = float(np.sqrt(np.mean(src ** 2)))
-    if srms > 0:
-        src = src * (0.5 / srms)                      # every wave as loud as the noise before the filters
+    if voice.get('steady_source'):                     # sung: as loud on a high note as on a low one (the buzz's
+        loc = np.sqrt(np.maximum(box(src ** 2, max(2, int(0.03 * fs))), 1e-12))     # level held over 30 ms)
+        src = src * (0.5 / loc)
+    else:
+        srms = _fixed(voice, 'source', lambda: float(np.sqrt(np.mean(src ** 2))))
+        if srms > 0:
+            src = src * (0.5 / srms)                  # every wave as loud as the noise before the filters
     nz = noise(voice.get('noise', 'white'), n, fs, rng)
     asp = noise('white', n, fs, rng)
     av = sc['AV'] * voice.get('voicing', 1.0)
@@ -241,7 +247,8 @@ def formant_filters(sc: dict, voice: dict, rng) -> np.ndarray:
         A, B, C = resonator_coefs(Fk, bw * (1.0 + 0.3 * (fscale - 1)), fs)
         y = run_resonator(y, A, B, C)
     vowels = sc['AV'] > 0.8
-    vr = float(np.sqrt(np.mean(y[vowels] ** 2))) if vowels.any() else float(np.sqrt(np.mean(y ** 2)))
+    vr = _fixed(voice, 'vowels', lambda: float(np.sqrt(np.mean(y[vowels] ** 2))) if vowels.any()
+                else float(np.sqrt(np.mean(y ** 2))))
     y = y * (0.3 / max(vr, 1e-9))                     # the vowels at a fixed level, so the hiss sits right
     # the hiss: a band of noise in parallel
     nc = np.minimum(sc['NC'] * min(fscale, 1.15), 0.42 * fs)
@@ -344,12 +351,15 @@ def vocoder(sc: dict, voice: dict, rng) -> np.ndarray:
     """
     fs, n = sc['fs'], sc['n']
     plain = {k: v for k, v in voice.items() if k not in VOICE_TOOL_KEYS}
-    mod = formant_filters(sc, dict(plain, source='impulse', pitch=110, intonation=0.8, breath=0.0), rng)
+    # (sung too: a low buzz shows the formants; sung, it stays at 110 Hz, so a vowel's bands come out the same
+    # whatever else the render holds: the chord sings the tune)
+    mod = formant_filters(sc, dict(plain, source='impulse', pitch=110, breath=0.0, pitch_absolute=False,
+                                   intonation=0.0 if voice.get('steady_source') else 0.8), rng)
     chord = voice.get('chord', (0, 7, 12))
     trng = voice.get('_trng') or np.random.default_rng(1234)
     root = pitch_track(sc, dict(voice, semitones=voice.get('semitones', True)), fs, trng, True)
     car = sum(source_wave('saw', root * 2 ** (iv / 12.0), fs) for iv in chord) / float(len(chord))
-    car = car / max(float(np.sqrt(np.mean(car ** 2))), 1e-9) * 0.5
+    car = car / _fixed(voice, 'carrier', lambda: max(float(np.sqrt(np.mean(car ** 2))), 1e-9)) * 0.5
     nzc = rng.standard_normal(n) * 0.5
     unv = np.clip(box(np.maximum(sc['AF'], sc['AH']) * 1.6, int(0.01 * fs)), 0, 1)
     cn = float(voice.get('carrier_noise', 0.08))           # a little noise under the chord
@@ -363,7 +373,7 @@ def vocoder(sc: dict, voice: dict, rng) -> np.ndarray:
     q = float(voice.get('q', 8.0))
     passes = int(voice.get('passes', 2))
     t_hi, t_lo = voice.get('env_ms', (4.0, 8.0))
-    for fb in bands:
+    for bi, fb in enumerate(bands):
         A, B, C = resonator_coefs(fb, fb / q, fs)
         A = A / peak_gain(A, B, C, fb, fs)
         h = impulse_response(A, B, C, fb / q, fs)
@@ -373,13 +383,13 @@ def vocoder(sc: dict, voice: dict, rng) -> np.ndarray:
         env = follow(follow(np.abs(m), fs, (t_hi if fb > 1500 else t_lo) / 1000.0), fs, 0.004)
         cv = fft_filter(car, h)                        # the chord and the noise, each flat across the bands, so
         cz = fft_filter(nzc, h)                        # the modulator alone sets the balance of vowels and hiss
-        cv = cv / max(float(np.sqrt(np.mean(cv ** 2))), 1e-9)
-        cz = cz / max(float(np.sqrt(np.mean(cz ** 2))), 1e-9)
+        cv = cv / _fixed(voice, 'chord%d' % bi, lambda: max(float(np.sqrt(np.mean(cv ** 2))), 1e-9))
+        cz = cz / _fixed(voice, 'noise%d' % bi, lambda: max(float(np.sqrt(np.mean(cz ** 2))), 1e-9))
         out += (cv * w_car + cz * w_nz) * env
-    out = out / max(float(np.sqrt(np.mean(out ** 2))), 1e-9)
+    out = out / _fixed(voice, 'vocoder', lambda: max(float(np.sqrt(np.mean(out ** 2))), 1e-9))
     hiss = np.diff(np.diff(mod, prepend=0.0), prepend=0.0)        # the modulator's s and t, straight through
     hiss = hiss * np.clip(np.maximum(sc['AF'], sc['AH']) * 1.6, 0, 1)
-    hr = max(float(np.sqrt(np.mean(hiss ** 2))), 1e-9)
+    hr = _fixed(voice, 'hiss', lambda: max(float(np.sqrt(np.mean(hiss ** 2))), 1e-9))
     return out + hiss / hr * float(voice.get('pass_hiss', 0.15))
 
 
@@ -485,24 +495,52 @@ def effects(y: np.ndarray, fs: int, voice: dict, trng) -> np.ndarray:
     return y
 
 
+def _fixed(voice: dict, key: str, measure) -> float:
+    """A scale of the render (its loudness): ``measure()`` as a rule; with fixed levels (render_settings'
+    ``levels`` filled in) the one given there, and with empty ones it is measured and noted there."""
+    lv = voice.get('_levels')
+    if lv is not None and key in lv:
+        return lv[key]
+    v = measure()
+    if lv is not None:
+        lv[key] = v
+    return v
+
+
+def _level(y: np.ndarray, db: float, voice: dict, key: str) -> np.ndarray:
+    """:func:`level`, or the gain the voice's fixed levels give (:func:`_fixed`)."""
+    def gain() -> float:
+        live = np.abs(y) > 1e-4 * (np.max(np.abs(y)) if len(y) else 1)
+        rms = math.sqrt(float(np.mean(y[live] ** 2))) if live.any() else 1.0
+        return 10 ** (db / 20.0) / max(rms, 1e-9)
+    return y * _fixed(voice, key, gain)
+
+
 def finish(y: np.ndarray, fs: int, voice: dict, target_db: float = -18.0) -> np.ndarray:
     """No offset, the bits, and the level (-18 dB RMS, the peaks bent below full scale): int16."""
     y = dc_block(np.asarray(y, float), fs)
     bits = voice.get('bits', 16)
     if bits < 16:                                      # few bits: quantise a hot signal (so the steps show), then
-        y = soft_limit(level(y, -8.0))                 # bring it back to the loudness of the others
+        y = soft_limit(_level(y, -8.0, voice, 'bits'))  # bring it back to the loudness of the others
         q = 2 ** (bits - 1) - 1
         y = np.round(y * q) / q
-    y = soft_limit(level(y, target_db))
+    y = soft_limit(_level(y, target_db, voice, 'level'))
     return np.clip(np.round(y * 32767), -32768, 32767).astype(np.int16)
 
 
-def render_settings(line: PhoneLine, settings: dict, seed: int = 7) -> Tuple[np.ndarray, int]:
+def render_settings(line: PhoneLine, settings: dict, seed: int = 7, levels: Optional[dict] = None
+                    ) -> Tuple[np.ndarray, int]:
     """16-bit PCM and its rate: ``line`` spoken with the engine settings ``settings`` (see
-    :func:`voiceforge.wavesynth.voice.to_engine`). The same line, settings and seed always give the same sound."""
+    :func:`voiceforge.wavesynth.voice.to_engine`). The same line, settings and seed always give the same sound.
+
+    A render sets its own loudness (-18 dB RMS over what sounds). ``levels`` fixes it instead: an empty dict is
+    filled with the scales this render used, and a filled one makes another render use the same ones, so the
+    phrases of a song all come out at one loudness (:mod:`voiceforge.sing`)."""
     rng = np.random.default_rng(seed)
     trng = np.random.default_rng(seed + 1000)          # the tools draw from their own generator
     voice = dict(settings, _trng=trng)
+    if levels is not None:
+        voice['_levels'] = levels
     fs = int(voice.get('rate', 22050))
     sc = score(line, fs, voice.get('speed', 1.0))
     if voice.get('mode', 'filters') == 'oscillators':
