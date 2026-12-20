@@ -239,21 +239,21 @@ the user, who judges them by ear before the rest is built. Measurements alone ar
    It sings with every engine: Sam, Mary, Mike and the user's own voices, TruVoice, TTS3000 and
    the new engine (7). FL Studio is 64-bit and the original engines are 32-bit, so TruVoice and
    TTS3000 need a helper process.
-   * **The singer: built 20 December, not released yet** (`voiceforge/singer/`, docs/SINGER.md,
+   * **The singer: built 20 December, released in 1.3.0** (`voiceforge/singer/`, docs/SINGER.md,
      tests/test_singer.py). It runs as `python -m voiceforge.singer serve`, which the plugin
      starts. It sings each note the first time FL Studio plays it, learns the song, and from the
      second time sings whole phrases rendered in a second process. It handles loops, edits
      between plays, chords, notes played while stopped and exports. The lookahead is automatic,
      measured on the voice and the words: 0.75 to 1.5 s on the user's computer.
      Without FL Studio, `python -m voiceforge.singer sing` plays a song through it into WAVs.
-   * **The plugin: built 20 December, not released yet** (`tools/singer/`, C++, VST3, 64-bit,
+   * **The plugin: built 20 December, released in 1.3.0** (`tools/singer/`, C++, VST3, 64-bit,
      with Steinberg's VST3 SDK 3.8.1, MIT, downloaded with the user's go-ahead). It passes
      Steinberg's validator; `tests/test_singer_plugin.py` plays songs through it with a small test
      host and compares them with the Python model sample for sample. It has an install script
      (`install.cmd`, run by the user as administrator) and a manual page (*FL Studio singer*).
      The **FL Studio singer** page in the program shows whether it is installed, opens the install
      script for the user and follows the install, and sings a library tune the way the plugin does.
-     Still to do: the user's ears, on the samples and in FL Studio.
+     The user tried it in FL Studio on 20 December and approved the sound.
 7. **A new VoiceForge engine** that makes voices by synthesizing waveforms and noises.
    **Scope (13 December):** a toolbox with presets (among them a classic 1980s formant voice and
    chip-style voices) that also speaks live in MS Agent, as a SAPI 4 engine of its own with an
@@ -263,14 +263,14 @@ the user, who judges them by ear before the rest is built. Measurements alone ar
      * the tools. The user asked for "things that a voice would have and also a computerized sound
        system would have";
      * the shaky voice and creak, redone after the second round, at 50 % by default.
-   * **Built in, not released yet** (CHANGELOG.md, [Unreleased], Added):
+   * **Built in, released in 1.3.0** (CHANGELOG.md, Added):
      * the package `voiceforge/wavesynth/` (docs/WAVESYNTH.md), with 16 presets and 15 tools;
      * the Wave Synth page in the program, with a manual page;
      * `voiceforge wavesynth` on the command line;
      * LWV export and Speak in MS Agent with lip-sync.
 
      The package gives exactly the approved prototype's samples (all presets, 25 tool settings).
-   * **Live in MS Agent: built 13 December, not released yet.** The Wave Synth is ported to C
+   * **Live in MS Agent: built 13 December, released in 1.3.0.** The Wave Synth is ported to C
      (`tools/fantasiax/fxdsp/ws_*.c`) and runs inside Fantasia X 1.3.0 as Wave Synth voices. The
      reader (Sam, Mary or Mike) reads; Fantasia X copies its phones (`tools/fantasiax/wshook.cpp`,
      in memory) and the Wave Synth speaks them with the reader's timing, so lip-sync works. Every
@@ -279,7 +279,7 @@ the user, who judges them by ear before the rest is built. Measurements alone ar
      fantasiax add-wavesynth`, adds a voice. The install script is the user's to run, as for every
      Fantasia X voice.
 8. **Smoother phoneme loops**, as an option such as a smoothness slider, not a fixed change.
-   **Done, not released yet** (CHANGELOG.md, [Unreleased], Added). The user listened to the
+   **Done, released in 1.3.0** (CHANGELOG.md, Added). The user listened to the
    prototype's samples on 13 December: "you can hardly hear the loop"; 25 and 50 both sounded
    excellent; make it adjustable; Sing gets a slider too; nothing sounded wrong. Built in as
    `voiceforge/ms/smoothloop.py`: a **Smoothness** slider (0 to 100, default 50) in the Speech
@@ -311,7 +311,7 @@ the user, who judges them by ear before the rest is built. Measurements alone ar
      moment can leave an empty `tv` folder in `%LOCALAPPDATA%\VirtualStore\Windows\lhsp`; the GUI
      tests should not run the probe against the real VirtualStore.
 
-   **Done, not released yet** (CHANGELOG.md, [Unreleased]), all five, with tests. Found and fixed on
+   **Done, released in 1.3.0** (CHANGELOG.md), all five, with tests. Found and fixed on
    the way: the Fantasia X preview route gave an emotion style's longer line the loudness mouth; LWV
    export and Speak in MS Agent failed for the Microsoft voices with a style (*KeyError 'end'*, since
    1.1.0); a page's scroll frame missed content that grew after it was laid out.

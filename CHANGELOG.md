@@ -6,8 +6,11 @@ All notable changes to VoiceForge are listed here. The format follows
 
 ## [Unreleased]
 
-A new voice engine, the Wave Synth, also live in MS Agent. Long sounds loop smoothly. The known
-issues of 1.0.0 are fixed, and four problems found on the way.
+## [1.3.0] - 2026-12-20
+
+The voices sing in FL Studio, with a plugin. A new voice engine, the Wave Synth, also live in MS
+Agent. Long sounds loop smoothly. The known issues of 1.0.0 are fixed, and four problems found on
+the way.
 
 ### Added
 
@@ -331,7 +334,8 @@ sums them up.
 * When TruVoice Adult Male #2 (Peedy's voice) sings, automatic transpose can put the tune about an
   octave and a half too low. Set **Transpose** by hand.
 
-[Unreleased]: https://github.com/ExtCan/SAPI4-VoiceForge/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/ExtCan/SAPI4-VoiceForge/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/ExtCan/SAPI4-VoiceForge/releases/tag/v1.3.0
 [1.2.0]: https://github.com/ExtCan/SAPI4-VoiceForge/releases/tag/v1.2.0
 [1.1.0]: https://github.com/ExtCan/SAPI4-VoiceForge/releases/tag/v1.1.0
 [1.0.0]: https://github.com/ExtCan/SAPI4-VoiceForge/releases/tag/v1.0.0
