@@ -3003,8 +3003,11 @@ CONTENT_WINDOW = 2                # ... mean over the unit and this many units o
 def _content_level(chk: Optional[Dict[str, Any]], ua: int, ub: int) -> Optional[float]:
     """Phone mismatch of the recording span ua..ub (median of the transcript check's per-frame
     values, :func:`_transcript_stats`) on the take's own scale: 0 = the take's median, 1 = the
-    level of an unrelated sentence. None without a check."""
-    if not chk or chk.get('frames') is None:
+    level of an unrelated sentence. None without a check, and for a take the check did not accept:
+    its own level is about that of unrelated sentences, so there is no scale between the two (a
+    take just below that level got values far beyond 0..1). The adapt step leaves such a take out
+    anyway."""
+    if not chk or chk.get('frames') is None or chk.get('ok') is not True:
         return None
     own, chance = chk.get('own'), chk.get('chance')
     if own is None or chance is None or not (math.isfinite(own) and math.isfinite(chance)) or chance <= own:

@@ -509,7 +509,9 @@ class TestTranscriptCheck(unittest.TestCase):
         cls.sam, cls.mary = stock('sam'), stock('mary')
 
     def test_wrong_transcript_is_flagged(self):
-        said = ['Would you like me to read your new messages now?',
+        # no homographs: the offline reading of a word like 'read' depends on how the user's
+        # pronunciation data was built, and the per-unit numbers below with it
+        said = ['Would you like me to open your new messages now?',
                 'Look at the small green boat drifting under the bridge.',
                 'Let me show you where the settings are kept.']
         label = [said[0], 'The printer is ready, and your report has three pages.', said[2]]
