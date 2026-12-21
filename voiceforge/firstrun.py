@@ -23,7 +23,11 @@ computer from the user's own copy of the engine, and never distributed (docs/LEG
    letter-to-sound tree: the rest of that vocabulary, the English words of Windows' own message text
    and the regular inflections (-s, -ed, -ing) of all of them (:func:`extra_vocabulary`);
 2. let the engine read those words in batches (``sapi4render --dump-segments`` with stock Sam; the
-   front-end records are the same for every Microsoft voice) and keep the phones of each word;
+   front-end records are the same for every Microsoft voice) and keep the phones of each word. Each batch
+   ends with a word of its own (:data:`BATCH_END`), because the engine reads a word that stands before the
+   period as an abbreviation ('ore.' is 'Oregon') or reads the period as 'point'. A word the engine read
+   together with its neighbour ('no one' is one word to it) or as several words is read again on its own
+   (:func:`capture_words`);
 3. capture the number, year, letter, abbreviation, month and special-word readings the same way.
    Titles that stand before a name ('Ms.', 'Mr.') are read in front of a name (:data:`NAME_TITLES`),
    because on its own the engine reads 'ms.' as 'milliseconds';
@@ -78,8 +82,9 @@ log = logging.getLogger('voiceforge.firstrun')
 
 __all__ = ['BUILT_FILES', 'SHIPPED_FILES', 'MARKER', 'SetupCancelled', 'SetupStatus', 'data_dir', 'status',
            'needed', 'can_build', 'build', 'harvest_vocabulary', 'extra_vocabulary', 'windows_words', 'inflections',
-           'words_from_records', 'capture_tokens', 'capture_titles', 'ordinal_token', 'ABBREVIATIONS',
-           'NAME_TITLES', 'SPECIAL_WORDS', 'MONTHS', 'CARRIER', 'TITLE_CARRIER', 'MISSING_HINT', 'clear_caches']
+           'words_from_records', 'read_words', 'capture_words', 'capture_tokens', 'capture_titles', 'ordinal_token',
+           'ABBREVIATIONS', 'NAME_TITLES', 'SPECIAL_WORDS', 'MONTHS', 'CARRIER', 'TITLE_CARRIER', 'BATCH_END',
+           'MISSING_HINT', 'clear_caches']
 
 #: the files :func:`build` writes (engine-derived, never distributed)
 BUILT_FILES = ('lexicon.tsv.gz', 'lts.json.gz', 'frontend_tables.json.gz')
@@ -127,6 +132,12 @@ CARRIER = ('The value is ', ' today.')
 LEXICON_WORDS = 20000          # words kept in lexicon.tsv.gz (most frequent first)
 EXTRA_WORDS = 40000            # further words captured only to train the letter-to-sound tree
 WORD_BATCH = 120               # words per engine render
+#: every word batch ends with this word and a period, so that none of its words stands before the period:
+#: there the engine reads 'ore.' as 'Oregon', 'sat.' as 'Saturday' and 'cont.' as 'continue', and after some
+#: words it reads the period as 'point'. (Not the 'today' of :data:`CARRIER`: a word the engine reads
+#: together with the end word is read again on its own, and there it must have another neighbour.)
+BATCH_END = 'again'
+_END = '\0end'                 # the key of the end word in a batch's readings (no word can be this)
 TOKEN_BATCH = 60               # number/letter tokens per engine render
 #: engine processes that run at once (each render is its own sapi4render process)
 DEFAULT_THREADS = min(8, max(2, (os.cpu_count() or 4) - 1))
@@ -592,34 +603,44 @@ class _Engine:
 
 def _run_batches(fn: Callable[[Sequence[str]], Dict[str, str]], batches: List[List[str]], threads: int,
                  pr: _Progress, what: str) -> Dict[str, str]:
-    """Run ``fn`` over ``batches`` in ``threads`` threads with progress and cancel."""
+    """Run ``fn`` over ``batches`` in ``threads`` threads with progress and cancel. The results are merged
+    in the order of ``batches``, whatever order the renders finish in, so the same words give the same
+    data (the letter-to-sound tree is trained in this order)."""
     out: Dict[str, str] = {}
     if not batches:
         pr.report(1.0, what)
         return out
     done = 0
     errors: List[BaseException] = []
+    results: Dict[int, Dict[str, str]] = {}
+    index: Dict[Any, int] = {}
     ex = ThreadPoolExecutor(max(1, int(threads)), thread_name_prefix='vf-setup')
+
+    def submit(i: int, b: List[str]) -> Any:
+        f = ex.submit(fn, b)
+        index[f] = i
+        return f
     try:
         pending = set()
-        it = iter(batches)
-        for b in it:
-            pending.add(ex.submit(fn, b))
+        it = iter(enumerate(batches))
+        for i, b in it:
+            pending.add(submit(i, b))
             if len(pending) >= max(1, int(threads)) * 2:
                 break
         while pending:
             finished, pending = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
             pr.check()
             for f in finished:
+                i = index.pop(f)
                 try:
-                    out.update(f.result())
+                    results[i] = f.result()
                 except EngineError as e:
                     errors.append(e)
                     log.warning('%s: one engine render failed: %s', what, e)
                 done += 1
                 nxt = next(it, None)
                 if nxt is not None:
-                    pending.add(ex.submit(fn, nxt))
+                    pending.add(submit(*nxt))
             if finished:
                 pr.report(done / len(batches), '%s (%d of %d engine renders)' % (what, done, len(batches)))
             if len(errors) > max(3, len(batches) // 10):
@@ -628,6 +649,8 @@ def _run_batches(fn: Callable[[Sequence[str]], Dict[str, str]], batches: List[Li
         ex.shutdown(wait=False, cancel_futures=True)
         raise
     ex.shutdown(wait=True)
+    for i in sorted(results):
+        out.update(results[i])
     return out
 
 
@@ -677,6 +700,57 @@ def capture_tokens(tokens: Sequence[str], sep: str = ', ', batch: int = TOKEN_BA
             out[t] = got
     pr.report(1.0, what)
     return {t: out[t] for t in toks if out.get(t)}
+
+
+def read_words(eng: Any, words: Sequence[str]) -> Dict[str, str]:
+    """One batch of words through the engine: ``{word: phones}`` for the words it read cleanly.
+
+    The batch ends with :data:`BATCH_END` and a period, so that none of the words stands before the period.
+    Left out, to be read again on their own (:func:`capture_words`): a word the engine gave no phones and the
+    word before it (the engine reads 'no one' as one word: 'no' gets the phones of both and 'one' none), a
+    word read as several words ('#'), and the last word when the end word got no phones of its own (read
+    together with it). ``eng`` needs ``records(text)``."""
+    toks = list(dict.fromkeys(w for w in words if w))
+    if not toks:
+        return {}
+    text, starts = _join(toks + [BATCH_END], ' ', '.')
+    starts[max(starts)] = _END                       # the end word (it may also be one of the words)
+    got = words_from_records(eng.records(text), starts)
+    bad = set()
+    for i, w in enumerate(toks):
+        p = got.get(w)
+        if not p:
+            bad.add(w)
+            if i:
+                bad.add(toks[i - 1])
+        elif '#' in p.split():
+            bad.add(w)
+    if not got.get(_END):
+        bad.add(toks[-1])
+    return {w: got[w] for w in toks if w not in bad}
+
+
+def capture_words(words: Sequence[str], threads: int = DEFAULT_THREADS, batch: int = WORD_BATCH,
+                  progress: Optional[ProgressFn] = None, cancel: Optional[CancelFn] = None,
+                  engine: Any = None) -> Dict[str, str]:
+    """The engine's phones for each word: read ``batch`` words at a time (:func:`read_words`), then the
+    words a batch did not read cleanly one by one, in the carrier sentence :data:`CARRIER`. Returns
+    ``{word: phones}`` in the order of ``words``; a word the engine gives no phones even on its own is left
+    out. The words of a batch whose render failed are read on their own too. ``engine`` needs
+    ``records(text)`` and ``single(token)`` (tests pass a fake)."""
+    eng = engine or _Engine()
+    pr = progress if isinstance(progress, _Progress) else _Progress(progress, cancel)
+    toks = list(dict.fromkeys(w for w in words if w))
+    batches = [toks[i:i + batch] for i in range(0, len(toks), max(1, int(batch)))]
+    got = _run_batches(lambda b: read_words(eng, b), batches, threads, _sub(pr, 0.0, 0.9), 'reading words')
+    again = [w for w in toks if not got.get(w)]
+    if again:
+        log.info('reading words: %d read again on their own (read together with a neighbour, as several words, '
+                 'or not at all)', len(again))
+        got.update(_run_batches(lambda b: {b[0]: eng.single(b[0]) or ''}, [[w] for w in again], threads,
+                                _sub(pr, 0.9, 1.0), 'reading words on their own'))
+    pr.report(1.0, 'reading words')
+    return {w: got[w] for w in toks if got.get(w)}
 
 
 def _title(tok: str) -> str:
@@ -818,7 +892,8 @@ def build(out_dir: Optional[str] = None, progress: Optional[ProgressFn] = None, 
       and how many more are read only to train the letter-to-sound tree (the rest of the
       vocabulary first, then :func:`extra_vocabulary`).
     * ``vocabulary``: ``[(word, count), ...]`` instead of :func:`harvest_vocabulary` (tests).
-    * ``engine``: an object with ``batch(tokens, sep, tail)`` and ``records(text)`` (tests).
+    * ``engine``: an object with ``batch(tokens, sep, tail)``, ``records(text)`` and ``single(token)``
+      (tests).
 
     Returns a report: ``{'out_dir', 'files': {name: bytes}, 'lexicon_words', 'lts_words',
     'lts_nodes', 'seconds', 'date', ...}``. Raises :class:`SetupCancelled` or
@@ -858,9 +933,7 @@ def build(out_dir: Optional[str] = None, progress: Optional[ProgressFn] = None, 
 
     # 2. word pronunciations
     pr.stage(0.08, 0.72, 'the engine reads %d words' % (len(lex_list) + len(extra_list)))
-    todo = lex_list + extra_list
-    batches = [todo[i:i + WORD_BATCH] for i in range(0, len(todo), WORD_BATCH)]
-    prons = _run_batches(lambda b: eng.batch(b, ' ', '.'), batches, threads, pr, 'reading words')
+    prons = capture_words(lex_list + extra_list, threads=threads, progress=pr, engine=eng)
     missing = [w for w in lex_list if w not in prons]
     if len(missing) > len(lex_list) // 20:
         raise EngineError('the engine did not read %d of %d words' % (len(missing), len(lex_list)))

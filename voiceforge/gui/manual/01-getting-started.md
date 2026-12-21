@@ -19,7 +19,7 @@ While the data is missing, the [Home](page:home) page shows a **One-time setup**
 
 What needs the data: the offline (python) speaking path, the lyrics of the [Sing](singing) page with *Pronunciations from: python*, the [Speech editor](speech-editor)'s offline mode and the guided sentences of [Adapt](adapting). Everything that uses the original engines works without it.
 
-On the command line the same step is `voiceforge setup` (`voiceforge setup --status` only reports what is there).
+On the command line the same step is `voiceforge setup` (`voiceforge setup --status` only reports what is there). If you built the data with VoiceForge 1.3.0 or earlier, build it again once with `voiceforge setup --force`: that setup misread a few words (for example "ore" as "Oregon" and "no" as "no one").
 
 ## Your first ten minutes
 

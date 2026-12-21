@@ -69,7 +69,9 @@ page (**One-time setup**, **Build now**). The offline `python` speaking path, si
 speech editor's offline mode and `adapt-script` need it; everything that runs the original engines
 works without it.
 
-`--status` only reports whether the data is there and can be built; `--force` rebuilds it.
+`--status` only reports whether the data is there and can be built; `--force` rebuilds it. Rebuild data
+made with VoiceForge 1.3.0 or earlier once: that setup misread a few words (for example "ore" as
+"Oregon" and "no" as "no one").
 `--threads N` runs N engine renders in parallel (default: CPU cores minus 1, 2 to 8). `--words N`
 words go into the lexicon, most frequent first (default 20000); `--extra-words N` more words only
 train the letter-to-sound rules (default 40000). `--out DIR` writes the files elsewhere (the offline

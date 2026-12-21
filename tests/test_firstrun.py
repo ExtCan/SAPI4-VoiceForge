@@ -6,10 +6,12 @@ import gzip
 import io
 import json
 import os
+import random
 import re
 import shutil
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -92,6 +94,64 @@ class MsEngine(FakeEngine):
     def phones(self, tok, text, index):
         if tok.lower() == 'ms.':
             return self.TITLE if (index == 0 and text.startswith('Ms. Smith')) else self.LIST
+        return super().phones(tok, text, index)
+
+
+def _words(text):
+    """The tokens of a text as FakeEngine.records sees them, without a final period."""
+    toks = [t[:-1] if t.endswith(',') else t for t in text.split()]
+    return [t.rstrip('.') for t in toks if t not in ('.', '')]
+
+
+class EndEngine(FakeEngine):
+    """Reads the end of a text like the real engine: a word right before the period as an abbreviation
+    ('ore.' is 'Oregon'), any other word there with the period read as 'point'."""
+    OREGON = 'AO1 R AH0 G AA0 N'
+
+    def phones(self, tok, text, index):
+        if tok == 'ore.':
+            return self.OREGON
+        if tok.endswith('.') and not re.search(r'[a-z]\.[a-z]', tok):
+            return fake_phones(tok[:-1]) + ' # P OY1 N T'
+        return super().phones(tok, text, index)
+
+
+class TogetherEngine(FakeEngine):
+    """Reads two neighbours as one word, like the real engine reads 'no one': the first gets the phones of
+    both, the second none. ``pairs``: the (first, second) words read together."""
+
+    def __init__(self, pairs=(('no', 'one'),), delay=0.0, **kw):
+        super().__init__(**kw)
+        self.pairs = set(pairs)
+        self.delay = delay
+
+    def records(self, text):
+        if self.delay:
+            time.sleep(random.random() * self.delay)
+        return super().records(text)
+
+    def phones(self, tok, text, index):
+        w = _words(text)
+        word = tok.rstrip('.')
+        nxt = w[index + 1] if index + 1 < len(w) else None
+        prev = w[index - 1] if index else None
+        if (word, nxt) in self.pairs:
+            return fake_phones(word) + ' ' + fake_phones(nxt)
+        if (prev, word) in self.pairs:
+            return ''
+        return super().phones(tok, text, index)
+
+
+class SeveralEngine(FakeEngine):
+    """Reads ``word`` as two words in a batch, as one word on its own (in the carrier sentence)."""
+
+    def __init__(self, word, **kw):
+        super().__init__(**kw)
+        self.word = word
+
+    def phones(self, tok, text, index):
+        if tok.rstrip('.') == self.word and not text.startswith(firstrun.CARRIER[0]):
+            return fake_phones(self.word) + ' # ZH'
         return super().phones(tok, text, index)
 
 
@@ -215,6 +275,68 @@ class TestCapture(unittest.TestCase):
         self.assertAlmostEqual(seen[-1], 1.0)
 
 
+class TestWords(unittest.TestCase):
+    """Reading words in batches: what the real engine does at a batch's end and between neighbours."""
+
+    def test_no_word_stands_before_the_period(self):
+        # regression: the last word of a batch stood before the period, and the engine read 'ore.' as
+        # 'Oregon' and the period after other words as 'point'
+        words = ['cat', 'dog', 'ore']
+        self.assertEqual(firstrun.capture_words(words, threads=1, engine=EndEngine()),
+                         {w: fake_phones(w) for w in words})
+        self.assertEqual(firstrun.capture_words(['cat', 'dog'], threads=1, engine=EndEngine()),
+                         {'cat': fake_phones('cat'), 'dog': fake_phones('dog')})
+
+    def test_words_read_together_are_read_again_alone(self):
+        # regression: the engine reads 'no one' as one word; 'no' got 'N OW1 W AH0 N' and 'one' was lost
+        words = ['cat', 'no', 'one', 'dog']
+        eng = TogetherEngine()
+        self.assertEqual(firstrun.read_words(eng, words), {'cat': fake_phones('cat'), 'dog': fake_phones('dog')})
+        calls = eng.calls
+        self.assertEqual(firstrun.capture_words(words, threads=2, engine=eng), {w: fake_phones(w) for w in words})
+        self.assertEqual(eng.calls - calls, 3)                     # one batch, then 'no' and 'one' on their own
+
+    def test_last_word_read_together_with_the_end_word(self):
+        words = ['cat', 'dog']
+        eng = TogetherEngine(pairs=[('dog', firstrun.BATCH_END)])
+        self.assertEqual(firstrun.read_words(eng, words), {'cat': fake_phones('cat')})
+        self.assertEqual(firstrun.capture_words(words, threads=1, engine=eng), {w: fake_phones(w) for w in words})
+
+    def test_end_word_may_be_one_of_the_words(self):
+        words = ['cat', firstrun.BATCH_END, 'dog']
+        self.assertEqual(firstrun.read_words(FakeEngine(), words), {w: fake_phones(w) for w in words})
+
+    def test_word_read_as_several_words_is_read_again_alone(self):
+        words = ['cat', 'dog', 'emu']
+        self.assertEqual(firstrun.capture_words(words, threads=2, engine=SeveralEngine('dog')),
+                         {w: fake_phones(w) for w in words})
+
+    def test_the_order_of_the_words_whatever_order_the_renders_finish_in(self):
+        words = ['w' + ''.join(random.Random(i).choice('aeioukmst') for _ in range(5)) + str(i) for i in range(90)]
+        words = [w.rstrip('0123456789') + 'x' * (i % 7) for i, w in enumerate(words)]
+        words = list(dict.fromkeys(words))
+        pairs = [(words[10], words[11]), (words[40], words[41])]
+        got = firstrun.capture_words(words, batch=6, threads=6, engine=TogetherEngine(pairs=pairs, delay=0.01))
+        self.assertEqual(list(got), words)
+        self.assertEqual(got, {w: fake_phones(w) for w in words})
+
+    def test_words_of_a_failed_render_are_read_alone(self):
+        # 'cat' fails in every text it is in, alone too; the other words of its batch are read on their own
+        words = ['dog', 'cat', 'emu', 'gnu', 'yak']
+        eng = FakeEngine(fail_text='cat')
+        self.assertEqual(firstrun.capture_words(words, batch=3, threads=2, engine=eng),
+                         {w: fake_phones(w) for w in words if w != 'cat'})
+
+    def test_progress_and_cancel(self):
+        seen = []
+        firstrun.capture_words(['cat', 'no', 'one', 'dog'] * 3, batch=2, threads=2, engine=TogetherEngine(),
+                               progress=lambda f, m=None: seen.append(f))
+        self.assertEqual(seen, sorted(seen))
+        self.assertAlmostEqual(seen[-1], 1.0)
+        with self.assertRaises(firstrun.SetupCancelled):
+            firstrun.capture_words(['cat', 'dog'], engine=FakeEngine(), cancel=lambda: True)
+
+
 class TestBuild(unittest.TestCase):
     # a made-up vocabulary: 'the', 'cat', 'may', then consonant-vowel-consonant(-vowel) words
     VOCAB = [(w, 1000 - i) for i, w in enumerate(
@@ -287,6 +409,24 @@ class TestBuild(unittest.TestCase):
         finally:
             firstrun.clear_caches()
 
+    def test_build_is_repeatable(self):
+        # regression: the words were kept in the order their renders finished, and the letter-to-sound
+        # tree came out a little different every time
+        def run(sub):
+            out = os.path.join(self.tmp, sub)
+            firstrun.build(out_dir=out, vocabulary=self.VOCAB, threads=4, lexicon_words=200, extra_words=50,
+                           engine=TogetherEngine(pairs=[('cat', 'may')], delay=0.005))
+            data = {}
+            for n in ('lexicon.tsv.gz', 'lts.json.gz'):
+                with gzip.open(os.path.join(out, n), 'rb') as f:
+                    data[n] = f.read()
+            return data
+        a, b = run('a'), run('b')
+        self.assertEqual(a, b)
+        lx = frontend.Lexicon.load(os.path.join(self.tmp, 'a', 'lexicon.tsv.gz'))
+        self.assertEqual(lx.entries['cat'], fake_phones('cat').split())     # read again on its own
+        self.assertEqual(lx.entries['may'], fake_phones('may').split())
+
     def test_skips_when_present_unless_forced(self):
         for n in firstrun.BUILT_FILES:
             open(os.path.join(self.tmp, n), 'wb').close()
@@ -308,7 +448,7 @@ class TestBuild(unittest.TestCase):
 
     def test_engine_failures_raise(self):
         with self.assertRaises(EngineError):
-            firstrun.build(out_dir=self.tmp, vocabulary=self.VOCAB, engine=FakeEngine(fail_text='the'),
+            firstrun.build(out_dir=self.tmp, vocabulary=self.VOCAB, engine=FakeEngine(fail_text=' '),
                            lexicon_words=200, threads=2)
         self.assertFalse(any(os.path.isfile(os.path.join(self.tmp, n)) for n in firstrun.BUILT_FILES))
 
@@ -405,6 +545,16 @@ class TestRealEngine(unittest.TestCase):
         got = eng.batch(['hello', 'world'], ' ', '.')
         self.assertEqual(set(got), {'hello', 'world'})
         self.assertTrue(all(got.values()))
+
+    def test_words_read_cleanly(self):
+        """Regression: 'ore' before the batch's period was read 'Oregon', and 'no' before 'one' got the phones
+        of 'no one' (and 'one' none)."""
+        words = ['will', 'string', 'no', 'one', 'use', 'ugly', 'keepends', 'ore']
+        got = firstrun.capture_words(words, threads=2)
+        self.assertEqual(got.get('ore'), 'AO1 R')
+        self.assertEqual(got.get('no'), 'N OW1')
+        self.assertEqual(got.get('one'), 'W AH1 N')
+        self.assertEqual(list(got), words)
 
 
 if __name__ == '__main__':

@@ -6,6 +6,18 @@ All notable changes to VoiceForge are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+* **The one-time setup no longer misreads words.** It gives the Microsoft engine its words in groups
+  of 120, and the last word of each group stood right before a period: the engine read "ore." as
+  "Oregon", "sat." as "Saturday" and "cont." as "continue", and after some words it read the period
+  as "point" ("postpone point"). The engine also reads a few neighbours as one word: "no" got the
+  sounds of "no one", and "one" was left out. Each group now ends with a word of its own, and a word
+  read together with its neighbour, or as several words, is read again on its own; so are the words
+  of a group whose render failed, instead of being lost. Two builds now give the same
+  letter-to-sound rules, which used to come out a little different every time. **Data built with
+  1.3.0 or earlier keeps the old mistakes:** rebuild it once with `py -m voiceforge setup --force`.
+
 ## [1.3.0] - 2026-12-20
 
 The voices sing in FL Studio, with a plugin. A new voice engine, the Wave Synth, also live in MS
