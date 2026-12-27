@@ -6,7 +6,9 @@ the engine comparison at the end runs live when the engine is available (VOICEFO
 Run: ``py -X utf8 -m unittest tests.test_ms_frontend -v``
 """
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 
 from voiceforge.ms import frontend as F
@@ -76,6 +78,50 @@ class TestRobustness(unittest.TestCase):
     def test_word_dict_roundtrip(self):
         w = F.text_to_phones('hello')[0]
         self.assertEqual(F.Word.from_dict(w.to_dict()), w)
+
+
+class TestWordForms(unittest.TestCase):
+    """The word-form step (-s, -ed, -ing, -er, -est, -ly, -ness of a lexicon word) and the engine's habits."""
+
+    LEX = F.Lexicon({'plate': 'P L EY1 T'.split(), 'plat': 'P L AE1 T'.split(), 'hop': 'HH AA1 P'.split(),
+                     'hope': 'HH OW1 P'.split(), 'plan': 'P L AE1 N'.split(), 'plane': 'P L EY1 N'.split(),
+                     'wander': 'W AA1 N D ER0'.split(), 'handle': 'HH AE1 N D AH0 L'.split(),
+                     'simple': 'S IH1 M P AH0 L'.split(), 'real': 'R IY1 L'.split(),
+                     'gentle': 'JH EH1 N T AH0 L'.split(), 'kind': 'K AY1 N D'.split(), 'box': 'B AA1 K S'.split(),
+                     'walk': 'W AO1 K'.split(), 'city': 'S IH1 T IY0'.split(), 'dog': 'D AO1 G'.split()})
+
+    def form(self, w):
+        return ' '.join(F._morph(w, self.LEX) or ['-'])
+
+    def test_word_forms(self):
+        for w, want in (('plates', 'P L EY1 T S'),             # 'plate' + s, not 'plat' + es
+                        ('boxes', 'B AA1 K S IH0 Z'), ('cities', 'S IH1 T IY0 Z'), ('dogs', 'D AO1 G Z'),
+                        ('hoped', 'HH OW1 P T'), ('hoping', 'HH OW1 P IH0 NG'),    # 'hope', not 'hop'
+                        ('hopped', 'HH AA1 P T'), ('planed', 'P L EY1 N D'), ('walked', 'W AO1 K T'),
+                        ('wandering', 'W AA1 N D AH0 R IH0 NG'), ('wanderer', 'W AA1 N D AH0 R ER0'),
+                        ('handling', 'HH AE1 N D L IH0 NG'), ('handler', 'HH AE1 N D L ER0'),
+                        ('simplest', 'S IH1 M P L AH0 S T'),
+                        ('really', 'R IY1 L IY0'), ('gently', 'JH EH1 N T L IY0'), ('simply', 'S IH1 M P L IY0'),
+                        ('kindly', 'K AY1 N D L IY0'), ('kindness', 'K AY1 N D N IH0 S'),
+                        ('kinder', 'K AY1 N D ER0'), ('kindest', 'K AY1 N D AH0 S T')):
+            self.assertEqual(self.form(w), want, w)
+        self.assertEqual(self.form('zzzing'), '-')
+        self.assertEqual(F._word_phones('handling', self.LEX, None), (['HH AE1 N D L IH0 NG'.split()], 'morph'))
+
+    def test_unranked_words(self):
+        tmp = tempfile.mkdtemp(prefix='vf_frontend_')
+        try:
+            path = os.path.join(tmp, 'lexicon.tsv')
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('; comment\nthe\tDH AH0\ncat\tK AE1 T\n%s: dictionary words\nzest\tZ EH1 S T\n'
+                        'cat\tK AA1 T\n' % F.UNRANKED_MARK)
+            lx = F.Lexicon.load(path)
+            self.assertEqual(lx.get('zest'), ['Z', 'EH1', 'S', 'T'])
+            self.assertEqual(lx.get('cat'), ['K', 'AE1', 'T'])             # the first entry wins
+            self.assertEqual(lx.rank, {'the': 0, 'cat': 1})
+            self.assertEqual(len(lx), 3)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 @needs_frontend_data

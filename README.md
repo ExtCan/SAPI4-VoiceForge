@@ -206,9 +206,12 @@ py -m voiceforge setup
 Run it from the `VoiceForge-1.3.0` folder (or from your clone). VoiceForge's offline speaking
 path, the singing lyrics aligner and the speech editor's offline mode need to know how the Microsoft
 engine pronounces English words. That data is not distributed: this step builds it in a few minutes
-**from your own Microsoft engine** (`voiceforge setup --status` shows what is there). It reads about
-55,000 words through the engine: up to 20,000 of the most frequent become the lexicon, and all of
-them train the letter-to-sound rules for unknown words.
+**from your own Microsoft engine** (`voiceforge setup --status` shows what is there). It lets the
+engine read about 100,000 words: the 20,000 most frequent words of the text on your computer and the
+everyday words of an English spelling dictionary that another program installed (Adobe Acrobat or
+Reader, Firefox, Thunderbird or LibreOffice; 40,000 to 50,000 more) become the lexicon, and all of them
+train the letter-to-sound rules for unknown words. Without such a dictionary the lexicon has only
+the first 20,000.
 
 You can also start the program first (step 3): while the data is missing, its Home page shows a
 **One-time setup** box, and **Build now** does the same.

@@ -245,6 +245,113 @@ class TestVocabulary(unittest.TestCase):
         self.assertGreaterEqual(n, 1, 'the standard library sources were not found')
 
 
+class TestDictionaries(unittest.TestCase):
+    """The English spelling dictionaries of other programs: everyday words for the lexicon."""
+
+    ADOBE = ('Common Files/Adobe/Acrobat/DC/Linguistics/Providers/Plugins2/AdobeHunspellPlugin/'
+             'Dictionaries')
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='vf_firstrun_')
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write(self, rel, text):
+        path = os.path.join(self.tmp, *rel.split('/'))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'wb') as f:
+            f.write(text.encode('latin-1'))
+        return path
+
+    def test_read_dictionary(self):
+        path = self.write('en_US.dic', "12\ncat/SM\nrun/ZGS\nParis/M\nNASA\ncan't\nmp3\nrhythm/S\nhmm\nna\xefve/Y\n"
+                                       "b/M\na\ncat/S\n" + 'x' * 30 + 'a\nzebra\tst:zebra\n')
+        self.assertEqual(firstrun.read_dictionary(path), ['cat', 'run', 'rhythm', 'a', 'zebra'])
+        with self.assertRaises(OSError):
+            firstrun.read_dictionary(os.path.join(self.tmp, 'missing.dic'))
+
+    def test_find_dictionaries(self):
+        pf, pf86 = os.path.join(self.tmp, 'pf'), os.path.join(self.tmp, 'pf86')
+        a_gb = self.write('pf/%s/en_GB/en_GB.dic' % self.ADOBE, '1\ncolour\n')
+        a_us = self.write('pf/%s/en_US/en_US.dic' % self.ADOBE, '1\ncolor\n')
+        self.write('pf/%s/en_US/hyph_en_US.dic' % self.ADOBE, 'ISO8859-1\n.a4\n')    # hyphenation patterns
+        self.write('pf/%s/de_DE/de_DE.dic' % self.ADOBE, '1\nhaus\n')                # not English
+        ff = self.write('pf86/Mozilla Firefox/dictionaries/en-US.dic', '1\ncolor\n')
+        lo = self.write('pf/LibreOffice/share/extensions/dict-en/en_AU.dic', '1\ncolour\n')
+        self.write('pf/LibreOffice/share/extensions/dict-en/th_en_US_v2.dic', 'UTF-8\n')  # a thesaurus
+        got = firstrun.find_dictionaries([pf, pf86, pf, os.path.join(self.tmp, 'missing'), None])
+        self.assertEqual(got, [a_us, ff, a_gb, lo])                   # American English first, each once
+        self.assertEqual(firstrun.find_dictionaries([os.path.join(self.tmp, 'missing')]), [])
+
+    def build(self, sub, **kw):
+        kw.setdefault('vocabulary', TestBuild.VOCAB)
+        kw.setdefault('extra_words', 50)
+        return firstrun.build(out_dir=os.path.join(self.tmp, sub), engine=FakeEngine(), threads=2,
+                              lexicon_words=200, **kw)
+
+    def test_build_with_dictionaries(self):
+        a = self.write('a/en_US.dic', '5\nthe/S\nzap/S\nzip\nZurich\nzoom/S\n')
+        b = self.write('b/en_GB.dic', '2\nzip\nzest\n')
+        with self.assertLogs(firstrun.log, 'WARNING') as logs:
+            rep = self.build('out', dictionaries=[a, os.path.join(self.tmp, 'missing.dic'), b])
+        self.assertIn('missing.dic', logs.output[0])                 # a file it cannot read is left out
+        self.assertEqual(rep['dictionary_words'], 4)                  # 'the' is in the lexicon already, 'zip' twice
+        self.assertEqual(rep['dictionaries'], [{'file': os.path.abspath(a), 'words': 4},
+                                               {'file': os.path.abspath(b), 'words': 2}])
+        self.assertEqual(rep['lexicon_words'], 200)
+        self.assertEqual(rep['lts_words'], 254)                       # they train the letter-to-sound rules too
+        path = os.path.join(self.tmp, 'out', 'lexicon.tsv.gz')
+        lx = frontend.Lexicon.load(path)
+        self.assertEqual(len(lx), 204)
+        self.assertEqual(lx.get('zest'), fake_phones('zest').split())
+        self.assertEqual(len(lx.rank), 200)                           # the dictionary words have no rank
+        self.assertNotIn('zap', lx.rank)
+        self.assertEqual(lx.rank['the'], 0)
+        with gzip.open(path, 'rt', encoding='utf-8') as f:
+            lines = f.read().splitlines()
+        mark = [i for i, line in enumerate(lines) if line.startswith(frontend.UNRANKED_MARK)]
+        self.assertEqual(len(mark), 1)
+        self.assertEqual([line.split('\t')[0] for line in lines[mark[0] + 1:]], ['zap', 'zip', 'zoom', 'zest'])
+        # at most dictionary_words of them, in the order of the dictionaries
+        rep = self.build('cap', dictionaries=[a, b], dictionary_words=2)
+        self.assertEqual(rep['dictionary_words'], 2)
+        lx = frontend.Lexicon.load(os.path.join(self.tmp, 'cap', 'lexicon.tsv.gz'))
+        self.assertIn('zip', lx)
+        self.assertNotIn('zest', lx)
+        # none: no mark, the same lexicon as before there were dictionaries
+        rep = self.build('none', dictionaries=[])
+        self.assertEqual((rep['dictionary_words'], rep['dictionaries']), (0, []))
+        with gzip.open(os.path.join(self.tmp, 'none', 'lexicon.tsv.gz'), 'rt', encoding='utf-8') as f:
+            self.assertNotIn(frontend.UNRANKED_MARK, f.read())
+
+    def test_dictionary_words_leave_the_extra_words(self):
+        # a dictionary word that would have been one of the extra words is read once, for the lexicon
+        extra = TestBuild.VOCAB[200][0]
+        d = self.write('en_US.dic', '1\n%s\n' % extra)
+        rep = self.build('out', dictionaries=[d], extra_words=500)
+        plain = self.build('plain', dictionaries=[], extra_words=500)
+        self.assertEqual(rep['dictionary_words'], 1)
+        self.assertEqual(rep['extra_words'], plain['extra_words'] - 1)
+        self.assertEqual(rep['lts_words'], plain['lts_words'])
+        self.assertIn(extra, frontend.Lexicon.load(os.path.join(self.tmp, 'out', 'lexicon.tsv.gz')))
+
+    def test_which_dictionaries_a_build_reads(self):
+        d = self.write('en_US.dic', '1\nzap\n')
+        # a given vocabulary (tests): none of this computer's
+        with mock.patch.object(firstrun, 'find_dictionaries', side_effect=AssertionError('searched')):
+            rep = self.build('given')
+        self.assertEqual(rep['dictionary_words'], 0)
+        # the vocabulary of this computer: the dictionaries found on it
+        with mock.patch.object(firstrun, 'harvest_vocabulary', return_value=TestBuild.VOCAB), \
+                mock.patch.object(firstrun, 'windows_words', return_value=[]), \
+                mock.patch.object(firstrun, 'find_dictionaries', return_value=[d]) as found:
+            rep = self.build('found', vocabulary=None)
+        self.assertTrue(found.called)
+        self.assertEqual(rep['dictionary_words'], 1)
+        self.assertEqual(rep['dictionaries'], [{'file': os.path.abspath(d), 'words': 1}])
+
+
 class TestCapture(unittest.TestCase):
     def test_capture_tokens(self):
         eng = FakeEngine()
@@ -518,6 +625,34 @@ class TestCli(unittest.TestCase):
                 self.assertIn('no engine (test)', err.getvalue())
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_dictionary_options(self):
+        rep = {'seconds': 1.0, 'lexicon_words': 10, 'dictionary_words': 5, 'lts_words': 15, 'lts_nodes': 3,
+               'out_dir': 'x'}
+        with mock.patch.object(firstrun, 'build', return_value=rep) as b, \
+                contextlib.redirect_stderr(io.StringIO()):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(cli_setup.main(['--force', '--dictionary', 'a.dic', '--dictionary', 'b.dic']), 0)
+            self.assertEqual(b.call_args.kwargs['dictionaries'], ['a.dic', 'b.dic'])
+            self.assertIn('15 words in the lexicon (5 of them from the spelling dictionary)', out.getvalue())
+            with contextlib.redirect_stdout(io.StringIO()):
+                cli_setup.main(['--force', '--no-dictionary'])
+            self.assertEqual(b.call_args.kwargs['dictionaries'], [])
+            with contextlib.redirect_stdout(io.StringIO()):
+                cli_setup.main(['--force'])
+            self.assertNotIn('dictionaries', b.call_args.kwargs)        # the setup finds them itself
+
+    def test_status_names_the_dictionaries(self):
+        out = io.StringIO()
+        with mock.patch.object(firstrun, 'find_dictionaries', return_value=['X:/en_US.dic']), \
+                contextlib.redirect_stdout(out):
+            cli_setup.main(['--status'])
+        self.assertIn('spelling dictionaries: X:/en_US.dic', out.getvalue())
+        out = io.StringIO()
+        with mock.patch.object(firstrun, 'find_dictionaries', return_value=[]), contextlib.redirect_stdout(out):
+            cli_setup.main(['--status'])
+        self.assertIn('spelling dictionaries: none found', out.getvalue())
 
 
 @unittest.skipIf(FAST, 'engine test (VOICEFORGE_FAST=1)')

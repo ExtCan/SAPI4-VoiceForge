@@ -39,9 +39,15 @@ def _add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument('--threads', type=int, default=None, metavar='N',
                    help='engine renders in parallel (default: the number of CPU cores minus 1, 2 to 8)')
     p.add_argument('--words', type=int, default=None, metavar='N',
-                   help='words in the lexicon, most frequent first (default 20000)')
+                   help='words of the text on this computer in the lexicon, most frequent first (default 20000; '
+                        'the words of the spelling dictionaries come on top)')
     p.add_argument('--extra-words', type=int, default=None, metavar='N',
                    help='further words read only to train the letter-to-sound rules (default 40000)')
+    p.add_argument('--dictionary', action='append', metavar='FILE',
+                   help='an English spelling dictionary (hunspell .dic) whose everyday words go into the lexicon too, '
+                        'instead of the ones found in the program folders (Adobe Acrobat and Reader, Firefox, '
+                        'Thunderbird, LibreOffice); may be given more than once')
+    p.add_argument('--no-dictionary', action='store_true', help='use no spelling dictionary')
     p.add_argument('--json', action='store_true', help='print a JSON report')
 
 
@@ -99,6 +105,9 @@ def cmd_setup(args) -> int:
                 print('  %-26s %s' % (n, 'present' if n in st.present else 'missing'))
             for n in firstrun.SHIPPED_FILES:
                 print('  %-26s %s' % (n, 'missing (reinstall VoiceForge)' if n in st.shipped_missing else 'present'))
+            dics = firstrun.find_dictionaries()
+            print('  spelling dictionaries: %s' % ('; '.join(dics) if dics else 'none found (the lexicon gets '
+                                                  'the words of the text on this computer only)'))
         return 0 if st.ready else EXIT_MISSING
     if st.ready and not getattr(args, 'force', False) and not getattr(args, 'out', None):
         if as_json:
@@ -111,6 +120,10 @@ def cmd_setup(args) -> int:
         kw['lexicon_words'] = int(args.words)
     if getattr(args, 'extra_words', None) is not None:
         kw['extra_words'] = max(0, int(args.extra_words))
+    if getattr(args, 'no_dictionary', False):
+        kw['dictionaries'] = []
+    elif getattr(args, 'dictionary', None):
+        kw['dictionaries'] = list(args.dictionary)
     if not quiet and not as_json:
         print('Building the offline pronunciation data from your Microsoft engine (a few minutes)...',
               file=sys.stderr, flush=True)
@@ -122,9 +135,11 @@ def cmd_setup(args) -> int:
     if as_json:
         print(json.dumps(rep, indent=1))
     elif not quiet:
-        print('Done in %.0f s: %d words in the lexicon, letter-to-sound rules from %d words (%d nodes), '
-              'written to %s' % (rep.get('seconds', 0), rep.get('lexicon_words', 0), rep.get('lts_words', 0),
-                                 rep.get('lts_nodes', 0), rep.get('out_dir')))
+        dw = rep.get('dictionary_words', 0)
+        print('Done in %.0f s: %d words in the lexicon%s, letter-to-sound rules from %d words (%d nodes), '
+              'written to %s' % (rep.get('seconds', 0), rep.get('lexicon_words', 0) + dw,
+                                 ' (%d of them from the spelling dictionary)' % dw if dw else '',
+                                 rep.get('lts_words', 0), rep.get('lts_nodes', 0), rep.get('out_dir')))
     return 0
 
 

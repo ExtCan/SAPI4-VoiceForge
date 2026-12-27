@@ -6,6 +6,27 @@ All notable changes to VoiceForge are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+* **The offline pronunciations know everyday words.** The one-time setup took its words from text
+  on your computer that is mostly technical (Python's documentation, VoiceForge's own), so everyday
+  words like "pond", "kettle" or "ocean" were left to the letter-to-sound rules, which got about a
+  third of them wrong. The setup now also reads the English spelling dictionaries that other
+  programs installed (Adobe Acrobat and Reader, Firefox, Thunderbird, LibreOffice), lets the engine
+  read their words and keeps them in the lexicon: about 68,000 words instead of 20,000. Of 582
+  everyday words, 581 are now read exactly like the engine (391 before), and of 241 of their plural
+  and other forms, 238 (180 before). The setup takes about 3.5 minutes instead of 2. Without such a
+  dictionary it builds the data as before. `voiceforge setup --status` names the dictionaries it
+  finds, `--dictionary FILE` uses another one and `--no-dictionary` none. Nothing of the
+  dictionaries is copied, and the data stays on your computer as before; rebuild it once with
+  `py -m voiceforge setup --force`.
+* **Word forms sound more like the engine.** A word that is not in the lexicon but whose stem is
+  ("plates", "hoped", "wandering", "handling", "gently", "kindness") is now built the way the engine
+  says it: "-ness" is "nis", "-ly" after an L adds only "ee", the "-le" of "handle" and the "-er" of
+  "wander" join the next syllable, a short stem prefers its "e" ("hoped" is "hope" + "d", not "hop"),
+  and a plain "-s" comes before "-es" ("plates" is not "plat" + "es"). Of 14,000 such words, 86 % are
+  now read exactly like the engine (69 % before).
+
 ### Fixed
 
 * **The one-time setup no longer misreads words.** It gives the Microsoft engine its words in groups

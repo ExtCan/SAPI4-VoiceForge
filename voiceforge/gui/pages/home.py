@@ -251,8 +251,11 @@ class HomePage(Page):
             show = getattr(self.app, '_show_engines', None)
             if callable(show):
                 show()
+            words = rep.get('lexicon_words')
+            if isinstance(words, int):
+                words += int(rep.get('dictionary_words', 0) or 0)
             self.app.set_status('Offline pronunciation data built in %.0f s: %s words.'
-                                % (float(rep.get('seconds', 0) or 0), rep.get('lexicon_words', '?')))
+                                % (float(rep.get('seconds', 0) or 0), '?' if words is None else words))
 
         def failed(job) -> None:
             from ... import firstrun

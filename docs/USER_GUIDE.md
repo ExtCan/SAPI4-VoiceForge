@@ -59,7 +59,8 @@ traceback), `2` usage error (unknown option, missing argument), `130` interrupte
 ### `setup` - first run: build the offline pronunciation data
 
 ```
-voiceforge setup [--status] [--force] [--out DIR] [--threads N] [--words N] [--extra-words N] [--json]
+voiceforge setup [--status] [--force] [--out DIR] [--threads N] [--words N] [--extra-words N]
+                 [--dictionary FILE] [--no-dictionary] [--json]
 ```
 Builds the offline pronunciation data (`lexicon.tsv.gz`, `lts.json.gz` and `frontend_tables.json.gz`
 in `voiceforge\ms\data`: how the Microsoft engine reads English words, numbers and abbreviations)
@@ -69,13 +70,24 @@ page (**One-time setup**, **Build now**). The offline `python` speaking path, si
 speech editor's offline mode and `adapt-script` need it; everything that runs the original engines
 works without it.
 
+The words come from text already on your computer (the Python documentation, VoiceForge's own
+documentation, the voice installers and Windows' English message text), which is mostly technical.
+So the setup also reads the English spelling dictionaries that other programs installed (Adobe
+Acrobat and Reader, Firefox, Thunderbird, LibreOffice: hunspell `.dic` files in their program
+folders) and lets the engine read their everyday words, which go into the lexicon too. `--status`
+names the dictionaries it finds. Without one the setup still works, with fewer words in the
+lexicon: unknown words are then left to the letter-to-sound rules, which get many everyday words
+wrong.
+
 `--status` only reports whether the data is there and can be built; `--force` rebuilds it. Rebuild data
 made with VoiceForge 1.3.0 or earlier once: that setup misread a few words (for example "ore" as
-"Oregon" and "no" as "no one").
+"Oregon" and "no" as "no one") and did not use the spelling dictionaries.
 `--threads N` runs N engine renders in parallel (default: CPU cores minus 1, 2 to 8). `--words N`
-words go into the lexicon, most frequent first (default 20000); `--extra-words N` more words only
-train the letter-to-sound rules (default 40000). `--out DIR` writes the files elsewhere (the offline
-front end reads only `voiceforge\ms\data`).
+most frequent words of that text go into the lexicon (default 20000); `--extra-words N` more words
+only train the letter-to-sound rules (default 40000). `--dictionary FILE` uses that spelling
+dictionary instead of the ones found (give it more than once for several); `--no-dictionary` uses
+none. `--out DIR` writes the files elsewhere (the offline front end reads only
+`voiceforge\ms\data`).
 
 ### `unpack` - unpack the pack installers
 

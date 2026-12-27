@@ -19,9 +19,13 @@ computer from the user's own copy of the engine, and never distributed (docs/LEG
 1. collect a vocabulary from text already on this computer: the Python standard library's
    documentation strings and comments, VoiceForge's own documentation, the text files of the
    unpacked voice installers and the word strings inside msttssyn.dll. The most frequent
-   :data:`LEXICON_WORDS` go into the lexicon. Up to :data:`EXTRA_WORDS` more train only the
-   letter-to-sound tree: the rest of that vocabulary, the English words of Windows' own message text
-   and the regular inflections (-s, -ed, -ing) of all of them (:func:`extra_vocabulary`);
+   :data:`LEXICON_WORDS` go into the lexicon. That text is mostly technical, so the everyday words of
+   the English spelling dictionaries that other programs installed (Adobe Acrobat and Reader, Firefox,
+   Thunderbird, LibreOffice; :func:`find_dictionaries`) go into the lexicon too, after the line
+   :data:`voiceforge.ms.frontend.UNRANKED_MARK`: they have no frequency rank. Up to :data:`EXTRA_WORDS`
+   more train only the letter-to-sound tree: the rest of that vocabulary, the English words of
+   Windows' own message text and the regular inflections (-s, -ed, -ing) of all of them
+   (:func:`extra_vocabulary`);
 2. let the engine read those words in batches (``sapi4render --dump-segments`` with stock Sam; the
    front-end records are the same for every Microsoft voice) and keep the phones of each word. Each batch
    ends with a word of its own (:data:`BATCH_END`), because the engine reads a word that stands before the
@@ -34,8 +38,9 @@ computer from the user's own copy of the engine, and never distributed (docs/LEG
 4. train the letter-to-sound tree;
 5. write the three files (atomically) and clear the front end's caches.
 
-It takes a few minutes (2.5 minutes for about 55,000 words with 8 engine processes on a busy
-20-core PC; :data:`DEFAULT_THREADS` uses one process per core but one, 2 to 8) and needs Windows,
+It takes a few minutes (3.5 minutes for about 100,000 words, 68,000 of them for the lexicon, with 8
+engine processes on a 20-core PC; 2 minutes for 57,000 words without a spelling dictionary;
+:data:`DEFAULT_THREADS` uses one process per core but one, 2 to 8) and needs Windows,
 ``tools/sapi4render`` and the Microsoft engine (installed, or inside the unpacked MS Agent voice
 installers).
 
@@ -59,6 +64,7 @@ from __future__ import annotations
 
 import ast
 import collections
+import glob
 import gzip
 import io
 import json
@@ -82,6 +88,7 @@ log = logging.getLogger('voiceforge.firstrun')
 
 __all__ = ['BUILT_FILES', 'SHIPPED_FILES', 'MARKER', 'SetupCancelled', 'SetupStatus', 'data_dir', 'status',
            'needed', 'can_build', 'build', 'harvest_vocabulary', 'extra_vocabulary', 'windows_words', 'inflections',
+           'find_dictionaries', 'read_dictionary', 'DICTIONARY_WORDS', 'DICTIONARY_PATTERNS',
            'words_from_records', 'read_words', 'capture_words', 'capture_tokens', 'capture_titles', 'ordinal_token',
            'ABBREVIATIONS', 'NAME_TITLES', 'SPECIAL_WORDS', 'MONTHS', 'CARRIER', 'TITLE_CARRIER', 'BATCH_END',
            'MISSING_HINT', 'clear_caches']
@@ -131,6 +138,18 @@ CARRIER = ('The value is ', ' today.')
 
 LEXICON_WORDS = 20000          # words kept in lexicon.tsv.gz (most frequent first)
 EXTRA_WORDS = 40000            # further words captured only to train the letter-to-sound tree
+DICTIONARY_WORDS = 80000       # at most this many words of the spelling dictionaries (lexicon, without a rank)
+#: where other programs keep English spelling dictionaries (hunspell ``.dic`` files), below each program folder:
+#: Adobe Acrobat and Reader, Firefox, Thunderbird, LibreOffice and OpenOffice
+DICTIONARY_PATTERNS = (
+    os.path.join('Common Files', 'Adobe', 'Acrobat', '*', 'Linguistics', 'Providers', 'Plugins2',
+                 'AdobeHunspellPlugin', 'Dictionaries', 'en_*', 'en_*.dic'),
+    os.path.join('Mozilla Firefox', 'dictionaries', 'en-*.dic'),
+    os.path.join('Mozilla Thunderbird', 'dictionaries', 'en-*.dic'),
+    os.path.join('LibreOffice*', 'share', 'extensions', 'dict-en', 'en_*.dic'),
+    os.path.join('OpenOffice*', 'share', 'extensions', 'dict-en', 'en_*.dic'),
+)
+_DIC_NAME = re.compile(r'en[_-][a-z]{2}\.dic', re.I)
 WORD_BATCH = 120               # words per engine render
 #: every word batch ends with this word and a period, so that none of its words stands before the period:
 #: there the engine reads 'ore.' as 'Oregon', 'sat.' as 'Saturday' and 'cont.' as 'continue', and after some
@@ -534,6 +553,45 @@ def extra_vocabulary(words: Sequence[str], include_windows: bool = True) -> List
     return win + [w for w in inflections(list(words) + win) if w not in have]
 
 
+def find_dictionaries(program_dirs: Optional[Sequence[str]] = None) -> List[str]:
+    """The English spelling dictionaries (hunspell ``.dic`` files) that other programs installed on this
+    computer (:data:`DICTIONARY_PATTERNS` below the program folders ``%ProgramFiles%``,
+    ``%ProgramW6432%`` and ``%ProgramFiles(x86)%``, or below ``program_dirs``), American English first.
+    Only program folders are searched, never the user's own folders. An empty list when there are none."""
+    if program_dirs is None:
+        program_dirs = [os.environ.get(k) for k in ('ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)')]
+    seen, out = set(), []
+    for root in program_dirs:
+        if not root or not os.path.isdir(root):
+            continue
+        for pat in DICTIONARY_PATTERNS:
+            for path in sorted(glob.glob(os.path.join(glob.escape(root), pat))):
+                key = os.path.normcase(os.path.realpath(path))
+                if key in seen or not _DIC_NAME.fullmatch(os.path.basename(path)) or not os.path.isfile(path):
+                    continue
+                seen.add(key)
+                out.append(path)
+    # the engine speaks American English: its dictionaries first, the others after them in the order found
+    return sorted(out, key=lambda q: not os.path.basename(q).lower().replace('-', '_').startswith('en_us'))
+
+
+def read_dictionary(path: str) -> List[str]:
+    """The plain lower-case words of a hunspell ``.dic`` file, in its order: each line's word without its
+    affix flags. Names, words with capitals, digits, apostrophes or accents, words without a vowel,
+    single letters other than 'a' and 'i' (the engine reads those as letter names) and words longer than
+    :data:`voiceforge.ms.frontend.MAX_WORD_LETTERS` are left out. Raises :class:`OSError` when the file
+    cannot be read."""
+    from .ms.frontend import MAX_WORD_LETTERS
+    with open(path, 'rb') as f:
+        text = f.read().decode('latin-1')            # ISO 8859-1 or UTF-8: the plain a-z words read the same
+    out = []
+    for line in text.splitlines():
+        tok = line.split('/', 1)[0].split()
+        if tok and re.fullmatch('[a-z]+', tok[0]) and (2 <= len(tok[0]) <= MAX_WORD_LETTERS or tok[0] in ('a', 'i')):
+            out.append(tok[0])
+    return _speakable(dict.fromkeys(out))
+
+
 # =============================================================================================
 # 2./3. engine captures
 # =============================================================================================
@@ -880,7 +938,8 @@ def _writable(d: str) -> bool:
 def build(out_dir: Optional[str] = None, progress: Optional[ProgressFn] = None, cancel: Optional[CancelFn] = None,
           lexicon_words: int = LEXICON_WORDS, extra_words: int = EXTRA_WORDS, threads: int = DEFAULT_THREADS,
           force: bool = False, vocabulary: Optional[Sequence[Tuple[str, int]]] = None,
-          engine: Any = None) -> dict:
+          engine: Any = None, dictionaries: Optional[Sequence[str]] = None,
+          dictionary_words: int = DICTIONARY_WORDS) -> dict:
     """Build ``lexicon.tsv.gz``, ``lts.json.gz`` and ``frontend_tables.json.gz`` from the user's engine.
 
     * ``out_dir``: where to write (default :func:`data_dir`, the folder the front end reads). The
@@ -892,11 +951,15 @@ def build(out_dir: Optional[str] = None, progress: Optional[ProgressFn] = None, 
       and how many more are read only to train the letter-to-sound tree (the rest of the
       vocabulary first, then :func:`extra_vocabulary`).
     * ``vocabulary``: ``[(word, count), ...]`` instead of :func:`harvest_vocabulary` (tests).
+    * ``dictionaries``: English spelling dictionaries (:func:`read_dictionary`) whose words, at most
+      ``dictionary_words`` of them, go into the lexicon after the ranked words and train the
+      letter-to-sound tree. ``None``: the ones :func:`find_dictionaries` finds (none for a given
+      ``vocabulary``); ``[]``: none.
     * ``engine``: an object with ``batch(tokens, sep, tail)``, ``records(text)`` and ``single(token)``
       (tests).
 
-    Returns a report: ``{'out_dir', 'files': {name: bytes}, 'lexicon_words', 'lts_words',
-    'lts_nodes', 'seconds', 'date', ...}``. Raises :class:`SetupCancelled` or
+    Returns a report: ``{'out_dir', 'files': {name: bytes}, 'lexicon_words', 'dictionary_words',
+    'dictionaries', 'lts_words', 'lts_nodes', 'seconds', 'date', ...}``. Raises :class:`SetupCancelled` or
     :class:`voiceforge.errors.EngineError`."""
     t0 = time.time()
     out = os.path.abspath(out_dir or data_dir())
@@ -922,18 +985,38 @@ def build(out_dir: Optional[str] = None, progress: Optional[ProgressFn] = None, 
     lex_list = speak[:max(0, int(lexicon_words))]
     if not lex_list:
         raise VoiceForgeError('no words were found to build the lexicon from')
+    # everyday words: that text is mostly technical, so the words of the English spelling dictionaries of
+    # other programs go into the lexicon too, without a rank (a given vocabulary gets none unless given)
+    if dictionaries is None:
+        dictionaries = find_dictionaries() if vocabulary is None else []
+    have = set(lex_list)
+    dict_list: List[str] = []
+    dict_files: List[Dict[str, Any]] = []
+    for path in dictionaries:
+        try:
+            got = read_dictionary(path)
+        except OSError as e:
+            log.warning('cannot read the spelling dictionary %s: %s', path, e)
+            continue
+        new = [w for w in got if w not in have]
+        have.update(new)
+        dict_list += new
+        dict_files.append({'file': os.path.abspath(path), 'words': len(got)})
+    dict_list = dict_list[:max(0, int(dictionary_words))]
+    in_dict = set(dict_list)
     # more words for the letter-to-sound tree only (they do not change the lexicon or its ranks);
     # a given vocabulary (tests) gets its inflections only, not this computer's Windows text
     n_extra = max(0, int(extra_words))
-    pool = speak[len(lex_list):]
+    pool = [w for w in speak[len(lex_list):] if w not in in_dict]
     if len(pool) < n_extra:
         pr.report(1.0, 'more words for the letter-to-sound rules (Windows message text, inflections)')
-        pool += extra_vocabulary(speak, include_windows=vocabulary is None)
+        pool += [w for w in extra_vocabulary(speak, include_windows=vocabulary is None) if w not in in_dict]
     extra_list = pool[:n_extra]
 
     # 2. word pronunciations
-    pr.stage(0.08, 0.72, 'the engine reads %d words' % (len(lex_list) + len(extra_list)))
-    prons = capture_words(lex_list + extra_list, threads=threads, progress=pr, engine=eng)
+    todo = lex_list + dict_list + extra_list
+    pr.stage(0.08, 0.72, 'the engine reads %d words' % len(todo))
+    prons = capture_words(todo, threads=threads, progress=pr, engine=eng)
     missing = [w for w in lex_list if w not in prons]
     if len(missing) > len(lex_list) // 20:
         raise EngineError('the engine did not read %d of %d words' % (len(missing), len(lex_list)))
@@ -951,6 +1034,7 @@ def build(out_dir: Optional[str] = None, progress: Optional[ProgressFn] = None, 
     # 5. write
     pr.stage(0.98, 1.0, 'writing the data files')
     words = sorted((w for w in lex_list if prons.get(w)), key=lambda w: (rank.get(w, 1 << 30), w))
+    dict_words = [w for w in dict_list if prons.get(w)]
     os.makedirs(out, exist_ok=True)
     tmp = tempfile.mkdtemp(prefix='.vfsetup', dir=out)
     try:
@@ -960,6 +1044,11 @@ def build(out_dir: Optional[str] = None, progress: Optional[ProgressFn] = None, 
                     'first (sapi4render --dump-segments, stock Sam). Engine-derived: do not distribute.\n')
             for w in words:
                 f.write('%s\t%s\n' % (w, prons[w]))
+            if dict_words:
+                f.write('%s: the words of the English spelling dictionaries on this computer, read by the engine '
+                        '(no frequency rank)\n' % frontend.UNRANKED_MARK)
+                for w in dict_words:
+                    f.write('%s\t%s\n' % (w, prons[w]))
         with gzip.open(os.path.join(tmp, 'lts.json.gz'), 'wt', encoding='utf-8', compresslevel=9) as f:
             json.dump(model.to_json(), f, separators=(',', ':'))
         with gzip.open(os.path.join(tmp, 'frontend_tables.json.gz'), 'wt', encoding='utf-8', compresslevel=9) as f:
@@ -978,6 +1067,8 @@ def build(out_dir: Optional[str] = None, progress: Optional[ProgressFn] = None, 
         'vocabulary': len(vocab),
         'lexicon_words': len(words),
         'lexicon_missing': len(missing),
+        'dictionary_words': len(dict_words),
+        'dictionaries': dict_files,
         'extra_words': len(extra_list),
         'lts_words': len(train),
         'lts_nodes': model.n_nodes(),
@@ -994,5 +1085,5 @@ def build(out_dir: Optional[str] = None, progress: Optional[ProgressFn] = None, 
         pass
     if os.path.normcase(out) == os.path.normcase(os.path.abspath(data_dir())):
         clear_caches()
-    pr.report(1.0, 'done: %d words, %.0f s' % (len(words), report['seconds']))
+    pr.report(1.0, 'done: %d words, %.0f s' % (len(words) + len(dict_words), report['seconds']))
     return report

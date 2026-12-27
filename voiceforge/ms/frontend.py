@@ -9,10 +9,12 @@ for flaps and ``AW0``/``AY0``/``EY0``/``OY0`` (the CART stage rewrites those, 0x
 All data in ``voiceforge/ms/data/`` was produced from the engine itself (``sapi4render
 --dump-segments`` on stock Sam; the records are voice-independent):
 
-* ``lexicon.tsv.gz``: the engine's pronunciations of ~18k frequent words, harvested from text on the
-  build machine (Python documentation strings, the pack's text files, the project notes), in
-  frequency order (the line number is the frequency rank used by the prosody model);
-* ``lts.json.gz``: a letter-to-sound decision tree *trained* on ~58k engine pronunciations (EM
+* ``lexicon.tsv.gz``: the engine's pronunciations of ~20k frequent words, harvested from text on the
+  user's computer (Python documentation strings, VoiceForge's documentation, the pack's text files), in
+  frequency order (the line number is the frequency rank used by the prosody model). After the line
+  :data:`UNRANKED_MARK` come the words of the English spelling dictionaries found on the computer,
+  which have no rank (the prosody model treats them like words outside the lexicon);
+* ``lts.json.gz``: a letter-to-sound decision tree *trained* on ~100k engine pronunciations (EM
   letter/phone alignment, then an ID3 tree over a +-4 letter window, syllable position, suffix and
   the previous output; :func:`train_lts`);
 * ``frontend_tables.json.gz``: the engine's readings of the numbers 0-999 (cardinal and ordinal),
@@ -45,9 +47,12 @@ log = logging.getLogger('voiceforge.ms.frontend')
 
 __all__ = ['Word', 'Lexicon', 'LTSModel', 'text_to_phones', 'words_to_tokens', 'normalize',
            'lexicon', 'lts_model', 'tables', 'number_phones', 'spell', 'align_lexicon', 'train_lts',
-           'VOWELS', 'FRONTEND_PHONES', 'PHRASE_PUNCT', 'DATA_DIR']
+           'VOWELS', 'FRONTEND_PHONES', 'PHRASE_PUNCT', 'DATA_DIR', 'UNRANKED_MARK']
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+#: a comment line of ``lexicon.tsv.gz``: the words after it have no frequency rank (the words of the spelling
+#: dictionaries, :func:`voiceforge.firstrun.build`)
+UNRANKED_MARK = '; unranked'
 
 VOWELS = frozenset('AA AE AH AO AW AY EH ER EY IH IY OW OY UH UW'.split())
 # every name the engine's front end emits (stressed and unstressed vowels, DX, consonants, SIL)
@@ -118,7 +123,8 @@ def _read_gz_text(name: str) -> str:
 
 class Lexicon:
     """Word -> phone list. Keys are lower case; values may contain ``'#'`` where the engine reads
-    one token as several words. ``rank`` is the frequency rank (0 = most frequent)."""
+    one token as several words. ``rank`` is the frequency rank (0 = most frequent); the words after the
+    line :data:`UNRANKED_MARK` of a lexicon file have none."""
 
     def __init__(self, entries: Optional[Dict[str, List[str]]] = None, rank: Optional[Dict[str, int]] = None):
         self.entries: Dict[str, List[str]] = dict(entries or {})
@@ -138,14 +144,18 @@ class Lexicon:
                 text = f.read()
         entries: Dict[str, List[str]] = {}
         rank: Dict[str, int] = {}
+        ranked = True
         for i, line in enumerate(text.splitlines()):
             if not line or line.startswith(';'):
+                if line.startswith(UNRANKED_MARK):
+                    ranked = False
                 continue
             w, _, p = line.partition('\t')
             w = w.strip().lower()
             if w and w not in entries:
                 entries[w] = p.split()
-                rank[w] = len(rank)
+                if ranked:
+                    rank[w] = len(rank)
         return cls(entries, rank)
 
     def __contains__(self, w: str) -> bool:
@@ -704,15 +714,23 @@ def normalize(text: str) -> List[_Tok]:
 # =============================================================================================
 # word lookup
 # =============================================================================================
-_SUFFIXES = (("'s", 'poss'), ("s'", 'poss'), ('ies', 'ies'), ('es', 'es'), ('s', 's'),
+#: plain -s before -es: 'plates' is 'plate' + 's', not 'plat' + 'es' ('boxes' finds no 'boxe' and goes on to -es)
+_SUFFIXES = (("'s", 'poss'), ("s'", 'poss'), ('ies', 'ies'), ('s', 's'), ('es', 'es'),
              ('ed', 'ed'), ('ing', 'ing'), ('ly', 'ly'), ('er', 'er'), ('est', 'est'), ('ness', 'ness'))
 _VOICELESS = frozenset('P T K F TH'.split())
 _SIBILANT = frozenset('S Z SH ZH CH JH'.split())
+#: a stem that ends in one vowel letter and one consonant ('hop', 'plan'): before -ed, -ing, -er and -est its
+#: word more likely ends in 'e' ('hoped' is 'hope' + 'd'), because a word like 'hop' doubles the consonant
+_SHORT_STEM = re.compile(r'(?:^|[^aeiou])[aeiou][^aeiouwxy]$')
 
 
 def _morph(w: str, lx: Lexicon) -> Optional[List[str]]:
     """Suffix fallback for OOV words whose stem is in the lexicon (plural / possessive -s, -ed,
-    -ing, -ly, -er, -est, -ness), with the usual voicing / epenthesis rules."""
+    -ing, -ly, -er, -est, -ness), with the usual voicing / epenthesis rules and the engine's habits:
+    -ness is N IH0 S, a final ER0 becomes AH0 R and a final '-le' (AH0 L) loses its AH0 before -ing,
+    -er and -est ('wandering', 'handler'), and -ly after L adds IY0 only ('really', 'gently'). On the
+    14,000 words of a 60,000-word lexicon whose stem is also in it, these rules read 86 % of them
+    exactly like the engine (69 % before)."""
     for suf, kind in _SUFFIXES:
         if not w.endswith(suf) or len(w) - len(suf) < 2:
             continue
@@ -722,8 +740,12 @@ def _morph(w: str, lx: Lexicon) -> Optional[List[str]]:
             cands = [stem + 'y']
         elif kind in ('ed', 'ing', 'er', 'est'):
             cands = [stem, stem + 'e'] + ([stem[:-1]] if len(stem) > 2 and stem[-1] == stem[-2] else [])
+            if _SHORT_STEM.search(stem):
+                cands[0], cands[1] = cands[1], cands[0]
         elif kind == 'es':
             cands = [stem, stem + 'e']
+        elif kind == 'ly':
+            cands = [stem, stem + 'le']
         for c in cands:
             p = lx.get(c)
             if not p or '#' in p:
@@ -737,16 +759,18 @@ def _morph(w: str, lx: Lexicon) -> Optional[List[str]]:
                 if last in ('T', 'D'):
                     return p + ['IH0', 'D']
                 return p + (['T'] if last in _VOICELESS | {'S', 'SH', 'CH'} else ['D'])
-            if kind == 'ing':
-                return p + ['IH0', 'NG']
+            if kind in ('ing', 'er', 'est'):
+                if last == 'ER0':
+                    p = p[:-1] + ['AH0', 'R']
+                elif c.endswith('le') and p[-2:] == ['AH0', 'L']:
+                    p = p[:-2] + ['L']
+                return p + {'ing': ['IH0', 'NG'], 'er': ['ER0'], 'est': ['AH0', 'S', 'T']}[kind]
             if kind == 'ly':
-                return p + ['L', 'IY0']
-            if kind == 'er':
-                return p + ['ER0']
-            if kind == 'est':
-                return p + ['AH0', 'S', 'T']
+                if c.endswith('le') and p[-2:] == ['AH0', 'L']:
+                    return p[:-2] + ['L', 'IY0']
+                return p + (['IY0'] if last == 'L' else ['L', 'IY0'])
             if kind == 'ness':
-                return p + ['N', 'AH0', 'S']
+                return p + ['N', 'IH0', 'S']
     return None
 
 

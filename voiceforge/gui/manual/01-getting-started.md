@@ -13,13 +13,13 @@ VoiceForge also has a voice engine of its own, the **Wave Synth** (under **Synth
 
 ## One-time setup
 
-VoiceForge does not ship the original engines' word lists or pronunciations. The *offline pronunciation data* (how the Microsoft engine reads English words, numbers and abbreviations) is therefore built once, on your computer, from your own copy of the Microsoft engine. It takes a few minutes and installs nothing.
+VoiceForge does not ship the original engines' word lists or pronunciations. The *offline pronunciation data* (how the Microsoft engine reads English words, numbers and abbreviations) is therefore built once, on your computer, from your own copy of the Microsoft engine. It takes a few minutes and installs nothing. To know everyday words, it also uses the English spelling dictionary of another program when one is installed (Adobe Acrobat or Reader, Firefox, Thunderbird or LibreOffice): the engine reads its words, and the dictionary itself is not copied. Without one it still works, with fewer words.
 
 While the data is missing, the [Home](page:home) page shows a **One-time setup** box at the top and the *Offline python path* line under *On this computer* has a ✗. Press **Build now**: the progress bar shows each stage and **Cancel** stops it without writing anything. When it is done the box disappears.
 
 What needs the data: the offline (python) speaking path, the lyrics of the [Sing](singing) page with *Pronunciations from: python*, the [Speech editor](speech-editor)'s offline mode and the guided sentences of [Adapt](adapting). Everything that uses the original engines works without it.
 
-On the command line the same step is `voiceforge setup` (`voiceforge setup --status` only reports what is there). If you built the data with VoiceForge 1.3.0 or earlier, build it again once with `voiceforge setup --force`: that setup misread a few words (for example "ore" as "Oregon" and "no" as "no one").
+On the command line the same step is `voiceforge setup` (`voiceforge setup --status` only reports what is there). If you built the data with VoiceForge 1.3.0 or earlier, build it again once with `voiceforge setup --force`: that setup misread a few words (for example "ore" as "Oregon" and "no" as "no one") and knew fewer everyday words.
 
 ## Your first ten minutes
 
