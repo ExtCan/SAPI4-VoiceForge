@@ -6,6 +6,12 @@ All notable changes to VoiceForge are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-27
+
+The one-time setup builds better offline pronunciation data: it no longer misreads words, and it
+learns everyday English words from the spelling dictionaries of other programs. Rebuild your data
+once with `py -m voiceforge setup --force`.
+
 ### Changed
 
 * **The offline pronunciations know everyday words.** The one-time setup took its words from text
@@ -367,7 +373,8 @@ sums them up.
 * When TruVoice Adult Male #2 (Peedy's voice) sings, automatic transpose can put the tune about an
   octave and a half too low. Set **Transpose** by hand.
 
-[Unreleased]: https://github.com/ExtCan/SAPI4-VoiceForge/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/ExtCan/SAPI4-VoiceForge/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/ExtCan/SAPI4-VoiceForge/releases/tag/v1.4.0
 [1.3.0]: https://github.com/ExtCan/SAPI4-VoiceForge/releases/tag/v1.3.0
 [1.2.0]: https://github.com/ExtCan/SAPI4-VoiceForge/releases/tag/v1.2.0
 [1.1.0]: https://github.com/ExtCan/SAPI4-VoiceForge/releases/tag/v1.1.0
